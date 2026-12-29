@@ -1,5 +1,7 @@
 //! Static evaluation in Stockfish internal units, from the side to move.
 
+mod bishop_pair;
+
 use shakmaty::{Bitboard, Color, Role, attacks};
 
 /// Stockfish bitboards, with bit 0 at a1. Field order matches the C++ adapter.
@@ -119,10 +121,6 @@ fn evaluate_side(state: &EvalState, b: &EvalBoard, color: Color) -> Side {
         score.mg += bonus;
         score.eg += 2 * bonus;
     }
-    if (b.bishops & own).count_ones() >= 2 {
-        score.mg += 75;
-        score.eg += 95;
-    }
     score
 }
 
@@ -145,10 +143,10 @@ fn capture_bonus(b: &EvalBoard, loose: u64) -> i32 {
 pub extern "C" fn chess_evaluate(state: &EvalState, b: &EvalBoard, white_to_move: bool) -> i32 {
     let white = evaluate_side(state, b, Color::White);
     let black = evaluate_side(state, b, Color::Black);
-    let (us, them, enemy) = if white_to_move {
-        (white, black, b.black)
+    let (us, them, own, enemy) = if white_to_move {
+        (white, black, b.white, b.black)
     } else {
-        (black, white, b.white)
+        (black, white, b.black, b.white)
     };
     // Starting material has 24 phase points. Promotions can push it above 24.
     let phase = (b.knights.count_ones()
@@ -168,7 +166,10 @@ pub extern "C" fn chess_evaluate(state: &EvalState, b: &EvalBoard, white_to_move
         score
     };
     const TEMPO: i32 = 25;
-    score + TEMPO + capture_bonus(b, enemy & us.attacks & !them.attacks)
+    score
+        + bishop_pair::evaluate(b, own, enemy)
+        + TEMPO
+        + capture_bonus(b, enemy & us.attacks & !them.attacks)
 }
 
 #[cfg(test)]
@@ -188,6 +189,27 @@ mod tests {
             queens: b.queens().0,
             kings: b.kings().0,
         }
+    }
+
+    #[test]
+    fn bishop_pair_depends_on_material_and_perspective() {
+        let b = board("rnbqk1nr/pppppppp/8/8/8/8/PPPPPPPP/RNBQKB1R w - - 0 1");
+        let pair = |b: &EvalBoard| bishop_pair::evaluate(b, b.white, b.black);
+        assert_eq!(pair(&b), 120);
+        assert_eq!(bishop_pair::evaluate(&b, b.black, b.white), -120);
+
+        // Removing a pawn from each side leaves the old phase unchanged.
+        let b = board("rnbqk1nr/1ppppppp/8/8/8/8/1PPPPPPP/RNBQKB1R w - - 0 1");
+        assert_eq!(pair(&b), 150);
+
+        let both = board("rnbqkbnr/pppppppp/8/8/8/8/PPPPPPPP/RNBQKBNR w - - 0 1");
+        assert_eq!(pair(&both), 0);
+    }
+
+    #[test]
+    fn extra_queens_do_not_overflow_the_material_table() {
+        let b = board("4k3/8/8/8/8/8/QQ6/R1B1KB2 w - - 0 1");
+        assert_eq!(bishop_pair::evaluate(&b, b.white, b.black), 20);
     }
 
     #[test]
