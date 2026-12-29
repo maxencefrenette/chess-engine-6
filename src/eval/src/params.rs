@@ -28,10 +28,14 @@ pub(super) struct Weights {
 pub(super) fn init() -> EvalState {
     // Embed the weights so the engine also works in Fastchess's match directory.
     let inputs = [
-        include_str!("../../../config/hce/01-08-unequal-count.toml"),
-        include_str!("../../../config/hce/01-08-equal-count.toml"),
-        include_str!("../../../config/hce/09-16.toml"),
-        include_str!("../../../config/hce/17-24.toml"),
+        include_str!("../../../config/hce/01-08-unequal-count-gap2plus.toml"),
+        include_str!("../../../config/hce/01-08-unequal-count-gap0-1.toml"),
+        include_str!("../../../config/hce/01-08-equal-count-gap0-3.toml"),
+        include_str!("../../../config/hce/01-08-equal-count-gap4plus.toml"),
+        include_str!("../../../config/hce/09-16-gap0-1.toml"),
+        include_str!("../../../config/hce/09-16-gap2plus.toml"),
+        include_str!("../../../config/hce/17-24-gap0-1.toml"),
+        include_str!("../../../config/hce/17-24-gap2plus.toml"),
         include_str!("../../../config/hce/25-32-unequal-material.toml"),
         include_str!("../../../config/hce/25-32-equal-material.toml"),
     ];
