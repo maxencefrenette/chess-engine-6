@@ -1,5 +1,5 @@
 diff --git a/src/engine.cpp b/src/engine.cpp
-index 3179efa4a6c5119bf0d07f42afe92e5b0a124ca1..5b8c698572548adefdd813562957a28cf8bcc816 100644
+index 3179efa4a6c5119bf0d07f42afe92e5b0a124ca1..0f3a86ddec0ff239f274e30431c3e152eacca5db 100644
 --- a/src/engine.cpp
 +++ b/src/engine.cpp
 @@ -134,8 +134,2 @@ Engine::Engine(std::optional<std::filesystem::path> path) :
@@ -20,10 +20,10 @@ index 3179efa4a6c5119bf0d07f42afe92e5b0a124ca1..5b8c698572548adefdd813562957a28c
 @@ -304,3 +301,3 @@ std::unique_ptr<Eval::NNUE::Network> Engine::get_default_network() {
 
 -    network_->load(binaryDirectory, std::filesystem::path{}, networkFile);
-+    network_->blood = chess_init();
++    network_->evalState = chess_init();
 
 diff --git a/src/evaluate.cpp b/src/evaluate.cpp
-index 7ec314fb898c017b132b099f8c344e8feeaf73f4..d03d73bf90e4423e2d2e13807e71439394aa0ffb 100644
+index 7ec314fb898c017b132b099f8c344e8feeaf73f4..feff856ff7bc9eb0ba91765e67db8d25c1a7371d 100644
 --- a/src/evaluate.cpp
 +++ b/src/evaluate.cpp
 @@ -22,16 +22,7 @@
@@ -70,12 +70,12 @@ index 7ec314fb898c017b132b099f8c344e8feeaf73f4..d03d73bf90e4423e2d2e13807e714393
 -
 -    // Damp down the evaluation linearly when shuffling
 -    v -= v * pos.rule50_count() / 199;
-+static Value blood_value(const Position& pos, const Eval::NNUE::Network& network) {
-+    const chess_eval_Board board = {pos.pieces(WHITE),  pos.pieces(BLACK),
-+                                    pos.pieces(PAWN),   pos.pieces(KNIGHT),
-+                                    pos.pieces(BISHOP), pos.pieces(ROOK),
-+                                    pos.pieces(QUEEN),  pos.pieces(KING)};
-+    Value v = chess_evaluate(&network.blood, &board, pos.side_to_move() == WHITE);
++static Value material_value(const Position& pos, const Eval::NNUE::Network& network) {
++    const EvalBoard board = {pos.pieces(WHITE),  pos.pieces(BLACK),
++                             pos.pieces(PAWN),   pos.pieces(KNIGHT),
++                             pos.pieces(BISHOP), pos.pieces(ROOK),
++                             pos.pieces(QUEEN),  pos.pieces(KING)};
++    Value v = chess_evaluate(&network.evalState, &board, pos.side_to_move() == WHITE);
 
      // Guarantee evaluation does not hit the tablebase range
 -    v = std::clamp(v, VALUE_TB_LOSS_IN_MAX_PLY + 1, VALUE_TB_WIN_IN_MAX_PLY - 1);
@@ -89,7 +89,7 @@ index 7ec314fb898c017b132b099f8c344e8feeaf73f4..d03d73bf90e4423e2d2e13807e714393
 +                     Eval::NNUE::AccumulatorCaches&,
 +                     int) {
 +    assert(!pos.checkers());
-+    return blood_value(pos, network);
++    return material_value(pos, network);
  }
 
 -// Like evaluate(), but instead of returning a value, it returns
@@ -124,28 +124,28 @@ index 7ec314fb898c017b132b099f8c344e8feeaf73f4..d03d73bf90e4423e2d2e13807e714393
 -    ss << " [with scaled NNUE, ...]\n";
 -
 -    return ss.str();
-+    return "Blood evaluation: " + std::to_string(blood_value(pos, network)) + " (side to move, internal units)\n";
++    return "Rust evaluation: " + std::to_string(material_value(pos, network)) + " (side to move, internal units)\n";
  }
 diff --git a/src/misc.cpp b/src/misc.cpp
-index b05e8e8cf648b00ffe672a26ae3a2966e8d4bfab..3bc9650139a1925e2bfdb6f485b6ff7df982f4d9 100644
+index b05e8e8cf648b00ffe672a26ae3a2966e8d4bfab..2d060bf8adf99dd97d8919883024726540ca3c18 100644
 --- a/src/misc.cpp
 +++ b/src/misc.cpp
 @@ -142,3 +142,3 @@ std::string engine_version_info() {
      std::stringstream ss;
 -    ss << "Stockfish " << version << std::setfill('0');
-+    ss << "Stockfish Blood " << version << std::setfill('0');
++    ss << "Stockfish Rust " << version << std::setfill('0');
 
 diff --git a/src/nnue/network.cpp b/src/nnue/network.cpp
-index e6f166d4ffc7124e0ca5c03df1de47032d928d61..50c4ee6c9c8d57a593cea885ebbc2fdfd5a8c13e 100644
+index e6f166d4ffc7124e0ca5c03df1de47032d928d61..a5478e05a14e99da22f7066c2b2f2a43c1183a11 100644
 --- a/src/nnue/network.cpp
 +++ b/src/nnue/network.cpp
 @@ -289,3 +289,3 @@ usize Network::get_content_hash() const {
      if (!initialized)
 -        return 0;
-+        return get_raw_data_hash(blood);
++        return get_raw_data_hash(evalState);
 
 diff --git a/src/nnue/network.h b/src/nnue/network.h
-index 4bcae5276a8938b27c2b82f1e260b9af92fa6812..513e1b4d13541481519f81189142e5863dd216b3 100644
+index 4bcae5276a8938b27c2b82f1e260b9af92fa6812..9068aaaafc4bae431d4b44e6543a4cdb5a2ea134 100644
 --- a/src/nnue/network.h
 +++ b/src/nnue/network.h
 @@ -30,2 +30,3 @@
@@ -154,6 +154,6 @@ index 4bcae5276a8938b27c2b82f1e260b9af92fa6812..513e1b4d13541481519f81189142e586
  #include "../types.h"
 @@ -52,2 +53,4 @@ class Network {
     public:
-+    chess_eval_State blood;
++    EvalState evalState;
 +
      Network() = default;

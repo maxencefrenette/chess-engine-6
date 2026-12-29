@@ -2,3 +2,7 @@
 	path = vendor/Stockfish
 	url = https://github.com/official-stockfish/Stockfish.git
 	shallow = true
+[submodule "vendor/books"]
+	path = vendor/books
+	url = https://github.com/official-stockfish/books.git
+	shallow = true

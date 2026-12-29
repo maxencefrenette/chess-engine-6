@@ -1,25 +1,28 @@
-# Stockfish Blood
+# Stockfish Rust
 
 A handcrafted evaluator for Stockfish 19. The first version scores material only.
-Playing strength against NNUE has yet to be measured.
+The Cargo workspace contains [chess-eval](crates/eval), the dependency-free
+evaluator, and [xtask](xtask), which generates the C++ header and runs
+Fastchess benchmarks.
 
 ## Getting started
 
 On Linux x86-64, start with mise, Git, GNU Make and g++ installed.
-Mise provides Blood 0.0.26 and Clang 21.1.8 for the Blood compiler.
+Mise pins Rust 1.95.0, Fastchess and the Stockfish 19 reference binary.
 
 ```sh
 mise trust
 mise install
 mise run test
+mise run build
 mise run uci
 ```
 
 The build initializes the [Stockfish submodule](vendor/Stockfish) at the
 pinned Stockfish 19 release (`sf_19`). It applies [stockfish.patch](stockfish.patch)
 in a separate Git worktree at `build/stockfish-patched/`, keeping the submodule
-clean. It skips the NNUE download and statically
-links the Blood library into `build/stockfish-blood`. The executable targets
+clean. [The build script](scripts/build.sh) skips the NNUE download and
+statically links the Rust library into `build/stockfish-rust`. The executable targets
 the build machine's CPU. Set `JOBS=4` to limit make parallelism.
 
 Try these commands in the UCI session. The pawn scores +208 for White to move.
@@ -34,20 +37,21 @@ Wait for `bestmove`, then enter `quit`.
 
 ## Development
 
-- Edit [lib.blood](lib.blood) and run `mise exec -- blood test` for quick unit
-  tests. Run `mise run build` to relink the engine or `mise run test` to also
-  check the UCI scores and a short search.
+- Edit [the evaluator](crates/eval/src/lib.rs) and run
+  `mise exec -- cargo test -p chess-eval` for quick unit tests.
+  `mise run test` tests both crates without building Stockfish.
+  `mise run build` relinks the engine. `mise run uci` starts it interactively.
 - Stockfish passes two color bitboards, six piece-type bitboards and the
-  side to move. Bit 0 is a1. Blood counts material and returns the score
+  side to move. Bit 0 is a1. Rust counts material and returns the score
   from the side to move's perspective in Stockfish internal units. C++
   reserves the tablebase and mate ranges. No NNUE weights are loaded.
-- Blood's `init()` runs once when Stockfish constructs its default network.
-  Workers read the resulting `State` through Stockfish's existing shared
+- `chess_init()` runs once when Stockfish constructs its default network.
+  Workers read the resulting `EvalState` through Stockfish's existing shared
   network replicas. Use inline, pointer-free fields with no padding for
   compatibility with Stockfish's shared memory and raw data hash. Stockfish
   still maintains its per-worker NNUE accumulator bookkeeping.
-- Change weights, state and scoring in [lib.blood](lib.blood). Blood generates
-  `build/chess_eval.h`. If you need more position data, update the adapter
+- The build uses cbindgen to generate `build/chess_eval.h` from the Rust
+  types and exported functions. For more position data, update the adapter
   in `build/stockfish-patched/src/evaluate.cpp`. Save your C++ edits with
   `git -C build/stockfish-patched -c diff.suppressBlankEmpty=true diff -U1 --full-index HEAD > stockfish.patch` before rebuilding.
   The build checks that the checkout matches the patch. For a clean rebuild,
@@ -55,8 +59,7 @@ Wait for `bestmove`, then enter `quit`.
 
 ## Strength benchmarks
 
-Install the pinned Fastchess and official Stockfish 19 binaries with
-`mise install`. The Linux benchmark uses curl, unzip and flock.
+The benchmark uses the pinned reference binary and Fastchess on Linux.
 
 ```sh
 mise run bench                # 100 opening pairs, 200 games
@@ -71,14 +74,14 @@ Only the official Stockfish 19 opponent has `UCI_LimitStrength=true` and
 pins both engines in each game to the same logical CPU. The script excludes
 SMT siblings and prevents overlapping matches in the same checkout.
 
-`mise run bench-book` caches Stockfish's
-[UHO_Lichess_4852_v1.epd](https://github.com/official-stockfish/books/tree/221d01bda37e5378544665be046ba9bfe78ff30a)
-in `build/`. Matches use the first `PAIRS` positions in file order. Increasing
+The benchmark automatically runs `mise run bench-book` to initialize the
+[official Stockfish books submodule](vendor/books). The runner reads the
+first `PAIRS` positions directly from `UHO_Lichess_4852_v1.epd.zip`. Increasing
 the count extends the same sample. Choose the count before testing and compare
 runs with the same settings. Repeating identical openings on the same build
 does not give independent evidence.
 
-Fastchess reports the Elo difference from Blood's perspective against this
+Fastchess reports the Elo difference from the candidate's perspective against this
 specific opponent at this clock. The UCI setting is an approximate strength
 target. Adding the difference to 2500 does not establish an absolute rating.
 For comparable timings, use the same machine with other workloads idle.

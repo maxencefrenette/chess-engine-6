@@ -7,11 +7,9 @@ git submodule update --init --checkout -- "$upstream"
 revision=$(git -C "$upstream" rev-parse HEAD)
 
 mkdir -p build
-blood build --release --emit staticlib --emit-header build/chess_eval.new.h -o build/libchess_eval.a
-# Avoid recompiling Stockfish when only the Blood implementation changes.
-if ! cmp -s build/chess_eval.new.h build/chess_eval.h; then
-    mv build/chess_eval.new.h build/chess_eval.h
-fi
+cargo rustc --locked --release -p chess-eval --lib --target-dir target -- -C target-cpu=native
+cargo run --quiet --locked -p xtask -- header
+archive="$PWD/target/release/libchess_eval.a"
 
 # Keep the submodule pristine and compile in a separate worktree.
 if [[ ! -e "$source_dir" ]]; then
@@ -36,6 +34,6 @@ fi
 make -s -C "$source_dir/src" -j"${JOBS:-$(nproc)}" ARCH=native \
     DEPENDFLAGS="-std=c++17 -I$PWD/build" \
     EXTRACXXFLAGS="-DNNUE_EMBEDDING_OFF -I$PWD/build" \
-    EXTRALDFLAGS="$PWD/build/libchess_eval.a" \
-    --eval="stockfish: $PWD/build/libchess_eval.a" all
-cp "$source_dir/src/stockfish" build/stockfish-blood
+    EXTRALDFLAGS="$archive" \
+    --eval="stockfish: $archive" all
+cp "$source_dir/src/stockfish" build/stockfish-rust
