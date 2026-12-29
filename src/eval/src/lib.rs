@@ -1,6 +1,7 @@
 //! Static evaluation in Stockfish internal units, from the side to move.
 
 mod bitboard;
+mod draw;
 mod hce;
 mod kpk;
 mod opening;
@@ -108,7 +109,11 @@ impl EvalBoard {
         base + usize::from(pawns_and_queens >= 2)
     }
 
+    /// Exact draws and KPvK have no trainable weights.
     pub fn training_bucket(&self) -> Option<usize> {
+        if draw::insufficient_material(self) {
+            return None;
+        }
         let count = (self.white | self.black).count_ones();
         if count >= 25 && opening::matches(self) {
             return Some(OPENING);
@@ -176,6 +181,7 @@ impl EvalState {
             Some(ROOKS) => &self.rooks,
             Some(i) if i >= ENDGAME => &self.endgames[i - ENDGAME],
             Some(i) => &self.buckets[i],
+            None if board.pawns == 0 => &draw::Draw,
             None => &*kpk::KPK,
         }
     }
