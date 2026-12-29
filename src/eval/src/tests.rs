@@ -4,13 +4,13 @@ use crate::bitboard::board;
 #[test]
 fn routes_openings_and_preserves_color_symmetry() {
     let state = chess_init();
-    for fen in [
-        "rnbqkbnr/pppppppp/8/8/8/8/PPPPPPPP/RNBQKBNR",
-        "rnbqkb1r/ppppp3/8/8/8/8/PPPPPP2/RNBQKB1R", // 25 pieces, three minors each
+    for (fen, index) in [
+        ("rnbqkbnr/pppppppp/8/8/8/8/PPPPPPPP/RNBQKBNR", 0),
+        ("rnbqkb1r/ppppp3/8/8/8/8/PPPPPP2/RNBQKB1R", 1), // 25 pieces, three minors each
     ] {
         let b = board(fen);
-        assert_eq!(b.evaluator_id(), EvaluatorId::Opening(0));
-        assert_eq!(state.eval(&b, true), state.openings[0].eval(&b, true));
+        assert_eq!(b.evaluator_id(), EvaluatorId::Opening(index));
+        assert_eq!(state.eval(&b, true), state.openings[index].eval(&b, true));
     }
     let a = board("rnbqkbnr/pppppppp/8/8/4P3/5N2/PPPP1PPP/RNBQKB1R");
     let b = board("rnbqkb1r/pppp1ppp/5n2/4p3/8/8/PPPPPPPP/RNBQKBNR");
@@ -36,27 +36,27 @@ fn routes_hce_by_count_and_material() {
     use EvaluatorId::{Endgame, Middlegame, Opening};
     for (fen, expected) in [
         ("rnb1kbnr/pppppppp/8/8/8/8/PPPPPPPP/RNB1KBNR", Opening(2)), // 30
-        ("r1bqkb1r/ppppp3/8/8/8/8/PPPPPP2/RNBQKBNR", Opening(1)),    // 25
-        ("rnbqkbnr/pppp4/8/8/8/8/PPPP4/RNBQKBNR", Middlegame(3)),    // 24
-        ("rnbqkbnr/ppppp3/8/8/8/8/PPP5/RNBQKBNR", Middlegame(5)),
-        ("2kr3r/pppppppp/8/8/8/8/PPPPPPPP/R4RK1", Middlegame(6)),
-        ("2kr3r/pppppppp/8/8/8/8/PPPPPP2/R4RK1", Middlegame(4)),
-        ("2kr3r/pppppppp/8/8/8/8/PPPPPPPP/R3K2R", Middlegame(2)),
-        ("rnbqkbnr/pp6/8/8/8/8/PP6/RNBQKBNR", Middlegame(1)), // 20
-        ("rnbqkbnr/pppp4/8/8/8/8/P7/RNBQKBNR", Middlegame(5)), // 21
+        ("r1bqkb1r/ppppp3/8/8/8/8/PPPPPP2/RNBQKBNR", Opening(3)),    // 25
+        ("rnbqkbnr/pppp4/8/8/8/8/PPPP4/RNBQKBNR", Middlegame(6)),    // 24
+        ("rnbqkbnr/ppppp3/8/8/8/8/PPP5/RNBQKBNR", Middlegame(10)),
+        ("2kr3r/pppppppp/8/8/8/8/PPPPPPPP/R4RK1", Middlegame(13)),
+        ("2kr3r/pppppppp/8/8/8/8/PPPPPP2/R4RK1", Middlegame(9)),
+        ("2kr3r/pppppppp/8/8/8/8/PPPPPPPP/R3K2R", Middlegame(5)),
+        ("rnbqkbnr/pp6/8/8/8/8/PP6/RNBQKBNR", Middlegame(2)), // 20
+        ("rnbqkbnr/pppp4/8/8/8/8/P7/RNBQKBNR", Middlegame(10)), // 21
         ("rnbqkbnr/8/8/8/8/8/P7/RNBQKBNR", Middlegame(0)),    // 17
-        ("rnbqkbnr/8/8/8/8/8/8/RNBQKBNR", Endgame(3)),        // 16
+        ("rnbqkbnr/8/8/8/8/8/8/RNBQKBNR", Endgame(11)),       // 16
         ("r3k2r/pppp4/8/8/8/8/PPP5/R3K2R", Endgame(2)),       // 13
         ("r3k2r/ppp5/8/8/8/8/PPP5/R3K2R", Endgame(1)),        // 12
         ("r3k2r/ppp5/8/8/8/8/8/R3K2R", Endgame(5)),           // 9, odd and unbalanced
         ("r3k2r/pp6/8/8/8/8/P7/R3K2R", Endgame(0)),           // 9
         ("r3k2r/ppp5/8/8/8/8/P7/R3K2R", Endgame(4)),
-        ("r3k2r/p7/8/8/8/8/P7/R3K2R", Endgame(19)), // 8
-        ("r3k2r/8/8/8/8/8/PP6/R3K2R", Endgame(12)),
-        ("r3k2r/8/8/8/8/8/P7/R3K2R", Endgame(14)),
-        ("4k2r/8/8/8/8/8/8/3QK3", Endgame(21)),
-        ("4k2r/8/8/8/8/8/8/3BK3", Endgame(17)),
-        ("rnb1kbnr/pppppppp/8/8/8/8/PPPPPPPP/RNBQKBN1", Opening(1)),
+        ("r3k2r/p7/8/8/8/8/P7/R3K2R", Endgame(29)), // 8
+        ("r3k2r/8/8/8/8/8/PP6/R3K2R", Endgame(22)),
+        ("r3k2r/8/8/8/8/8/P7/R3K2R", Endgame(24)),
+        ("4k2r/8/8/8/8/8/8/3QK3", Endgame(31)),
+        ("4k2r/8/8/8/8/8/8/3BK3", Endgame(27)),
+        ("rnb1kbnr/pppppppp/8/8/8/8/PPPPPPPP/RNBQKBN1", Opening(3)),
     ] {
         let b = board(fen);
         assert_eq!(b.evaluator_id(), expected, "{fen}");
@@ -65,6 +65,49 @@ fn routes_hce_by_count_and_material() {
             state.evaluator(expected).eval(&b, true),
             "{fen}"
         );
+    }
+}
+
+#[test]
+fn queen_presence_and_piece_count_select_the_trained_weights() {
+    for (fen, name) in [
+        (
+            "r3k2r/pp6/8/8/8/8/P7/R3K2R",
+            "endgame/09-10-gap0-1-queenless",
+        ),
+        ("q3k2r/pp6/8/8/8/8/P7/Q3K2R", "endgame/09-10-gap0-1-queens"),
+        (
+            "r2qk2r/pppp4/8/8/8/8/P7/R2QK2R",
+            "endgame/13-16-gap2plus-odd-queens",
+        ),
+        (
+            "r2qk2r/pppp4/8/8/8/8/PP6/R2QK2R",
+            "endgame/13-16-gap2plus-even-queens",
+        ),
+        (
+            "r2qk2r/ppppp3/8/8/8/8/PPPPP3/R2QK2R",
+            "middlegame/17-18-gap0-1-2q",
+        ),
+        (
+            "r2bk2r/ppppp3/8/8/8/8/PPPPP3/R2BK2R",
+            "middlegame/17-18-gap0-1-other",
+        ),
+    ] {
+        assert_eq!(board(fen).evaluator_id().name(), name, "{fen}");
+    }
+}
+
+#[test]
+fn rook_endings_cap_the_pawn_bucket_at_eight() {
+    for count in 1..=16 {
+        let mut b = board("4k2r/8/8/8/8/8/8/R3K3");
+        b.pawns = ((1 << count) - 1) << 8;
+        b.white |= b.pawns & 0xff00;
+        b.black |= b.pawns & 0xff0000;
+        let id = b.evaluator_id();
+        assert_eq!(id, EvaluatorId::Rooks(count.min(8) - 1));
+        let (lo, hi) = id.piece_range();
+        assert!((lo..=hi).contains(&(count as u32 + 4)));
     }
 }
 
@@ -107,11 +150,11 @@ fn bishop_pair_override_only_affects_its_bucket() {
     let mut state = params::init();
     let early = board("rnbqk1nr/pppppppp/8/8/8/8/PPPPPPPP/RNBQKB1R");
     let late = board("4k3/8/8/8/8/8/8/2B1KB2");
-    state.endgames[6].calibration = Default::default();
+    state.endgames[16].calibration = Default::default();
     let before = chess_evaluate(&state, &late, true);
     let unchanged = chess_evaluate(&state, &early, true);
     let other_side = chess_evaluate(&state, &late, false);
-    state.endgames[6].weights.bishop_pair += 50;
+    state.endgames[16].weights.bishop_pair += 50;
     assert_eq!(chess_evaluate(&state, &late, false), other_side - 50);
     assert_eq!(chess_evaluate(&state, &late, true), before + 50);
     assert_eq!(chess_evaluate(&state, &early, true), unchanged);
@@ -157,9 +200,9 @@ fn king_prefers_safety_early_and_activity_late() {
 fn promoted_queens_use_supplied_material() {
     let mut state = params::init();
     let b = board("4k3/8/8/8/8/8/QQ6/4K3 w - - 0 1");
-    state.endgames[6].calibration = Default::default();
+    state.endgames[16].calibration = Default::default();
     let before = chess_evaluate(&state, &b, true);
-    state.endgames[6].weights.material[4] += 100;
+    state.endgames[16].weights.material[4] += 100;
     assert_eq!(chess_evaluate(&state, &b, true), before + 200);
 }
 
@@ -221,11 +264,11 @@ fn cached_training_improves_the_actual_score() {
 #[test]
 fn requires_one_rook_each_and_at_least_one_pawn() {
     for (fen, expected) in [
-        ("4k2r/8/8/8/8/8/P7/R3K3", EvaluatorId::Rooks),
-        ("4k2r/pppppppp/8/8/8/8/PPPPPPPP/R3K3", EvaluatorId::Rooks),
-        ("4k2r/8/8/8/8/8/8/R3K3", EvaluatorId::Endgame(17)),
-        ("4k3/8/8/8/8/8/P7/R3K2R", EvaluatorId::Endgame(11)),
-        ("4k2r/8/8/8/8/8/P7/RN2K3", EvaluatorId::Endgame(11)),
+        ("4k2r/8/8/8/8/8/P7/R3K3", EvaluatorId::Rooks(0)),
+        ("4k2r/pppppppp/8/8/8/8/PPPPPPPP/R3K3", EvaluatorId::Rooks(7)),
+        ("4k2r/8/8/8/8/8/8/R3K3", EvaluatorId::Endgame(27)),
+        ("4k3/8/8/8/8/8/P7/R3K2R", EvaluatorId::Endgame(21)),
+        ("4k2r/8/8/8/8/8/P7/RN2K3", EvaluatorId::Endgame(21)),
     ] {
         assert_eq!(board(fen).evaluator_id(), expected);
     }
@@ -243,7 +286,7 @@ fn color_reversal_preserves_rooks_scores() {
 
 #[test]
 fn blocked_rook_cannot_support_a_passer() {
-    let mut rooks = chess_init().rooks.clone();
+    let mut rooks = chess_init().rooks[1].clone();
     rooks.calibration = Default::default();
     let clear = board("4k2r/6p1/8/1P6/8/8/8/1R2K3");
     let blocked = board("4k2r/6p1/8/1P6/8/1K6/8/1R6");
@@ -260,7 +303,7 @@ fn routes_only_multi_pawn_endings() {
         ("7k/8/8/8/8/8/PP6/K7", EvaluatorId::Pawns),
         ("7k/pppppppp/8/8/8/8/PPPPPPPP/K7", EvaluatorId::Pawns),
         ("7k/8/8/8/8/8/P7/K7", EvaluatorId::Kpk),
-        ("7k/8/8/8/8/8/PP6/KN6", EvaluatorId::Endgame(8)),
+        ("7k/8/8/8/8/8/PP6/KN6", EvaluatorId::Endgame(18)),
     ] {
         assert_eq!(board(fen).evaluator_id(), expected);
     }

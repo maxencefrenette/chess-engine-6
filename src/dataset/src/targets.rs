@@ -48,11 +48,10 @@ impl Targets {
             .iter()
             .copied()
             .filter(|id| {
-                id.name() == name
-                    || id
-                        .name()
-                        .split_once('/')
-                        .is_some_and(|(phase, _)| phase == name)
+                // Phase and family names still select all their subdivisions.
+                id.name()
+                    .strip_prefix(name)
+                    .is_some_and(|suffix| suffix.is_empty() || suffix.starts_with(['/', '-']))
             })
             .collect();
         ensure!(
@@ -90,7 +89,7 @@ fn candidate(id: EvaluatorId) -> Expr {
     };
     let files = match id {
         Pawns | Kpk => family("pawns"),
-        Rooks => family("rvr"),
+        Rooks(_) => family("rvr"),
         BvbSame | BvbOpposite => family("bvb"),
         Bvn => family("bvn"),
         Nvn => family("nvn"),
@@ -119,13 +118,18 @@ mod tests {
     fn phases_select_only_their_own_weight_files() {
         let available: Vec<_> = EvaluatorId::trainable().collect();
         let endgames = Targets::resolve("endgame", &available).unwrap();
-        assert!(endgames.contains(&EvaluatorId::Rooks));
+        assert!(endgames.contains(&EvaluatorId::Rooks(0)));
         assert!(endgames.contains(&EvaluatorId::Endgame(0)));
         assert!(!endgames.contains(&EvaluatorId::Middlegame(0)));
         assert_eq!(
-            Targets::resolve("endgame/rooks", &available).unwrap(),
-            [EvaluatorId::Rooks]
+            Targets::resolve("endgame/rooks-1p", &available).unwrap(),
+            [EvaluatorId::Rooks(0)]
         );
+        assert_eq!(
+            Targets::resolve("endgame/rooks", &available).unwrap(),
+            (0..8).map(EvaluatorId::Rooks).collect::<Vec<_>>()
+        );
+        assert!(Targets::resolve("endgame/rook", &available).is_err());
         assert!(Targets::resolve("end", &available).is_err());
     }
 
@@ -150,7 +154,7 @@ mod tests {
 
     #[test]
     fn mixed_selection_retains_pawnless_endgames_and_openings() {
-        let targets = Targets(vec![EvaluatorId::Endgame(17), EvaluatorId::Opening(0)]);
+        let targets = Targets(vec![EvaluatorId::Endgame(27), EvaluatorId::Opening(0)]);
         let rows =
             df!("family"=>["rvr","other31-32","other13-14","pawns"],"piece_count"=>[4,32,14,3])
                 .unwrap();
