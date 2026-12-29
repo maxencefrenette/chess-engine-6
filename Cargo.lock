@@ -209,6 +209,9 @@ dependencies = [
 [[package]]
 name = "chess-eval"
 version = "0.1.0"
+dependencies = [
+ "shakmaty",
+]
 
 [[package]]
 name = "chess-mae"

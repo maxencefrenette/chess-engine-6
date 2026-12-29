@@ -1,4 +1,6 @@
-//! Material evaluation in Stockfish's internal units, from the side to move.
+//! Static evaluation in Stockfish internal units, from the side to move.
+
+use shakmaty::{Bitboard, Color, Role, attacks};
 
 /// Stockfish bitboards, with bit 0 at a1. Field order matches the C++ adapter.
 #[repr(C)]
@@ -14,93 +16,219 @@ pub struct EvalBoard {
     pub kings: u64,
 }
 
-/// Shared read-only through Stockfish's network replicas. Keep pointer-free.
+/// Material plus square bonuses by piece, white-relative square, and phase
+/// (middlegame, endgame). Shared read-only by Stockfish's network replicas.
 #[repr(C)]
 #[derive(Clone, Copy)]
 pub struct EvalState {
-    pub pawn: i32,
-    pub knight: i32,
-    pub bishop: i32,
-    pub rook: i32,
-    pub queen: i32,
+    pub squares: [[[i32; 2]; 64]; 6],
 }
 
-/// Stockfish 19 PieceValue weights.
 #[unsafe(no_mangle)]
 pub extern "C" fn chess_init() -> EvalState {
-    EvalState {
-        pawn: 208,
-        knight: 781,
-        bishop: 825,
-        rook: 1276,
-        queen: 2538,
+    let mut squares = [[[0; 2]; 64]; 6];
+    // Piece order follows Role::ALL: pawn, knight, bishop, rook, queen, king.
+    for sq in 0..64 {
+        let rank = sq / 8;
+        let file = sq % 8;
+        let x = file.min(7 - file) as i32;
+        let y = rank.min(7 - rank) as i32;
+        let center = x + y - 3;
+        let values = [
+            [
+                208 + [0, 0, 5, 15, 28, 65, 130, 0][rank] + 9 * x,
+                240 + [0, 0, 5, 15, 45, 115, 230, 0][rank],
+            ],
+            [781 + 35 * center, 740 + 28 * center],
+            [825 + 16 * center, 800 + 12 * center],
+            [1276 + if rank == 6 { 55 } else { 0 }, 1310 + 6 * center],
+            [2538, 2538 + 18 * center],
+            [-24 * rank as i32 - 21 * x, 42 * center],
+        ];
+        for (table, value) in squares.iter_mut().zip(values) {
+            table[sq] = value;
+        }
+    }
+    EvalState { squares }
+}
+
+fn passed_pawns(pawns: u64, enemy: u64) -> u64 {
+    // Both masks face north. Fill behind enemy pawns and on adjacent files.
+    let west = (enemy & !0x0101_0101_0101_0101) >> 1;
+    let east = (enemy & !0x8080_8080_8080_8080) << 1;
+    let mut blocked = (enemy | west | east) >> 8;
+    blocked |= blocked >> 8;
+    blocked |= blocked >> 16;
+    blocked |= blocked >> 32;
+    pawns & !blocked
+}
+
+#[derive(Default)]
+struct Side {
+    mg: i32,
+    eg: i32,
+    attacks: u64,
+}
+
+fn evaluate_side(state: &EvalState, b: &EvalBoard, color: Color) -> Side {
+    let mut score = Side::default();
+    let own = if color.is_white() { b.white } else { b.black };
+    let occupied = Bitboard(b.white | b.black);
+    let pieces = [b.pawns, b.knights, b.bishops, b.rooks, b.queens, b.kings];
+    for ((role, mask), table) in Role::ALL.into_iter().zip(pieces).zip(&state.squares) {
+        // Reference mobility and bonus per extra reachable square in each phase.
+        let (base, mg, eg) = match role {
+            Role::Knight => (4, 14, 12),
+            Role::Bishop => (6, 12, 10),
+            Role::Rook => (7, 7, 9),
+            Role::Queen => (12, 4, 6),
+            _ => (0, 0, 0),
+        };
+        let mut role_attacks = 0;
+        for sq in Bitboard(mask & own) {
+            let moves = attacks::attacks(sq, role.of(color), occupied).0;
+            role_attacks |= moves;
+            let mobility = (moves & !own).count_ones() as i32 - base;
+            let relative = if color.is_white() {
+                sq
+            } else {
+                sq.flip_vertical()
+            };
+            let [middle, end] = table[relative as usize];
+            score.mg += middle + mobility * mg;
+            score.eg += end + mobility * eg;
+        }
+        score.attacks |= role_attacks;
+        if role == Role::Pawn {
+            let targets = (b.knights | b.bishops | b.rooks | b.queens) & !own;
+            let threats = (targets & role_attacks).count_ones() as i32;
+            score.mg += 160 * threats;
+            score.eg += 190 * threats;
+        }
+    }
+    let relative = |bits: u64| {
+        if color.is_white() {
+            bits
+        } else {
+            bits.swap_bytes()
+        }
+    };
+    let passed = passed_pawns(relative(b.pawns & own), relative(b.pawns & !own));
+    for sq in Bitboard(passed) {
+        let bonus = [0, 5, 10, 20, 50, 110, 200, 0][sq.rank() as usize];
+        score.mg += bonus;
+        score.eg += 2 * bonus;
+    }
+    if (b.bishops & own).count_ones() >= 2 {
+        score.mg += 75;
+        score.eg += 95;
+    }
+    score
+}
+
+// Credit only the most valuable undefended target. Attacks ignore pins.
+fn capture_bonus(b: &EvalBoard, loose: u64) -> i32 {
+    if loose & b.queens != 0 {
+        2200
+    } else if loose & b.rooks != 0 {
+        1160
+    } else if loose & (b.knights | b.bishops) != 0 {
+        720
+    } else if loose & b.pawns != 0 {
+        180
+    } else {
+        0
     }
 }
 
 #[unsafe(no_mangle)]
-pub extern "C" fn chess_evaluate(state: &EvalState, board: &EvalBoard, white_to_move: bool) -> i32 {
-    let balance = |pieces: u64| {
-        (board.white & pieces).count_ones() as i32 - (board.black & pieces).count_ones() as i32
+pub extern "C" fn chess_evaluate(state: &EvalState, b: &EvalBoard, white_to_move: bool) -> i32 {
+    let white = evaluate_side(state, b, Color::White);
+    let black = evaluate_side(state, b, Color::Black);
+    let (us, them, enemy) = if white_to_move {
+        (white, black, b.black)
+    } else {
+        (black, white, b.white)
     };
-    let score = balance(board.pawns) * state.pawn
-        + balance(board.knights) * state.knight
-        + balance(board.bishops) * state.bishop
-        + balance(board.rooks) * state.rook
-        + balance(board.queens) * state.queen;
-    if white_to_move { score } else { -score }
+    // Starting material has 24 phase points. Promotions can push it above 24.
+    let phase = (b.knights.count_ones()
+        + b.bishops.count_ones()
+        + 2 * b.rooks.count_ones()
+        + 4 * b.queens.count_ones())
+    .min(24) as i32;
+    let score = ((us.mg - them.mg) * phase + (us.eg - them.eg) * (24 - phase)) / 24;
+    // Opposite-colored bishops with no other pieces except pawns and kings.
+    let score = if b.knights | b.rooks | b.queens == 0
+        && (b.bishops & b.white).count_ones() == 1
+        && (b.bishops & b.black).count_ones() == 1
+        && (b.bishops & 0x55aa_55aa_55aa_55aa).count_ones() == 1
+    {
+        score / 2
+    } else {
+        score
+    };
+    const TEMPO: i32 = 25;
+    score + TEMPO + capture_bonus(b, enemy & us.attacks & !them.attacks)
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
+    use shakmaty::fen::Fen;
 
-    #[test]
-    fn balanced_material() {
-        let board = EvalBoard {
-            white: 0xffff,
-            black: 0xffff000000000000,
-            pawns: 0x00ff00000000ff00,
-            knights: 0x4200000000000042,
-            bishops: 0x2400000000000024,
-            rooks: 0x8100000000000081,
-            queens: 0x0800000000000008,
-            kings: 0x1000000000000010,
-        };
-        assert_eq!(chess_evaluate(&chess_init(), &board, true), 0);
+    fn board(fen: &str) -> EvalBoard {
+        let b = fen.parse::<Fen>().unwrap().into_setup().board;
+        EvalBoard {
+            white: b.white().0,
+            black: b.black().0,
+            pawns: b.pawns().0,
+            knights: b.knights().0,
+            bishops: b.bishops().0,
+            rooks: b.rooks().0,
+            queens: b.queens().0,
+            kings: b.kings().0,
+        }
     }
 
     #[test]
-    fn exchange_and_two_pawns() {
-        let board = EvalBoard {
-            white: 0x311,
-            black: 0x1400000000000000,
-            pawns: 0x300,
-            knights: 0,
-            bishops: 0x0400000000000000,
-            rooks: 1,
-            queens: 0,
-            kings: 0x1000000000000010,
-        };
+    fn mirrored_positions_score_equally() {
         let state = chess_init();
-        assert_eq!(chess_evaluate(&state, &board, true), 867);
-        assert_eq!(chess_evaluate(&state, &board, false), -867);
+        let a = board("4k3/3p4/8/1P6/3N4/8/8/4K3 w - - 0 1");
+        let b = board("4k3/8/8/3n4/1p6/8/3P4/4K3 b - - 0 1");
+        assert_eq!(
+            chess_evaluate(&state, &a, true),
+            chess_evaluate(&state, &b, false)
+        );
+        assert!(chess_evaluate(&state, &a, true) > 0);
+        assert!(chess_evaluate(&state, &a, false) < 0);
     }
 
     #[test]
-    fn promoted_queens_against_a_knight_use_supplied_weights() {
-        let board = EvalBoard {
-            white: 0x310,
-            black: 0x1200000000000000,
-            pawns: 0,
-            knights: 0x0200000000000000,
-            bishops: 0,
-            rooks: 0,
-            queens: 0x300,
-            kings: 0x1000000000000010,
-        };
+    fn king_prefers_safety_early_and_activity_late() {
+        let state = chess_init();
+        let home = state.squares[5][6];
+        let center = state.squares[5][27];
+        assert!(home[0] > center[0]);
+        assert!(home[1] < center[1]);
+    }
+
+    #[test]
+    fn only_enemy_pawns_ahead_on_nearby_files_stop_passers() {
+        let a4 = 1 << 24;
+        assert_eq!(passed_pawns(a4, 1 << 33), 0); // b5
+        assert_eq!(passed_pawns(a4, 1 << 56), 0); // a8
+        assert_eq!(passed_pawns(a4, (1 << 17) | (1 << 39)), a4); // b3 and h5
+    }
+
+    #[test]
+    fn promoted_queens_use_supplied_tables() {
         let mut state = chess_init();
-        assert_eq!(chess_evaluate(&state, &board, true), 4295);
-        state.queen = 2500;
-        assert_eq!(chess_evaluate(&state, &board, true), 4219);
+        let b = board("4k3/8/8/8/8/8/QQ6/4K3 w - - 0 1");
+        let before = chess_evaluate(&state, &b, true);
+        for values in &mut state.squares[4] {
+            values[0] += 100;
+            values[1] += 100;
+        }
+        assert_eq!(chess_evaluate(&state, &b, true), before + 200);
     }
 }
