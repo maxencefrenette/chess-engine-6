@@ -1,20 +1,18 @@
 //! Static evaluation in Stockfish internal units, from the side to move.
 
 mod bitboard;
+mod calibration;
 mod draw;
+mod features;
 mod hce;
 mod kpk;
-mod linear;
-mod minor;
-mod opening;
 mod params;
-mod pawns;
-mod rooks;
 #[cfg(feature = "scoring")]
 mod sample;
 mod see;
 #[cfg(feature = "training")]
 mod train;
+mod weights;
 
 pub use bitboard::EvalBoard;
 #[cfg(feature = "scoring")]
@@ -28,10 +26,10 @@ use std::sync::LazyLock;
 pub struct EvalState {
     buckets: [Hce; HCE.len()],
     endgames: [Hce; ENDGAMES.len()],
-    pawns: pawns::Pawns,
-    rooks: rooks::Rooks,
-    opening: opening::Opening,
-    minors: [minor::Minor; 4],
+    pawns: Hce,
+    rooks: Hce,
+    opening: Hce,
+    minors: [Hce; 4],
 }
 
 const HCE: [(&str, u32, u32); 15] = [
@@ -169,13 +167,23 @@ impl EvalBoard {
         base + usize::from(pawns_and_queens >= 2)
     }
 
+    fn is_opening(&self) -> bool {
+        let minors = self.bishops | self.knights;
+        self.pawns & 0xff00_0000_0000_00ff == 0
+            && [self.white, self.black].into_iter().all(|side| {
+                (side & self.queens).count_ones() == 1
+                    && (side & minors).count_ones() >= 3
+                    && (side & self.kings).count_ones() == 1
+            })
+    }
+
     pub fn evaluator_id(&self) -> EvaluatorId {
         use EvaluatorId::*;
         if draw::insufficient_material(self) {
             return Draw;
         }
         let count = (self.white | self.black).count_ones();
-        if count >= 25 && opening::matches(self) {
+        if count >= 25 && self.is_opening() {
             return Opening;
         }
         if self.queens == 0
@@ -192,7 +200,7 @@ impl EvalBoard {
                 return match self.bishops.count_ones() {
                     0 => Nvn,
                     1 => Bvn,
-                    _ if crate::hce::Hce::opposite_bishops(self) => BvbOpposite,
+                    _ if (self.bishops & 0x55aa_55aa_55aa_55aa).count_ones() == 1 => BvbOpposite,
                     _ => BvbSame,
                 };
             }
@@ -308,165 +316,4 @@ pub extern "C" fn chess_evaluate(state: &EvalState, board: &EvalBoard, white_to_
 }
 
 #[cfg(test)]
-mod tests {
-    use super::*;
-    use crate::bitboard::board;
-
-    #[test]
-    fn routes_openings_and_preserves_color_symmetry() {
-        let state = chess_init();
-        for fen in [
-            "rnbqkbnr/pppppppp/8/8/8/8/PPPPPPPP/RNBQKBNR",
-            "rnbqkb1r/ppppp3/8/8/8/8/PPPPPP2/RNBQKB1R", // 25 pieces, three minors each
-        ] {
-            let b = board(fen);
-            assert_eq!(b.evaluator_id(), EvaluatorId::Opening);
-            assert_eq!(state.eval(&b, true), state.opening.eval(&b, true));
-        }
-        let a = board("rnbqkbnr/pppppppp/8/8/4P3/5N2/PPPP1PPP/RNBQKB1R");
-        let b = board("rnbqkb1r/pppp1ppp/5n2/4p3/8/8/PPPPPPPP/RNBQKBNR");
-        assert_eq!(state.eval(&a, false), state.eval(&b, true));
-    }
-
-    #[cfg(feature = "training")]
-    #[test]
-    fn opening_training_reduces_clipped_error() {
-        let mut opening = opening::Opening::default();
-        let samples = [Sample::test(
-            "rnbqkbnr/pppppppp/8/8/4P3/8/PPPP1PPP/RNBQKBNR b",
-            50,
-        )];
-        let before = total_error(&opening, &samples, 300);
-        opening.train(&samples, 300).unwrap();
-        assert!(total_error(&opening, &samples, 300) < before);
-    }
-
-    #[test]
-    fn routes_hce_by_count_and_material() {
-        let state = chess_init();
-        use EvaluatorId::{Endgame, Hce};
-        for (fen, expected) in [
-            ("rnb1kbnr/pppppppp/8/8/8/8/PPPPPPPP/RNB1KBNR", Hce(14)), // 30
-            ("r1bqkb1r/ppppp3/8/8/8/8/PPPPPP2/RNBQKBNR", Hce(13)),    // 25
-            ("rnbqkbnr/pppp4/8/8/8/8/PPPP4/RNBQKBNR", Hce(9)),        // 24
-            ("rnbqkbnr/ppppp3/8/8/8/8/PPP5/RNBQKBNR", Hce(11)),
-            ("2kr3r/pppppppp/8/8/8/8/PPPPPPPP/R4RK1", Hce(12)),
-            ("2kr3r/pppppppp/8/8/8/8/PPPPPP2/R4RK1", Hce(10)),
-            ("2kr3r/pppppppp/8/8/8/8/PPPPPPPP/R3K2R", Hce(8)),
-            ("rnbqkbnr/pp6/8/8/8/8/PP6/RNBQKBNR", Hce(7)), // 20
-            ("rnbqkbnr/pppp4/8/8/8/8/P7/RNBQKBNR", Hce(11)), // 21
-            ("rnbqkbnr/8/8/8/8/8/P7/RNBQKBNR", Hce(6)),    // 17
-            ("rnbqkbnr/8/8/8/8/8/8/RNBQKBNR", Hce(3)),     // 16
-            ("r3k2r/pppp4/8/8/8/8/PPP5/R3K2R", Hce(2)),    // 13
-            ("r3k2r/ppp5/8/8/8/8/PPP5/R3K2R", Hce(1)),     // 12
-            ("r3k2r/ppp5/8/8/8/8/8/R3K2R", Hce(5)),        // 9, odd and unbalanced
-            ("r3k2r/pp6/8/8/8/8/P7/R3K2R", Hce(0)),        // 9
-            ("r3k2r/ppp5/8/8/8/8/P7/R3K2R", Hce(4)),
-            ("r3k2r/p7/8/8/8/8/P7/R3K2R", Endgame(13)), // 8
-            ("r3k2r/8/8/8/8/8/PP6/R3K2R", Endgame(6)),
-            ("r3k2r/8/8/8/8/8/P7/R3K2R", Endgame(8)),
-            ("4k2r/8/8/8/8/8/8/3QK3", Endgame(15)),
-            ("4k2r/8/8/8/8/8/8/3BK3", Endgame(11)),
-            ("rnb1kbnr/pppppppp/8/8/8/8/PPPPPPPP/RNBQKBN1", Hce(13)),
-        ] {
-            let b = board(fen);
-            assert_eq!(b.evaluator_id(), expected, "{fen}");
-            assert_eq!(
-                chess_evaluate(state, &b, true),
-                state.evaluator(expected).eval(&b, true),
-                "{fen}"
-            );
-        }
-    }
-
-    #[test]
-    fn routes_material_endings_by_pawns_queens_and_minors() {
-        for (fen, name) in [
-            (
-                "4k3/8/8/8/8/8/PPP5/2B1K3",
-                "endgame/unequal-gap2plus-rookless-3pplus",
-            ),
-            (
-                "4k3/8/8/8/8/8/PPP5/R3K3",
-                "endgame/unequal-gap2plus-rook-3pplus",
-            ),
-            ("4k2r/8/8/8/8/8/PP6/2B1K3", "endgame/unequal-gap0-1-2pq"),
-            (
-                "4k2r/8/8/8/8/8/8/3QK3",
-                "endgame/equal-gap4plus-no-minor-0-1pq",
-            ),
-            (
-                "4k3/p7/8/8/8/8/8/3QK3",
-                "endgame/equal-gap4plus-no-minor-2pluspq",
-            ),
-            (
-                "4k1n1/8/8/8/8/8/8/3QK3",
-                "endgame/equal-gap4plus-minor-0-1pq",
-            ),
-            (
-                "4k1n1/p7/8/8/8/8/P7/3QK3",
-                "endgame/equal-gap4plus-minor-2pluspq",
-            ),
-        ] {
-            let b = board(fen);
-            assert_eq!(b.evaluator_id().name(), name, "{fen}");
-        }
-    }
-
-    #[test]
-    fn bishop_pair_override_only_affects_its_bucket() {
-        let mut state = params::init();
-        let early = board("rnbqk1nr/pppppppp/8/8/8/8/PPPPPPPP/RNBQKB1R");
-        let late = board("4k3/8/8/8/8/8/8/2B1KB2");
-        let before = chess_evaluate(&state, &late, true);
-        let unchanged = chess_evaluate(&state, &early, true);
-        let other_side = chess_evaluate(&state, &late, false);
-        state.endgames[0].weights.bishop_pair += 50;
-        assert_eq!(chess_evaluate(&state, &late, false), other_side - 50);
-        assert_eq!(chess_evaluate(&state, &late, true), before + 50);
-        assert_eq!(chess_evaluate(&state, &early, true), unchanged);
-    }
-
-    #[test]
-    fn bishop_pairs_cancel() {
-        let mut state = params::init();
-        let both = board("rnb1kbnr/pppppppp/8/8/8/8/PPPPPPPP/RNB1KBNR");
-        let before = chess_evaluate(&state, &both, true);
-        state.buckets[14].weights.bishop_pair += 50;
-        assert_eq!(chess_evaluate(&state, &both, true), before);
-    }
-
-    #[test]
-    fn mirrored_positions_score_equally() {
-        let state = chess_init();
-        let a = board("4k3/3p4/8/1P6/3N4/8/8/4K3 w - - 0 1");
-        let b = board("4k3/8/8/3n4/1p6/8/3P4/4K3 b - - 0 1");
-        assert_eq!(
-            chess_evaluate(state, &a, true),
-            chess_evaluate(state, &b, false)
-        );
-        assert!(chess_evaluate(state, &a, true) > 0);
-        assert!(chess_evaluate(state, &a, false) < 0);
-    }
-
-    #[test]
-    fn king_prefers_safety_early_and_activity_late() {
-        let state = chess_init();
-        let early = &state.buckets[14].squares[5];
-        let late = &state.endgames[0].squares[5];
-        let (home, center) = (6, 27); // g1 and d4
-        assert!(early[home] > early[center]);
-        assert!(late[home] < late[center]);
-    }
-
-    #[test]
-    fn promoted_queens_use_supplied_tables() {
-        let mut state = params::init();
-        let b = board("4k3/8/8/8/8/8/QQ6/4K3 w - - 0 1");
-        let before = chess_evaluate(&state, &b, true);
-        for value in &mut state.endgames[0].squares[4] {
-            *value += 100;
-        }
-        assert_eq!(chess_evaluate(&state, &b, true), before + 200);
-    }
-}
+mod tests;

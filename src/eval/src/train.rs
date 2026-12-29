@@ -1,210 +1,119 @@
-use crate::{Sample, TrainingLoss, hce::Hce, params::Weights};
+use crate::{
+    Sample, TrainingLoss,
+    calibration::Calibration,
+    features::{Features, features},
+    hce::Hce,
+    weights::{N, Weights},
+};
 use anyhow::{Context, Result};
-use nalgebra::{SMatrix, SVector};
-
-// Tempo, bishop pair, then piece balances for pawn through queen.
-type Features = SVector<f64, 7>;
-
-impl Tunable for Weights {
-    fn coordinates(&mut self) -> impl Iterator<Item = &mut i32> {
-        use std::slice::from_mut;
-        [
-            from_mut(&mut self.tempo),
-            from_mut(&mut self.bishop_pair),
-            &mut self.material,
-            &mut self.center,
-            &mut self.pawn_rank,
-            from_mut(&mut self.pawn_center_file),
-            from_mut(&mut self.rook_seventh),
-            from_mut(&mut self.king_rank),
-            from_mut(&mut self.king_center_file),
-            self.mobility.as_flattened_mut(),
-            from_mut(&mut self.pawn_threat),
-            &mut self.passed_pawn,
-            &mut self.capture,
-            from_mut(&mut self.opposite_bishops_percent),
-        ]
-        .into_iter()
-        .flatten()
-        .chain(self.development.iter_mut().flatten())
-    }
-}
+use nalgebra::{DMatrix, DVector};
 
 impl Hce {
-    fn features(&self, sample: &Sample) -> Features {
-        let b = &sample.board;
-        let (us, them) = if sample.white_to_move {
-            (b.white, b.black)
-        } else {
-            (b.black, b.white)
-        };
-        let scale = if Self::opposite_bishops(b) {
-            f64::from(self.weights.opposite_bishops_percent) / 100.0
-        } else {
-            1.0
-        };
-        let mut x = Features::zeros();
-        x[0] = 1.0;
-        x[1] = f64::from((b.bishops & us).count_ones() >= 2)
-            - f64::from((b.bishops & them).count_ones() >= 2);
-        for (i, pieces) in [b.pawns, b.knights, b.bishops, b.rooks, b.queens]
-            .into_iter()
-            .enumerate()
-        {
-            let balance =
-                f64::from((pieces & us).count_ones()) - f64::from((pieces & them).count_ones());
-            x[2 + i] = balance * scale;
-        }
-        x * (100.0 / sample.units_per_pawn)
-    }
-
-    // Ridge regression on the residual keeps unsupported weights close to their starting values.
-    fn correction(&self, samples: &[Sample], limit: i32, offset: Features) -> Result<Features> {
-        const RIDGE: f64 = 10.0;
-        let mut gram = SMatrix::<f64, 7, 7>::identity() * RIDGE;
-        let mut rhs = -RIDGE * offset;
-        for sample in samples {
-            let x = self.features(sample);
-            let residual = sample.residual(self, limit);
-            gram += x * x.transpose();
-            rhs += x * residual as f64;
-        }
-        Ok(gram
-            .cholesky()
-            .context("failed to solve HCE regression")?
-            .solve(&rhs))
-    }
-
     pub(super) fn fit(&mut self, samples: &[Sample], limit: i32) -> Result<TrainingLoss> {
-        let before = crate::total_error(self, samples, limit);
+        // All trials reuse these columns, including SEE and the attack maps.
+        let xs: Vec<_> = samples
+            .iter()
+            .map(|s| features(&s.board, s.white_to_move))
+            .collect();
+        let loss = |weights: &[i32; N], table: &Calibration| -> u64 {
+            samples
+                .iter()
+                .zip(&xs)
+                .map(|(s, x)| {
+                    let score = table.apply(x, x.score(weights));
+                    s.residual_from_score(score, limit).unsigned_abs()
+                })
+                .sum()
+        };
+        let prior = self.weights.vector();
+        let before = loss(&prior, &self.calibration);
         let mut best = before;
-        let mut offset = Features::zeros();
-        for _ in 0..8 {
-            let delta = self.correction(samples, limit, offset)?;
-            let mut improved = false;
-            // Rounding and clipping make the linear model approximate. Check the actual evaluator.
-            for step in [1.0, 0.5, 0.25, 0.125] {
-                let mut w = self.weights;
-                let update = (delta * step).map(|v| v.round() as i32);
-                w.tempo += update[0];
-                w.bishop_pair += update[1];
-                for (v, d) in w.material.iter_mut().zip(update.iter().skip(2)) {
-                    *v += d;
-                }
-                let candidate = Self::new(w);
-                let loss = crate::total_error(&candidate, samples, limit);
-                if loss < best {
-                    offset += update.map(f64::from);
-                    *self = candidate;
-                    best = loss;
-                    improved = true;
-                    break;
-                }
-            }
-            if !improved {
+        let mut weights = prior;
+        let identity = Calibration::default();
+        let mut linear = loss(&weights, &identity);
+        let mut fitted = weights;
+        // Iteratively reweighted least squares approaches MAE. Start with a smooth
+        // loss and narrow its quadratic region as the material fit stabilizes.
+        for floor in [140., 140., 65., 65., 65., 24., 24., 24.] {
+            let next = regression(&xs, samples, limit, &prior, &weights, floor)?;
+            if next == weights {
                 break;
             }
-        }
-        // Refine every weight against the actual loss, including nonlinear terms.
-        let after = refine(&mut self.weights, &[16, 4, 1], best, |w| {
-            if w.valid() {
-                crate::total_error(&Self::new(*w), samples, limit)
-            } else {
-                u64::MAX
+            weights = next;
+            let error = loss(&weights, &identity);
+            if error < linear {
+                linear = error;
+                fitted = weights;
             }
-        });
-        *self = Self::new(self.weights);
-        Ok(TrainingLoss { before, after })
+        }
+        // Only accept changes that improve the same clipped and rounded loss
+        // reported by chess-mae, including the effect of the calibration table.
+        for table in [identity, Calibration::fit(&xs, samples, &fitted, limit)] {
+            let error = loss(&fitted, &table);
+            if error < best {
+                best = error;
+                self.weights = Weights::from_vector(&fitted);
+                self.calibration = table;
+            }
+        }
+        Ok(TrainingLoss {
+            before,
+            after: best,
+        })
     }
 }
 
-pub(super) fn save(path: &std::path::Path, weights: &impl serde::Serialize) -> Result<()> {
-    let temp = path.with_extension("toml.tmp");
-    std::fs::write(&temp, toml::to_string(weights)?)?;
-    std::fs::rename(temp, path)?;
-    Ok(())
-}
-
-pub(super) trait Tunable: Copy {
-    fn coordinates(&mut self) -> impl Iterator<Item = &mut i32>;
-}
-
-pub(super) const STEPS: &[i32] = &[128, 64, 32, 16, 8, 4, 2, 1];
-
-pub(super) fn tune<W: Tunable + crate::Evaluator>(
-    weights: &mut W,
+fn regression(
+    xs: &[Features],
     samples: &[Sample],
     limit: i32,
-) -> TrainingLoss {
-    let loss = |w: &W| crate::total_error(w, samples, limit);
-    let before = loss(weights);
-    let after = refine(weights, STEPS, before, loss);
-    TrainingLoss { before, after }
-}
-
-fn refine<W: Tunable>(weights: &mut W, steps: &[i32], best: u64, loss: impl Fn(&W) -> u64) -> u64 {
-    let count = weights.coordinates().count();
-    descend(
-        weights,
-        count,
-        steps,
-        best,
-        |w, i, delta| {
-            let mut candidate = *w;
-            *candidate.coordinates().nth(i).unwrap() += delta;
-            loss(&candidate)
-        },
-        |w, i, delta| *w.coordinates().nth(i).unwrap() += delta,
-    )
-}
-
-// Evaluate both directions from the same state. On a tie keep the first improvement.
-pub(super) fn descend<S>(
-    state: &mut S,
-    count: usize,
-    steps: &[i32],
-    mut best: u64,
-    loss: impl Fn(&S, usize, i32) -> u64,
-    mut apply: impl FnMut(&mut S, usize, i32),
-) -> u64 {
-    for &step in steps {
-        for i in 0..count {
-            let mut change = 0;
-            for delta in [-step, step] {
-                let error = loss(state, i, delta);
-                if error < best {
-                    best = error;
-                    change = delta;
-                }
+    prior: &[i32; N],
+    weights: &[i32; N],
+    floor: f32,
+) -> Result<[i32; N]> {
+    const RIDGE: f32 = 12.;
+    const BATCH: usize = 2048;
+    let mut gram = DMatrix::identity(N, N) * RIDGE;
+    let mut rhs = DVector::from_iterator(N, prior.iter().map(|&v| v as f32 * RIDGE));
+    let mut batch = DMatrix::zeros(N, BATCH);
+    for (chunk, rows) in samples.chunks(BATCH).zip(xs.chunks(BATCH)) {
+        for (i, (s, x)) in chunk.iter().zip(rows).enumerate() {
+            let score = x.score(weights) as f32;
+            let scale = (s.units_per_pawn / 100.) as f32;
+            let target = s.search_cp.clamp(-limit, limit);
+            let units = target as f32 * scale;
+            // Account for the position-dependent conversion to centipawns.
+            // A correctly saturated prediction has no residual to fit.
+            let mut w = 300. / ((score - units).abs().max(floor) * scale);
+            if target.abs() == limit && score * target.signum() as f32 > limit as f32 * scale {
+                w = 0.;
+            } else if floor < 140. && score.abs() > (limit as f32 + 50.) * scale {
+                w *= 0.05;
             }
-            if change != 0 {
-                apply(state, i, change);
+            let column = &mut batch.as_mut_slice()[i * N..][..N];
+            let factor = w.sqrt();
+            let y = w * units;
+            for ((v, &value), r) in column.iter_mut().zip(&x.values).zip(rhs.as_mut_slice()) {
+                *v = value as f32 * factor;
+                *r += value as f32 * y;
             }
         }
+        let matrix = batch.columns(0, chunk.len());
+        gram.gemm(1., &matrix, &matrix.transpose(), 1.);
     }
-    best
+    let fit = gram
+        .cholesky()
+        .context("could not solve HCE regression")?
+        .solve(&rhs);
+    Ok(std::array::from_fn(|i| fit[i].round() as i32))
 }
 
 #[cfg(test)]
 mod tests {
-    use super::Tunable;
+
     use crate::{Evaluator, Sample, params, total_error};
 
     const FEN: &str = "4k3/8/8/8/8/8/8/4K3 w - - 0 1";
-
-    #[test]
-    fn descent_keeps_the_first_improvement_and_skips_equal_loss() {
-        let mut value = 0;
-        super::descend(
-            &mut value,
-            1,
-            &[2, 1],
-            1,
-            |&v, _, delta| if v + delta == 0 { 1 } else { 0 },
-            |v, _, delta| *v += delta,
-        );
-        assert_eq!(value, -2);
-    }
 
     #[test]
     fn every_serialized_weight_is_trainable() {
@@ -215,29 +124,15 @@ mod tests {
                 _ => assert_eq!(value.as_integer(), Some(37)),
             }
         }
-        let mut weights = params::init().buckets[13].weights;
-        assert!(weights.development.is_some());
-        for weight in weights.coordinates() {
-            *weight = 37;
-        }
+        let weights = crate::weights::Weights::from_vector(&[37; crate::weights::N]);
         let serialized = toml::to_string(&weights).unwrap();
         check(&toml::from_str(&serialized).unwrap());
-        let hce = crate::hce::Hce::parse(&serialized).unwrap();
-        assert_eq!(hce.squares[0][8], 0); // 37 material - 2 * 37 center + 37 rank
-    }
-
-    #[test]
-    fn scaling_limits_are_enforced() {
-        let mut w = params::init().buckets[0].weights;
-        w.opposite_bishops_percent = -1;
-        assert!(crate::hce::Hce::parse(&toml::to_string(&w).unwrap()).is_err());
-        w.opposite_bishops_percent = 101;
-        assert!(!w.valid());
+        assert_eq!(weights.vector(), [37; crate::weights::N]);
     }
 
     #[test]
     fn fits_tempo_without_changing_unobserved_weights() {
-        let mut hce = params::init().buckets[0];
+        let mut hce = params::init().buckets[0].clone();
         hce.weights.tempo = 0;
         let before = hce.weights;
         let samples: Vec<_> = (0..200).map(|_| Sample::test(FEN, 50)).collect();
@@ -252,7 +147,7 @@ mod tests {
 
     #[test]
     fn rejects_a_regression_toward_outliers_when_the_median_is_exact() {
-        let mut hce = params::init().buckets[0];
+        let mut hce = params::init().buckets[0].clone();
         hce.weights.tempo = 0;
         let samples: Vec<_> = (0..200)
             .map(|i| Sample::test(FEN, if i < 50 { 300 } else { 0 }))

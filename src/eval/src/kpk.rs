@@ -22,7 +22,7 @@ fn neighbors(squares: u64) -> u64 {
 
 impl Kpk {
     // All squares are relative to the pawn's color (pushing north).
-    pub(super) fn wins(&self, pawn: u32, king: u32, defender: u32, attacking: bool) -> bool {
+    fn wins(&self, pawn: u32, king: u32, defender: u32, attacking: bool) -> bool {
         let flip = if pawn & 4 == 0 { 0 } else { 7 };
         let pawn = (pawn ^ flip) as usize;
         let index = (pawn / 8 - 1) * 4 + pawn % 8;

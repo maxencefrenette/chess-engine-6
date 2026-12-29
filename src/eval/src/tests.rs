@@ -1,0 +1,277 @@
+use super::*;
+use crate::bitboard::board;
+
+#[test]
+fn routes_openings_and_preserves_color_symmetry() {
+    let state = chess_init();
+    for fen in [
+        "rnbqkbnr/pppppppp/8/8/8/8/PPPPPPPP/RNBQKBNR",
+        "rnbqkb1r/ppppp3/8/8/8/8/PPPPPP2/RNBQKB1R", // 25 pieces, three minors each
+    ] {
+        let b = board(fen);
+        assert_eq!(b.evaluator_id(), EvaluatorId::Opening);
+        assert_eq!(state.eval(&b, true), state.opening.eval(&b, true));
+    }
+    let a = board("rnbqkbnr/pppppppp/8/8/4P3/5N2/PPPP1PPP/RNBQKB1R");
+    let b = board("rnbqkb1r/pppp1ppp/5n2/4p3/8/8/PPPPPPPP/RNBQKBNR");
+    assert_eq!(state.eval(&a, false), state.eval(&b, true));
+}
+
+#[cfg(feature = "training")]
+#[test]
+fn opening_training_reduces_clipped_error() {
+    let mut opening = Hce::default();
+    let samples = [Sample::test(
+        "rnbqkbnr/pppppppp/8/8/4P3/8/PPPP1PPP/RNBQKBNR b",
+        50,
+    )];
+    let before = total_error(&opening, &samples, 300);
+    opening.train(&samples, 300).unwrap();
+    assert!(total_error(&opening, &samples, 300) < before);
+}
+
+#[test]
+fn routes_hce_by_count_and_material() {
+    let state = chess_init();
+    use EvaluatorId::{Endgame, Hce};
+    for (fen, expected) in [
+        ("rnb1kbnr/pppppppp/8/8/8/8/PPPPPPPP/RNB1KBNR", Hce(14)), // 30
+        ("r1bqkb1r/ppppp3/8/8/8/8/PPPPPP2/RNBQKBNR", Hce(13)),    // 25
+        ("rnbqkbnr/pppp4/8/8/8/8/PPPP4/RNBQKBNR", Hce(9)),        // 24
+        ("rnbqkbnr/ppppp3/8/8/8/8/PPP5/RNBQKBNR", Hce(11)),
+        ("2kr3r/pppppppp/8/8/8/8/PPPPPPPP/R4RK1", Hce(12)),
+        ("2kr3r/pppppppp/8/8/8/8/PPPPPP2/R4RK1", Hce(10)),
+        ("2kr3r/pppppppp/8/8/8/8/PPPPPPPP/R3K2R", Hce(8)),
+        ("rnbqkbnr/pp6/8/8/8/8/PP6/RNBQKBNR", Hce(7)), // 20
+        ("rnbqkbnr/pppp4/8/8/8/8/P7/RNBQKBNR", Hce(11)), // 21
+        ("rnbqkbnr/8/8/8/8/8/P7/RNBQKBNR", Hce(6)),    // 17
+        ("rnbqkbnr/8/8/8/8/8/8/RNBQKBNR", Hce(3)),     // 16
+        ("r3k2r/pppp4/8/8/8/8/PPP5/R3K2R", Hce(2)),    // 13
+        ("r3k2r/ppp5/8/8/8/8/PPP5/R3K2R", Hce(1)),     // 12
+        ("r3k2r/ppp5/8/8/8/8/8/R3K2R", Hce(5)),        // 9, odd and unbalanced
+        ("r3k2r/pp6/8/8/8/8/P7/R3K2R", Hce(0)),        // 9
+        ("r3k2r/ppp5/8/8/8/8/P7/R3K2R", Hce(4)),
+        ("r3k2r/p7/8/8/8/8/P7/R3K2R", Endgame(13)), // 8
+        ("r3k2r/8/8/8/8/8/PP6/R3K2R", Endgame(6)),
+        ("r3k2r/8/8/8/8/8/P7/R3K2R", Endgame(8)),
+        ("4k2r/8/8/8/8/8/8/3QK3", Endgame(15)),
+        ("4k2r/8/8/8/8/8/8/3BK3", Endgame(11)),
+        ("rnb1kbnr/pppppppp/8/8/8/8/PPPPPPPP/RNBQKBN1", Hce(13)),
+    ] {
+        let b = board(fen);
+        assert_eq!(b.evaluator_id(), expected, "{fen}");
+        assert_eq!(
+            chess_evaluate(state, &b, true),
+            state.evaluator(expected).eval(&b, true),
+            "{fen}"
+        );
+    }
+}
+
+#[test]
+fn routes_material_endings_by_pawns_queens_and_minors() {
+    for (fen, name) in [
+        (
+            "4k3/8/8/8/8/8/PPP5/2B1K3",
+            "endgame/unequal-gap2plus-rookless-3pplus",
+        ),
+        (
+            "4k3/8/8/8/8/8/PPP5/R3K3",
+            "endgame/unequal-gap2plus-rook-3pplus",
+        ),
+        ("4k2r/8/8/8/8/8/PP6/2B1K3", "endgame/unequal-gap0-1-2pq"),
+        (
+            "4k2r/8/8/8/8/8/8/3QK3",
+            "endgame/equal-gap4plus-no-minor-0-1pq",
+        ),
+        (
+            "4k3/p7/8/8/8/8/8/3QK3",
+            "endgame/equal-gap4plus-no-minor-2pluspq",
+        ),
+        (
+            "4k1n1/8/8/8/8/8/8/3QK3",
+            "endgame/equal-gap4plus-minor-0-1pq",
+        ),
+        (
+            "4k1n1/p7/8/8/8/8/P7/3QK3",
+            "endgame/equal-gap4plus-minor-2pluspq",
+        ),
+    ] {
+        let b = board(fen);
+        assert_eq!(b.evaluator_id().name(), name, "{fen}");
+    }
+}
+
+#[test]
+fn bishop_pair_override_only_affects_its_bucket() {
+    let mut state = params::init();
+    let early = board("rnbqk1nr/pppppppp/8/8/8/8/PPPPPPPP/RNBQKB1R");
+    let late = board("4k3/8/8/8/8/8/8/2B1KB2");
+    state.endgames[0].calibration = Default::default();
+    let before = chess_evaluate(&state, &late, true);
+    let unchanged = chess_evaluate(&state, &early, true);
+    let other_side = chess_evaluate(&state, &late, false);
+    state.endgames[0].weights.bishop_pair += 50;
+    assert_eq!(chess_evaluate(&state, &late, false), other_side - 50);
+    assert_eq!(chess_evaluate(&state, &late, true), before + 50);
+    assert_eq!(chess_evaluate(&state, &early, true), unchanged);
+}
+
+#[test]
+fn bishop_pairs_cancel() {
+    let mut state = params::init();
+    let both = board("rnb1kbnr/pppppppp/8/8/8/8/PPPPPPPP/RNB1KBNR");
+    let before = chess_evaluate(&state, &both, true);
+    state.buckets[14].weights.bishop_pair += 50;
+    assert_eq!(chess_evaluate(&state, &both, true), before);
+}
+
+#[test]
+fn mirrored_positions_score_equally() {
+    let state = chess_init();
+    let a = board("4k3/3p4/8/1P6/3N4/8/8/4K3 w - - 0 1");
+    let b = board("4k3/8/8/3n4/1p6/8/3P4/4K3 b - - 0 1");
+    assert_eq!(
+        chess_evaluate(state, &a, true),
+        chess_evaluate(state, &b, false)
+    );
+    assert!(chess_evaluate(state, &a, true) > 0);
+    assert!(chess_evaluate(state, &a, false) < 0);
+}
+
+#[test]
+fn king_prefers_safety_early_and_activity_late() {
+    let state = chess_init();
+    // Test complete positions because shelter, attacks, and distance to
+    // passed pawns now contribute alongside the king's square.
+    let home = board("r1bq1rk1/pppp1ppp/2n2n2/2b1p3/2B1P3/2N2N2/PPPP1PPP/R1BQ1RK1");
+    let center = board("r1bq1rk1/pppp1ppp/2n2n2/2b1p3/2B1P3/2NK1N2/PPPP1PPP/R1BQ1R2");
+    assert_eq!(home.evaluator_id(), EvaluatorId::Opening);
+    assert!(state.eval(&home, true) > state.eval(&center, true));
+    let home = board("6kr/7p/8/3P4/8/8/8/R5K1");
+    let center = board("6kr/7p/8/3P4/3K4/8/8/R7");
+    assert!(state.eval(&home, true) < state.eval(&center, true));
+}
+
+#[test]
+fn promoted_queens_use_supplied_material() {
+    let mut state = params::init();
+    let b = board("4k3/8/8/8/8/8/QQ6/4K3 w - - 0 1");
+    state.endgames[0].calibration = Default::default();
+    let before = chess_evaluate(&state, &b, true);
+    state.endgames[0].weights.material[4] += 100;
+    assert_eq!(chess_evaluate(&state, &b, true), before + 200);
+}
+
+#[test]
+fn selects_one_minor_per_side_with_pawns() {
+    for (fen, name) in [
+        ("2b4k/8/8/8/8/8/P7/4KB2", "bvb-same"),
+        ("2b4k/8/8/8/8/8/P7/2B1K3", "bvb-opposite"),
+        ("2b4k/8/8/8/8/8/P7/1N2K3", "bvn"),
+        ("1n5k/8/8/8/8/8/P7/2B1K3", "bvn"),
+        ("1n5k/8/8/8/8/8/P7/1N2K3", "nvn"),
+    ] {
+        let b = board(fen);
+        assert_eq!(b.evaluator_id().name(), name);
+    }
+    for fen in [
+        "2b4k/8/8/8/8/8/8/4KB2",
+        "1n5k/8/8/8/8/8/8/1N2K3",
+        "7k/8/8/8/8/8/P7/1NB1K3",
+        "1n5k/8/8/8/8/8/P7/R1B1K3",
+        "1n5k/8/8/8/8/8/P7/1NB1K3",
+    ] {
+        assert!(
+            !matches!(
+                board(fen).evaluator_id(),
+                EvaluatorId::Bvn
+                    | EvaluatorId::Nvn
+                    | EvaluatorId::BvbSame
+                    | EvaluatorId::BvbOpposite
+            ),
+            "{fen}"
+        );
+    }
+}
+
+#[test]
+fn color_reversal_preserves_minor_scores() {
+    let state = chess_init();
+    let a = board("6k1/p4n2/8/2P5/4B3/8/P6P/2K5");
+    let b = board("2k5/p6p/8/4b3/2p5/8/P4N2/6K1");
+    for white in [true, false] {
+        assert_eq!(state.eval(&a, white), state.eval(&b, !white));
+    }
+}
+
+#[cfg(feature = "training")]
+#[test]
+fn cached_training_improves_the_actual_score() {
+    use crate::{Sample, total_error};
+    let mut minor = crate::hce::Hce::default();
+    let samples = [Sample::test("1n5k/8/8/8/8/8/PP6/1N2K3 w", 150)];
+    let initial = total_error(&minor, &samples, 300);
+    let loss = minor.train(&samples, 300).unwrap();
+    assert_eq!(loss.before, initial);
+    assert_eq!(loss.after, total_error(&minor, &samples, 300));
+    assert!(loss.after < initial);
+}
+
+#[test]
+fn requires_one_rook_each_and_at_least_one_pawn() {
+    for (fen, expected) in [
+        ("4k2r/8/8/8/8/8/P7/R3K3", EvaluatorId::Rooks),
+        ("4k2r/pppppppp/8/8/8/8/PPPPPPPP/R3K3", EvaluatorId::Rooks),
+        ("4k2r/8/8/8/8/8/8/R3K3", EvaluatorId::Endgame(11)),
+        ("4k3/8/8/8/8/8/P7/R3K2R", EvaluatorId::Endgame(5)),
+        ("4k2r/8/8/8/8/8/P7/RN2K3", EvaluatorId::Endgame(5)),
+    ] {
+        assert_eq!(board(fen).evaluator_id(), expected);
+    }
+}
+
+#[test]
+fn color_reversal_preserves_rooks_scores() {
+    let white = board("4k2r/6p1/8/1P6/8/8/5P2/1R2K3");
+    let black = board("1r2k3/5p2/8/8/1p6/8/6P1/4K2R");
+    assert_eq!(
+        chess_init().eval(&white, true),
+        chess_init().eval(&black, false)
+    );
+}
+
+#[test]
+fn blocked_rook_cannot_support_a_passer() {
+    let mut rooks = chess_init().rooks.clone();
+    rooks.calibration = Default::default();
+    let clear = board("4k2r/6p1/8/1P6/8/8/8/1R2K3");
+    let blocked = board("4k2r/6p1/8/1P6/8/1K6/8/1R6");
+    let before = rooks.eval(&clear, true);
+    let other = rooks.eval(&blocked, true);
+    rooks.weights.passer_rook_behind += 100;
+    assert_eq!(rooks.eval(&clear, true), before + 100);
+    assert_eq!(rooks.eval(&blocked, true), other);
+}
+
+#[test]
+fn routes_only_multi_pawn_endings() {
+    for (fen, expected) in [
+        ("7k/8/8/8/8/8/PP6/K7", EvaluatorId::Pawns),
+        ("7k/pppppppp/8/8/8/8/PPPPPPPP/K7", EvaluatorId::Pawns),
+        ("7k/8/8/8/8/8/P7/K7", EvaluatorId::Kpk),
+        ("7k/8/8/8/8/8/PP6/KN6", EvaluatorId::Endgame(2)),
+    ] {
+        assert_eq!(board(fen).evaluator_id(), expected);
+    }
+}
+
+#[test]
+fn color_reversal_preserves_pawns_scores() {
+    let white = board("7k/8/8/2P5/8/5p2/8/K7");
+    let black = board("k7/8/5P2/8/2p5/8/8/7K");
+    assert_eq!(
+        chess_init().eval(&white, true),
+        chess_init().eval(&black, false)
+    );
+}

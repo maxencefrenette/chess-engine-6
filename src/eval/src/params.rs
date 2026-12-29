@@ -1,30 +1,4 @@
-use crate::{EvalState, hce::Hce};
-use serde::{Deserialize, Serialize};
-use shakmaty::Role;
-
-// Piece rows follow Role::ALL, omitting the king for material and captures.
-// Rank rows run from the home rank to promotion.
-#[derive(Clone, Copy, Deserialize, Serialize)]
-#[serde(deny_unknown_fields)]
-pub(super) struct Weights {
-    // Per undeveloped minor, shelter pawn and attacked square next to the king.
-    pub development: Option<[i32; 3]>,
-    pub tempo: i32,
-    pub bishop_pair: i32,
-    pub material: [i32; 5],
-    pub center: [i32; 6],
-    pub pawn_rank: [i32; 8],
-    pub pawn_center_file: i32,
-    pub rook_seventh: i32,
-    pub king_rank: i32,
-    pub king_center_file: i32,
-    // Mobility rows are [reference square count, weight].
-    pub mobility: [[i32; 2]; 6],
-    pub pawn_threat: i32,
-    pub passed_pawn: [i32; 8],
-    pub capture: [i32; 5],
-    pub opposite_bishops_percent: i32,
-}
+use crate::EvalState;
 
 pub(super) fn init() -> EvalState {
     // Embed the weights so the engine also works in Fastchess's match directory.
@@ -67,7 +41,7 @@ pub(super) fn init() -> EvalState {
             include_str!("../../../config/endgame/equal-gap4plus-minor-0-1pq.toml"),
             include_str!("../../../config/endgame/equal-gap4plus-minor-2pluspq.toml"),
         ]
-        .map(|s| Hce::parse(s).expect("invalid endgame weights")),
+        .map(|s| toml::from_str(s).expect("invalid endgame weights")),
         minors: [
             include_str!("../../../config/bvb-same.toml"),
             include_str!("../../../config/bvb-opposite.toml"),
@@ -81,47 +55,6 @@ pub(super) fn init() -> EvalState {
             .expect("invalid rook weights"),
         pawns: toml::from_str(include_str!("../../../config/pawns.toml"))
             .expect("invalid pawn weights"),
-        buckets: inputs.map(|s| Hce::parse(s).expect("invalid HCE weights")),
-    }
-}
-
-impl Hce {
-    pub(super) fn parse(input: &str) -> anyhow::Result<Self> {
-        let weights: Weights = toml::from_str(input)?;
-        anyhow::ensure!(weights.valid(), "invalid HCE opposite-bishop scaling");
-        Ok(Self::new(weights))
-    }
-
-    pub(super) fn new(weights: Weights) -> Self {
-        Self {
-            squares: weights.tables(),
-            weights,
-        }
-    }
-}
-
-impl Weights {
-    pub(super) fn valid(&self) -> bool {
-        (0..=100).contains(&self.opposite_bishops_percent)
-    }
-
-    // Fold material and positional weights into a single lookup at initialization.
-    fn tables(&self) -> [[i32; 64]; 6] {
-        std::array::from_fn(|piece| {
-            std::array::from_fn(|sq| {
-                let rank = sq / 8;
-                let file = sq % 8;
-                let x = file.min(7 - file) as i32;
-                let center = crate::bitboard::CENTRALITY[sq];
-
-                let extra = match Role::ALL[piece] {
-                    Role::Pawn => self.pawn_rank[rank] + x * self.pawn_center_file,
-                    Role::Rook if rank == 6 => self.rook_seventh,
-                    Role::King => rank as i32 * self.king_rank + x * self.king_center_file,
-                    _ => 0,
-                };
-                self.material.get(piece).copied().unwrap_or(0) + center * self.center[piece] + extra
-            })
-        })
+        buckets: inputs.map(|s| toml::from_str(s).expect("invalid HCE weights")),
     }
 }

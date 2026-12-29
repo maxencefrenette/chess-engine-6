@@ -1,68 +1,21 @@
-use crate::bitboard::{orient, passed_pawns};
-use crate::{EvalBoard, Evaluator};
-use shakmaty::{Bitboard, Color, Role, attacks};
+//! Each material route has its own fitted weights and score calibration.
+use crate::{EvalBoard, Evaluator, calibration::Calibration, features::features, weights::Weights};
+use serde::{Deserialize, Serialize};
 
-#[derive(Clone, Copy)]
+#[derive(Clone, Default, Deserialize, Serialize)]
+#[serde(deny_unknown_fields)]
 pub(super) struct Hce {
-    pub weights: crate::params::Weights,
-    pub squares: [[i32; 64]; 6],
-}
-
-#[derive(Default)]
-struct Side {
-    value: i32,
-    attacks: u64,
-    king_ring: u64,
-}
-
-impl Hce {
-    pub(super) fn opposite_bishops(b: &EvalBoard) -> bool {
-        b.knights | b.rooks | b.queens == 0
-            && (b.bishops & b.white).count_ones() == 1
-            && (b.bishops & b.black).count_ones() == 1
-            && (b.bishops & 0x55aa_55aa_55aa_55aa).count_ones() == 1
-    }
-
-    fn evaluate_side(&self, b: &EvalBoard, color: Color) -> Side {
-        let mut score = Side::default();
-        let own = if color.is_white() { b.white } else { b.black };
-        let occupied = Bitboard(b.white | b.black);
-        let pieces = [b.pawns, b.knights, b.bishops, b.rooks, b.queens, b.kings];
-        for (i, role) in Role::ALL.into_iter().enumerate() {
-            let mask = pieces[i] & own;
-            let table = &self.squares[i];
-            let [base, weight] = self.weights.mobility[i];
-            let mut role_attacks = 0;
-            for sq in Bitboard(mask) {
-                let moves = attacks::attacks(sq, role.of(color), occupied).0;
-                role_attacks |= moves;
-                let mobility = (moves & !own).count_ones() as i32 - base;
-                let relative = if color.is_white() {
-                    sq
-                } else {
-                    sq.flip_vertical()
-                };
-                score.value += table[relative as usize] + mobility * weight;
-            }
-            score.attacks |= role_attacks;
-            if role == Role::King {
-                score.king_ring = role_attacks;
-            } else if role == Role::Pawn {
-                let targets = (b.knights | b.bishops | b.rooks | b.queens) & !own;
-                let threats = (targets & role_attacks).count_ones() as i32;
-                score.value += self.weights.pawn_threat * threats;
-            }
-        }
-        let relative = orient(color.is_white());
-        let passed = passed_pawns(relative(b.pawns & own), relative(b.pawns & !own));
-        for sq in Bitboard(passed) {
-            score.value += self.weights.passed_pawn[sq.rank() as usize];
-        }
-        score
-    }
+    pub weights: Weights,
+    #[serde(default)]
+    pub calibration: Calibration,
 }
 
 impl Evaluator for Hce {
+    fn eval(&self, b: &EvalBoard, white: bool) -> i32 {
+        let x = features(b, white);
+        self.calibration.apply(&x, x.score(&self.weights.vector()))
+    }
+
     #[cfg(feature = "training")]
     fn train(
         &mut self,
@@ -74,53 +27,16 @@ impl Evaluator for Hce {
 
     #[cfg(feature = "training")]
     fn load(&mut self, path: &std::path::Path) -> anyhow::Result<()> {
-        *self = Self::parse(&std::fs::read_to_string(path)?)?;
+        *self = toml::from_str(&std::fs::read_to_string(path)?)?;
         Ok(())
     }
 
     #[cfg(feature = "training")]
     fn save(&self, path: &std::path::Path) -> anyhow::Result<()> {
-        crate::train::save(path, &self.weights)
-    }
-
-    fn eval(&self, b: &EvalBoard, white_to_move: bool) -> i32 {
-        let white = self.evaluate_side(b, Color::White);
-        let black = self.evaluate_side(b, Color::Black);
-        let (us, them, own, enemy) = if white_to_move {
-            (white, black, b.white, b.black)
-        } else {
-            (black, white, b.black, b.white)
-        };
-        let score = us.value - them.value;
-        let score = if Self::opposite_bishops(b) {
-            score * self.weights.opposite_bishops_percent / 100
-        } else {
-            score
-        };
-        let development = if let Some([minor, cover, pressure]) = self.weights.development {
-            let safety = |side: u64, white: bool, ring: u64, attacks: u64| {
-                let home = if white { 0xff } else { 0xff << 56 };
-                let undeveloped = side & (b.knights | b.bishops) & home;
-                minor * undeveloped.count_ones() as i32
-                    + cover * (ring & side & b.pawns).count_ones() as i32
-                    + pressure * (ring & attacks).count_ones() as i32
-            };
-            safety(own, white_to_move, us.king_ring, them.attacks)
-                - safety(enemy, !white_to_move, them.king_ring, us.attacks)
-        } else {
-            0
-        };
-        let has_pair = |side: u64| i32::from((b.bishops & side).count_ones() >= 2);
-        score
-            + development
-            + self.weights.bishop_pair * (has_pair(own) - has_pair(enemy))
-            + self.weights.tempo
-            + crate::see::See(self.weights.capture).capture_bonus(
-                b,
-                white_to_move,
-                enemy & us.attacks,
-                them.attacks,
-            )
+        let temp = path.with_extension("toml.tmp");
+        std::fs::write(&temp, toml::to_string(self)?)?;
+        std::fs::rename(temp, path)?;
+        Ok(())
     }
 }
 
@@ -130,15 +46,13 @@ mod tests {
 
     #[test]
     fn development_terms_follow_the_side_to_move() {
-        // White has one home-rank minor and one shelter pawn. The black
-        // bishop attacks e2 and f1 next to the white king.
         let b = crate::bitboard::board("4k3/8/8/1b6/8/8/5P2/1N2K3 w");
-        let mut hce = crate::chess_init().buckets[13];
-        hce.weights.development = None;
-        let white = hce.eval(&b, true);
-        let black = hce.eval(&b, false);
-        hce.weights.development = Some([-10, 20, -30]);
-        assert_eq!(hce.eval(&b, true) - white, -10 + 20 - 2 * 30);
-        assert_eq!(hce.eval(&b, false) - black, 10 - 20 + 2 * 30);
+        let mut hce = Hce::default();
+        hce.weights.undeveloped = -10;
+        // Shelter and pressure are measured around the opponent's king.
+        hce.weights.shelter = -20;
+        hce.weights.king_pressure = 30;
+        assert_eq!(hce.eval(&b, true), -10 + 20 - 2 * 30);
+        assert_eq!(hce.eval(&b, false), 10 - 20 + 2 * 30);
     }
 }
