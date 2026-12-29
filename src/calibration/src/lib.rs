@@ -1,10 +1,13 @@
 //! The offline benchmark and match-estimate use the same calibrated slopes.
-use anyhow::{Context, Result, ensure};
+use anyhow::{Result, ensure};
+
+mod fit;
+pub use fit::{Arm, Fit, elo, fit};
 
 #[derive(serde::Deserialize)]
 pub struct Calibration {
-    elo_per_mae_cp: f64,
-    elo_per_eval_ns: f64,
+    pub elo_per_mae_cp: f64,
+    pub elo_per_eval_ns: f64,
 }
 
 impl Calibration {
@@ -17,7 +20,7 @@ impl Calibration {
         Ok(toml::from_str::<Config>(&text)?.calibration)
     }
 
-    fn contributions(&self, delta_cp: f64, delta_ns: f64) -> (f64, f64) {
+    pub fn contributions(&self, delta_cp: f64, delta_ns: f64) -> (f64, f64) {
         (
             self.elo_per_mae_cp * delta_cp,
             self.elo_per_eval_ns * delta_ns,
@@ -41,25 +44,6 @@ impl Calibration {
         }
         Ok(())
     }
-}
-
-pub fn estimate(changes: &[String]) -> Result<()> {
-    let calibration = Calibration::load()?;
-    if changes.is_empty() {
-        println!("Validation MAE: {:+.2} Elo/cp", calibration.elo_per_mae_cp);
-        println!(
-            "Evaluation latency: {:+.2} Elo per 100 ns/eval",
-            100. * calibration.elo_per_eval_ns
-        );
-        return Ok(());
-    }
-    let [mae, ns] = changes else {
-        anyhow::bail!("expected changes in validation MAE (cp) and latency (ns/eval)");
-    };
-    calibration.report(
-        mae.parse().context("invalid MAE change")?,
-        ns.parse().context("invalid latency change")?,
-    )
 }
 
 #[cfg(test)]

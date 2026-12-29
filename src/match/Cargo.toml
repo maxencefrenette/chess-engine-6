@@ -8,6 +8,7 @@ publish = false
 calibration = ["dep:chess-dataset", "dep:chess-eval"]
 
 [dependencies]
+chess-calibration = { path = "../calibration" }
 chess-dataset = { path = "../dataset", features = ["polars"], optional = true }
 chess-eval = { path = "../eval", features = ["experiment"], optional = true }
 anyhow = "1"

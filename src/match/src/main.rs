@@ -57,11 +57,30 @@ fn openings(pairs: usize, offset: usize) -> Result<Vec<String>> {
     Ok(lines)
 }
 
+fn estimate(changes: &[String]) -> Result<()> {
+    let calibration = chess_calibration::Calibration::load()?;
+    if changes.is_empty() {
+        println!("Validation MAE: {:+.2} Elo/cp", calibration.elo_per_mae_cp);
+        println!(
+            "Evaluation latency: {:+.2} Elo per 100 ns/eval",
+            100. * calibration.elo_per_eval_ns
+        );
+        return Ok(());
+    }
+    let [mae, ns] = changes else {
+        anyhow::bail!("expected changes in validation MAE (cp) and latency (ns/eval)");
+    };
+    calibration.report(
+        mae.parse().context("invalid MAE change")?,
+        ns.parse().context("invalid latency change")?,
+    )
+}
+
 fn main() -> Result<()> {
     let args: Vec<_> = env::args().skip(1).collect();
     let experiments = match args.as_slice() {
         [name] if name == "history" => return results::history(),
-        [name, changes @ ..] if name == "estimate" => return chess_match::estimate(changes),
+        [name, changes @ ..] if name == "estimate" => return estimate(changes),
         [name, dirs @ ..] if name == "fit" => return fit::report(dirs),
         [name, values @ ..] if matches!(name.as_str(), "noise" | "latency") => {
             ensure!(

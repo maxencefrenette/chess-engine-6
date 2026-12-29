@@ -369,9 +369,18 @@ name = "chess-benchmark"
 version = "0.1.0"
 dependencies = [
  "anyhow",
+ "chess-calibration",
  "chess-dataset",
  "chess-eval",
- "chess-match",
+ "serde",
+ "toml",
+]
+
+[[package]]
+name = "chess-calibration"
+version = "0.1.0"
+dependencies = [
+ "anyhow",
  "serde",
  "toml",
 ]
@@ -419,6 +428,7 @@ name = "chess-match"
 version = "0.1.0"
 dependencies = [
  "anyhow",
+ "chess-calibration",
  "chess-dataset",
  "chess-eval",
  "serde",

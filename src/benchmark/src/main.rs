@@ -1,7 +1,7 @@
 use anyhow::{Result, ensure};
+use chess_calibration::Calibration;
 use chess_dataset::{Config, Mae, Split, Targets, Task};
 use chess_eval::{EvalBoard, EvalState, chess_evaluate, chess_init};
-use chess_match::Calibration;
 use serde::{Deserialize, Serialize};
 use std::{fs, hint::black_box, path::PathBuf, time::Instant};
 
