@@ -1,13 +1,28 @@
 use crate::{EvalState, hce::Hce};
 use serde::{Deserialize, Serialize};
 
-// Rows are pawn through queen. Columns are middlegame and endgame.
+// Piece rows follow Role::ALL, omitting the king for material and captures.
+// Rank rows run from the home rank to promotion. Pairs are [middlegame, endgame].
 #[derive(Clone, Copy, Deserialize, Serialize)]
 #[serde(deny_unknown_fields)]
 pub(super) struct Weights {
     pub tempo: i32,
     pub bishop_pair: i32,
     pub material: [[i32; 2]; 5],
+    pub center: [[i32; 2]; 6],
+    pub pawn_rank: [[i32; 2]; 8],
+    pub pawn_center_file: [i32; 2],
+    pub rook_seventh: [i32; 2],
+    pub king_rank: [i32; 2],
+    pub king_center_file: [i32; 2],
+    // Mobility rows are [reference square count, middlegame, endgame].
+    pub mobility: [[i32; 3]; 6],
+    pub pawn_threat: [i32; 2],
+    pub passed_pawn: [[i32; 2]; 8],
+    pub capture: [i32; 5],
+    pub phase: [i32; 6],
+    pub max_phase: i32,
+    pub opposite_bishops_percent: i32,
 }
 
 pub(super) fn init() -> EvalState {
@@ -19,73 +34,37 @@ pub(super) fn init() -> EvalState {
         include_str!("../../../config/hce/25-32.toml"),
     ];
     EvalState {
-        buckets: inputs.map(|s| Hce::new(toml::from_str(s).expect("invalid HCE weights"))),
+        buckets: inputs.map(|s| Hce::parse(s).expect("invalid HCE weights")),
     }
 }
 
 impl Hce {
+    pub(super) fn parse(input: &str) -> anyhow::Result<Self> {
+        let weights: Weights = toml::from_str(input)?;
+        anyhow::ensure!(
+            weights.valid(),
+            "invalid HCE phase or opposite-bishop scaling"
+        );
+        Ok(Self::new(weights))
+    }
+
     pub(super) fn new(weights: Weights) -> Self {
-        let positional = SquareWeights {
-            center: [[0, 0], [35, 28], [16, 12], [0, 6], [0, 18], [0, 42]],
-            pawn_rank: [
-                [0, 0],
-                [0, 0],
-                [5, 5],
-                [15, 15],
-                [28, 45],
-                [65, 115],
-                [130, 230],
-                [0, 0],
-            ],
-            pawn_center_file: [9, 0],
-            rook_seventh: [55, 0],
-            king_rank: [-24, 0],
-            king_center_file: [-21, 0],
-        };
-        Hce {
+        Self {
+            squares: weights.tables(),
             weights,
-            squares: positional.tables(weights.material),
-            // Reference mobility and bonus per extra square in each phase.
-            mobility: [
-                [0, 0, 0],
-                [4, 14, 12],
-                [6, 12, 10],
-                [7, 7, 9],
-                [12, 4, 6],
-                [0, 0, 0],
-            ],
-            pawn_threat: [160, 190],
-            passed_pawn: [
-                [0, 0],
-                [5, 10],
-                [10, 20],
-                [20, 40],
-                [50, 100],
-                [110, 220],
-                [200, 400],
-                [0, 0],
-            ],
-            capture: [180, 720, 720, 1160, 2200],
-            phase: [0, 1, 1, 2, 4, 0],
-            max_phase: 24,
-            opposite_bishops_percent: 50,
         }
     }
 }
 
-// Fold material and positional weights into a single lookup at initialization.
-#[derive(Clone, Copy)]
-struct SquareWeights {
-    center: [[i32; 2]; 6],
-    pawn_rank: [[i32; 2]; 8],
-    pawn_center_file: [i32; 2],
-    rook_seventh: [i32; 2],
-    king_rank: [i32; 2],
-    king_center_file: [i32; 2],
-}
+impl Weights {
+    pub(super) fn valid(&self) -> bool {
+        self.max_phase > 0
+            && self.phase.iter().all(|&v| v >= 0)
+            && (0..=100).contains(&self.opposite_bishops_percent)
+    }
 
-impl SquareWeights {
-    fn tables(self, material: [[i32; 2]; 5]) -> [[[i32; 2]; 64]; 6] {
+    // Fold material and positional weights into a single lookup at initialization.
+    fn tables(&self) -> [[[i32; 2]; 64]; 6] {
         std::array::from_fn(|piece| {
             std::array::from_fn(|sq| {
                 let rank = sq / 8;
@@ -104,7 +83,7 @@ impl SquareWeights {
                         }
                         _ => 0,
                     };
-                    material.get(piece).map_or(0, |v| v[phase])
+                    self.material.get(piece).map_or(0, |v| v[phase])
                         + center * self.center[piece][phase]
                         + extra
                 })

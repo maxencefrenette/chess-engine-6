@@ -1,9 +1,35 @@
-use crate::{Sample, hce::Hce};
+use crate::{Sample, hce::Hce, params::Weights};
 use anyhow::{Context, Result};
 use nalgebra::{SMatrix, SVector};
 
 // Tempo, bishop pair, then middlegame/endgame balances for pawn through queen.
 type Features = SVector<f64, 12>;
+
+impl Weights {
+    fn coordinates(&mut self) -> impl Iterator<Item = &mut i32> {
+        use std::slice::from_mut;
+        [
+            from_mut(&mut self.tempo),
+            from_mut(&mut self.bishop_pair),
+            self.material.as_flattened_mut(),
+            self.center.as_flattened_mut(),
+            self.pawn_rank.as_flattened_mut(),
+            &mut self.pawn_center_file,
+            &mut self.rook_seventh,
+            &mut self.king_rank,
+            &mut self.king_center_file,
+            self.mobility.as_flattened_mut(),
+            &mut self.pawn_threat,
+            self.passed_pawn.as_flattened_mut(),
+            &mut self.capture,
+            &mut self.phase,
+            from_mut(&mut self.max_phase),
+            from_mut(&mut self.opposite_bishops_percent),
+        ]
+        .into_iter()
+        .flatten()
+    }
+}
 
 impl Hce {
     fn features(&self, sample: &Sample) -> Features {
@@ -13,9 +39,9 @@ impl Hce {
         } else {
             (b.black, b.white)
         };
-        let mg = f64::from(self.game_phase(b)) / f64::from(self.max_phase);
+        let mg = f64::from(self.game_phase(b)) / f64::from(self.weights.max_phase);
         let scale = if Self::opposite_bishops(b) {
-            f64::from(self.opposite_bishops_percent) / 100.0
+            f64::from(self.weights.opposite_bishops_percent) / 100.0
         } else {
             1.0
         };
@@ -81,6 +107,25 @@ impl Hce {
                 break;
             }
         }
+        // Refine every weight against the actual loss, including nonlinear terms.
+        for step in [16, 4, 1] {
+            for i in 0..self.weights.coordinates().count() {
+                let start = self.weights;
+                for delta in [-step, step] {
+                    let mut w = start;
+                    *w.coordinates().nth(i).unwrap() += delta;
+                    if !w.valid() {
+                        continue;
+                    }
+                    let candidate = Self::new(w);
+                    let loss = crate::total_error(&candidate, samples, limit);
+                    if loss < best {
+                        *self = candidate;
+                        best = loss;
+                    }
+                }
+            }
+        }
         Ok(())
     }
 }
@@ -90,6 +135,38 @@ mod tests {
     use crate::{Evaluator, Sample, params, total_error};
 
     const FEN: &str = "4k3/8/8/8/8/8/8/4K3 w - - 0 1";
+
+    #[test]
+    fn every_serialized_weight_is_trainable() {
+        fn check(value: &toml::Value) {
+            match value {
+                toml::Value::Array(items) => items.iter().for_each(check),
+                toml::Value::Table(fields) => fields.values().for_each(check),
+                _ => assert_eq!(value.as_integer(), Some(37)),
+            }
+        }
+        let mut weights = params::init().buckets[0].weights;
+        for weight in weights.coordinates() {
+            *weight = 37;
+        }
+        let serialized = toml::to_string(&weights).unwrap();
+        check(&toml::from_str(&serialized).unwrap());
+        let hce = crate::hce::Hce::parse(&serialized).unwrap();
+        assert_eq!(hce.squares[0][8], [0, 0]); // 37 material - 2 * 37 center + 37 rank
+    }
+
+    #[test]
+    fn phase_and_scaling_limits_are_enforced() {
+        let mut w = params::init().buckets[0].weights;
+        w.max_phase = 0;
+        assert!(crate::hce::Hce::parse(&toml::to_string(&w).unwrap()).is_err());
+        w.max_phase = 24;
+        w.phase[0] = -1;
+        assert!(!w.valid());
+        w.phase[0] = 0;
+        w.opposite_bishops_percent = 101;
+        assert!(!w.valid());
+    }
 
     #[test]
     fn fits_tempo_without_changing_unobserved_weights() {
