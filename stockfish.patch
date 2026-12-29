@@ -1,5 +1,5 @@
 diff --git a/src/engine.cpp b/src/engine.cpp
-index 3179efa4a6c5119bf0d07f42afe92e5b0a124ca1..0f3a86ddec0ff239f274e30431c3e152eacca5db 100644
+index 3179efa4a6c5119bf0d07f42afe92e5b0a124ca1..f0ba95825f74eae9fa36eb168fd5839040efa1f6 100644
 --- a/src/engine.cpp
 +++ b/src/engine.cpp
 @@ -134,8 +134,2 @@ Engine::Engine(std::optional<std::filesystem::path> path) :
@@ -17,13 +17,17 @@ index 3179efa4a6c5119bf0d07f42afe92e5b0a124ca1..0f3a86ddec0ff239f274e30431c3e152
 +        return;
 +
      const auto file = path_from_utf8(std::string(options["EvalFile"]));
-@@ -304,3 +301,3 @@ std::unique_ptr<Eval::NNUE::Network> Engine::get_default_network() {
+@@ -302,7 +299,3 @@ std::unique_ptr<Eval::NNUE::Network> Engine::get_default_network() {
 
+-    auto network_ = std::make_unique<NN::Network>();
+-
 -    network_->load(binaryDirectory, std::filesystem::path{}, networkFile);
-+    network_->evalState = chess_init();
-
+-
+-    return network_;
++    return std::make_unique<NN::Network>();
+ }
 diff --git a/src/evaluate.cpp b/src/evaluate.cpp
-index 7ec314fb898c017b132b099f8c344e8feeaf73f4..feff856ff7bc9eb0ba91765e67db8d25c1a7371d 100644
+index 7ec314fb898c017b132b099f8c344e8feeaf73f4..c290541cab506bcb822ca4a36fb7768024c7ab54 100644
 --- a/src/evaluate.cpp
 +++ b/src/evaluate.cpp
 @@ -22,16 +22,7 @@
@@ -37,14 +41,15 @@ index 7ec314fb898c017b132b099f8c344e8feeaf73f4..feff856ff7bc9eb0ba91765e67db8d25
 +#include <string>
 
 -#include "misc.h"
- #include "nnue/network.h"
+-#include "nnue/network.h"
 -#include "nnue/nnue_misc.h"
++#include "chess_eval.h"
  #include "position.h"
  #include "types.h"
 -#include "uci.h"
 -#include "nnue/nnue_accumulator.h"
 
-@@ -39,39 +30,23 @@ namespace Stockfish {
+@@ -39,39 +30,25 @@ namespace Stockfish {
 
 -// Evaluate is the evaluator for the outer world. It returns a static evaluation
 -// of the position from the point of view of the side to move.
@@ -53,7 +58,8 @@ index 7ec314fb898c017b132b099f8c344e8feeaf73f4..feff856ff7bc9eb0ba91765e67db8d25
 -                     Eval::NNUE::AccumulatorStack&  accumulators,
 -                     Eval::NNUE::AccumulatorCaches& caches,
 -                     int                            optimism) {
--
++static const EvalState* const evalState = chess_init();
+
 -    assert(!pos.checkers());
 -
 -    auto [psqt, positional] = network.evaluate(pos, accumulators, caches);
@@ -70,36 +76,37 @@ index 7ec314fb898c017b132b099f8c344e8feeaf73f4..feff856ff7bc9eb0ba91765e67db8d25
 -
 -    // Damp down the evaluation linearly when shuffling
 -    v -= v * pos.rule50_count() / 199;
-+static Value material_value(const Position& pos, const Eval::NNUE::Network& network) {
++static Value rust_value(const Position& pos) {
 +    const EvalBoard board = {pos.pieces(WHITE),  pos.pieces(BLACK),
 +                             pos.pieces(PAWN),   pos.pieces(KNIGHT),
 +                             pos.pieces(BISHOP), pos.pieces(ROOK),
 +                             pos.pieces(QUEEN),  pos.pieces(KING)};
-+    Value v = chess_evaluate(&network.evalState, &board, pos.side_to_move() == WHITE);
++    Value v = chess_evaluate(evalState, &board, pos.side_to_move() == WHITE);
 
      // Guarantee evaluation does not hit the tablebase range
 -    v = std::clamp(v, VALUE_TB_LOSS_IN_MAX_PLY + 1, VALUE_TB_WIN_IN_MAX_PLY - 1);
-+    return std::clamp(v, VALUE_TB_LOSS_IN_MAX_PLY + 1, VALUE_TB_WIN_IN_MAX_PLY - 1);
-+}
-
+-
 -    return v;
-+Value Eval::evaluate(const Eval::NNUE::Network& network,
-+                     const Position& pos,
-+                     Eval::NNUE::AccumulatorStack&,
-+                     Eval::NNUE::AccumulatorCaches&,
-+                     int) {
-+    assert(!pos.checkers());
-+    return material_value(pos, network);
++    return std::clamp(v, VALUE_TB_LOSS_IN_MAX_PLY + 1, VALUE_TB_WIN_IN_MAX_PLY - 1);
  }
 
 -// Like evaluate(), but instead of returning a value, it returns
 -// a string (suitable for outputting to stdout) that contains the detailed
 -// descriptions and values of each evaluation term. Useful for debugging.
 -// Trace scores are from white's point of view
- std::string Eval::trace(Position& pos, const Eval::NNUE::Network& network) {
--
+-std::string Eval::trace(Position& pos, const Eval::NNUE::Network& network) {
++Value Eval::evaluate(const Eval::NNUE::Network&,
++                     const Position& pos,
++                     Eval::NNUE::AccumulatorStack&,
++                     Eval::NNUE::AccumulatorCaches&,
++                     int) {
++    assert(!pos.checkers());
++    return rust_value(pos);
++}
+
++std::string Eval::trace(Position& pos, const Eval::NNUE::Network&) {
      if (pos.checkers())
-@@ -79,25 +54,3 @@ std::string Eval::trace(Position& pos, const Eval::NNUE::Network& network) {
+@@ -79,25 +56,3 @@ std::string Eval::trace(Position& pos, const Eval::NNUE::Network& network) {
 
 -    auto accumulators = std::make_unique<Eval::NNUE::AccumulatorStack>();
 -    auto caches       = std::make_unique<Eval::NNUE::AccumulatorCaches>(network);
@@ -124,36 +131,15 @@ index 7ec314fb898c017b132b099f8c344e8feeaf73f4..feff856ff7bc9eb0ba91765e67db8d25
 -    ss << " [with scaled NNUE, ...]\n";
 -
 -    return ss.str();
-+    return "Rust evaluation: " + std::to_string(material_value(pos, network)) + " (side to move, internal units)\n";
++    return "Rust evaluation: " + std::to_string(rust_value(pos)) + " (side to move, internal units)\n";
  }
 diff --git a/src/misc.cpp b/src/misc.cpp
 index b05e8e8cf648b00ffe672a26ae3a2966e8d4bfab..2d060bf8adf99dd97d8919883024726540ca3c18 100644
 --- a/src/misc.cpp
 +++ b/src/misc.cpp
-@@ -142,3 +142,3 @@ std::string engine_version_info() {
+@@ -142,4 +142,4 @@ std::string engine_version_info() {
      std::stringstream ss;
 -    ss << "Stockfish " << version << std::setfill('0');
 +    ss << "Stockfish Rust " << version << std::setfill('0');
 
-diff --git a/src/nnue/network.cpp b/src/nnue/network.cpp
-index e6f166d4ffc7124e0ca5c03df1de47032d928d61..a5478e05a14e99da22f7066c2b2f2a43c1183a11 100644
---- a/src/nnue/network.cpp
-+++ b/src/nnue/network.cpp
-@@ -289,3 +289,3 @@ usize Network::get_content_hash() const {
-     if (!initialized)
--        return 0;
-+        return get_raw_data_hash(evalState);
-
-diff --git a/src/nnue/network.h b/src/nnue/network.h
-index 4bcae5276a8938b27c2b82f1e260b9af92fa6812..9068aaaafc4bae431d4b44e6543a4cdb5a2ea134 100644
---- a/src/nnue/network.h
-+++ b/src/nnue/network.h
-@@ -30,2 +30,3 @@
-
-+#include "chess_eval.h"
- #include "../types.h"
-@@ -52,2 +53,4 @@ class Network {
-    public:
-+    EvalState evalState;
-+
-     Network() = default;
+     if constexpr (version == "dev")

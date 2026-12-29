@@ -41,43 +41,73 @@ impl Material {
     }
 }
 
-// Hand-tuned against clipped search MAE, in Stockfish internal units.
-const fn bonus(us: Material, them: Material, bishops: usize) -> i16 {
+// Each material configuration selects a bonus from the active evaluator.
+#[derive(Clone, Copy)]
+pub(super) struct Bonuses {
+    pub few_pawns: i32,
+    pub no_rooks: i32,
+    pub no_enemy_bishop: i32,
+    pub one_rook_vs_two: i32,
+    pub equal_pawns: [i32; 4],
+    pub unequal_pawns: i32,
+    pub other: i32,
+}
+
+pub(super) const DEFAULTS: Bonuses = Bonuses {
+    few_pawns: 20,
+    no_rooks: 60,
+    no_enemy_bishop: 190,
+    one_rook_vs_two: 210,
+    equal_pawns: [200, 180, 150, 120], // up to five, six, seven, eight per side
+    unequal_pawns: 65,
+    other: 125,
+};
+
+#[derive(Clone, Copy)]
+enum Class {
+    FewPawns,
+    NoRooks,
+    NoEnemyBishop,
+    OneRookVsTwo,
+    EqualPawns(u8),
+    UnequalPawns,
+    Other,
+}
+
+const fn classify(us: Material, them: Material, bishops: usize) -> Class {
     if us.pawns + them.pawns <= 2 {
-        return 20;
+        return Class::FewPawns;
     }
     if us.rooks + them.rooks == 0 {
-        return 60;
+        return Class::NoRooks;
     }
     if bishops == 0 {
-        return 190;
+        return Class::NoEnemyBishop;
     }
     if us.rooks == 1 && them.rooks == 2 {
-        return 210;
+        return Class::OneRookVsTwo;
     }
     // With otherwise equal pieces, the pair faces a bishop and an extra knight.
     if us.knights + 1 == them.knights && us.rooks == them.rooks && us.queens == them.queens {
-        return match (us.pawns, them.pawns) {
-            (8, 8) => 120,
-            (7, 7) => 150,
-            (6, 6) => 180,
-            (a, b) if a == b => 200,
-            _ => 65,
+        return if us.pawns == them.pawns {
+            Class::EqualPawns(us.pawns.saturating_sub(5) as u8)
+        } else {
+            Class::UnequalPawns
         };
     }
-    125
+    Class::Other
 }
 
-static TABLE: [[i16; CONFIGS * 2]; CONFIGS] = {
-    let mut table = [[0; CONFIGS * 2]; CONFIGS];
+static TABLE: [[Class; CONFIGS * 2]; CONFIGS] = {
+    let mut table = [[Class::Other; CONFIGS * 2]; CONFIGS];
     let mut i = 0;
     while i < CONFIGS {
         let mut j = 0;
         while j < CONFIGS {
             let us = Material::decode(i);
             let them = Material::decode(j);
-            table[i][j] = bonus(us, them, 0);
-            table[i][j + CONFIGS] = bonus(us, them, 1);
+            table[i][j] = classify(us, them, 0);
+            table[i][j + CONFIGS] = classify(us, them, 1);
             j += 1;
         }
         i += 1;
@@ -85,22 +115,32 @@ static TABLE: [[i16; CONFIGS * 2]; CONFIGS] = {
     table
 };
 
-pub(super) fn evaluate(b: &EvalBoard, us: u64, them: u64) -> i32 {
-    let ours = (b.bishops & us).count_ones();
-    let theirs = (b.bishops & them).count_ones();
-    let (pair, other, bishops, sign) = match (ours, theirs) {
-        (2.., 0..=1) => (us, them, theirs as usize, 1),
-        (0..=1, 2..) => (them, us, ours as usize, -1),
-        _ => return 0,
-    };
-    let a = Material::count(b, pair);
-    let b = Material::count(b, other);
-    let value = if a.promoted() || b.promoted() {
-        bonus(a, b, bishops)
-    } else {
-        TABLE[a.index()][b.index() + bishops * CONFIGS]
-    };
-    sign * i32::from(value)
+impl Bonuses {
+    pub(super) fn evaluate(&self, b: &EvalBoard, us: u64, them: u64) -> i32 {
+        let ours = (b.bishops & us).count_ones();
+        let theirs = (b.bishops & them).count_ones();
+        let (pair, other, bishops, sign) = match (ours, theirs) {
+            (2.., 0..=1) => (us, them, theirs as usize, 1),
+            (0..=1, 2..) => (them, us, ours as usize, -1),
+            _ => return 0,
+        };
+        let a = Material::count(b, pair);
+        let b = Material::count(b, other);
+        let class = if a.promoted() || b.promoted() {
+            classify(a, b, bishops)
+        } else {
+            TABLE[a.index()][b.index() + bishops * CONFIGS]
+        };
+        sign * match class {
+            Class::FewPawns => self.few_pawns,
+            Class::NoRooks => self.no_rooks,
+            Class::NoEnemyBishop => self.no_enemy_bishop,
+            Class::OneRookVsTwo => self.one_rook_vs_two,
+            Class::EqualPawns(i) => self.equal_pawns[i as usize],
+            Class::UnequalPawns => self.unequal_pawns,
+            Class::Other => self.other,
+        }
+    }
 }
 
 #[cfg(test)]

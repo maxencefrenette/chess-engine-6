@@ -69,7 +69,7 @@ fn main() -> Result<()> {
             );
             for i in 0..batch.num_rows() {
                 total += u64::from(error(
-                    evaluate_cp(&state, fens.value(i))?,
+                    evaluate_cp(state, fens.value(i))?,
                     scores.value(i),
                     limit,
                 ));
