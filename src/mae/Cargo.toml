@@ -6,9 +6,8 @@ publish = false
 
 [dependencies]
 anyhow = "1"
-arrow-array = "58.4.2"
 chess-eval = { path = "../eval" }
-parquet = { version = "58.4.2", default-features = false, features = ["arrow", "zstd"] }
+sfbinpack = "0.6.5"
 toml = { version = "0.9", default-features = false, features = ["parse", "serde"] }
 
 [lints]

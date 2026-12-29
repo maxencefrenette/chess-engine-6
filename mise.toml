@@ -56,17 +56,10 @@ run = [
   "cargo run --quiet --locked -p chess-benchmark",
 ]
 
-[tasks.datagen]
-description = "Append 20 minutes of Stockfish 19 self-play at 1+0.01 to data/positions"
-run = [
-  "git submodule update --init --checkout -- vendor/books",
-  "cargo run --quiet --release --locked -p chess-datagen --",
-]
-
 [tasks.mae]
-description = "Measure clipped MAE against Stockfish search on data/positions"
+description = "Measure clipped MAE on the Stockfish binpack"
 run = "cargo run --quiet --release --locked -p chess-mae"
 
 [tasks.train]
-description = "Fit evaluator weights on data/positions and save improvements to config"
+description = "Fit evaluator weights on the Stockfish binpack and save improvements to config"
 run = "cargo run --quiet --release --locked -p chess-train"
