@@ -26,7 +26,7 @@ use std::sync::LazyLock;
 /// Opaque to C++. Rust owns the evaluator instances for the process lifetime.
 #[derive(Clone)]
 pub struct EvalState {
-    buckets: [Hce; 7],
+    buckets: [Hce; HCE_COUNT],
     endgames: [Hce; 19],
     pawns: pawns::Pawns,
     rooks: rooks::Rooks,
@@ -35,14 +35,22 @@ pub struct EvalState {
 }
 
 /// cbindgen:ignore
-pub const BUCKETS: [&str; 33] = [
-    "hce/09-16-gap0-1",
-    "hce/09-16-gap2plus",
-    "hce/17-24-gap0-1",
-    "hce/17-24-gap2plus",
+pub const BUCKETS: [&str; MINOR + 4] = [
+    "hce/09-10-gap0-1",
+    "hce/11-12-gap0-1",
+    "hce/13-14-gap0-1",
+    "hce/15-16-gap0-1",
+    "hce/09-16-gap2plus-even",
+    "hce/09-16-gap2plus-odd",
+    "hce/17-18-gap0-1",
+    "hce/19-20-gap0-1",
+    "hce/21-22-gap0-1",
+    "hce/23-24-gap0-1",
+    "hce/17-20-gap2plus",
+    "hce/21-24-gap2plus",
+    "hce/17-24-gap0-1-flanks",
     "hce/25-32-unequal-material",
     "hce/25-32-equal-material",
-    "hce/17-24-gap0-1-flanks",
     "pawns",
     "rooks",
     "opening",
@@ -70,11 +78,12 @@ pub const BUCKETS: [&str; 33] = [
     "bvn",
     "nvn",
 ];
-const PAWNS: usize = 7;
-const ROOKS: usize = 8;
-const OPENING: usize = 9;
-const ENDGAME: usize = 10;
-const MINOR: usize = 29;
+const HCE_COUNT: usize = 15;
+const PAWNS: usize = HCE_COUNT;
+const ROOKS: usize = PAWNS + 1;
+const OPENING: usize = ROOKS + 1;
+const ENDGAME: usize = OPENING + 1;
+const MINOR: usize = ENDGAME + 19;
 
 impl EvalBoard {
     // Keep routing independent of the weights being trained.
@@ -158,15 +167,16 @@ impl EvalBoard {
             }
         }
         let gap = self.material_gap();
-        Some(match count {
-            25.. if gap == 0 => 5,
-            25.. => 4,
-            17..=24 if gap >= 2 => 3,
-            17..=24 if self.kings_on_home_flanks() => 6,
-            17..=24 => 2,
-            9..=16 if gap >= 2 => 1,
-            9..=16 => 0,
+        Some(match count as usize {
             0..=8 => ENDGAME + self.endgame_bucket(gap),
+            // Odd counts guarantee unequal piece counts, even at the same material gap.
+            n @ 9..=16 if gap >= 2 => 4 + n % 2,
+            n @ 9..=16 => (n - 9) / 2,
+            n @ 17..=24 if gap >= 2 => 10 + (n - 17) / 4,
+            17..=24 if self.kings_on_home_flanks() => 12,
+            n @ 17..=24 => 6 + (n - 17) / 2,
+            _ if gap == 0 => 14,
+            _ => 13,
         })
     }
 }
@@ -276,23 +286,28 @@ mod tests {
     fn routes_hce_by_count_and_material() {
         let state = chess_init();
         for (fen, expected) in [
-            ("rnb1kbnr/pppppppp/8/8/8/8/PPPPPPPP/RNB1KBNR", 5), // 30
-            ("r1bqkb1r/ppppp3/8/8/8/8/PPPPPP2/RNBQKBNR", 4),    // 25
-            ("rnbqkbnr/pppp4/8/8/8/8/PPPP4/RNBQKBNR", 2),       // 24
-            ("rnbqkbnr/ppppp3/8/8/8/8/PPP5/RNBQKBNR", 3),
-            ("2kr3r/pppppppp/8/8/8/8/PPPPPPPP/R4RK1", 6),
-            ("2kr3r/pppppppp/8/8/8/8/PPPPPP2/R4RK1", 3),
-            ("2kr3r/pppppppp/8/8/8/8/PPPPPPPP/R3K2R", 2),
-            ("rnbqkbnr/8/8/8/8/8/P7/RNBQKBNR", 2), // 17
-            ("rnbqkbnr/8/8/8/8/8/8/RNBQKBNR", 0),  // 16
-            ("r3k2r/pp6/8/8/8/8/P7/R3K2R", 0),     // 9
-            ("r3k2r/ppp5/8/8/8/8/P7/R3K2R", 1),
-            ("r3k2r/p7/8/8/8/8/P7/R3K2R", 23), // 8
-            ("r3k2r/8/8/8/8/8/PP6/R3K2R", 16),
-            ("r3k2r/8/8/8/8/8/P7/R3K2R", 18),
-            ("4k2r/8/8/8/8/8/8/3QK3", 25),
-            ("4k2r/8/8/8/8/8/8/3BK3", 21),
-            ("rnb1kbnr/pppppppp/8/8/8/8/PPPPPPPP/RNBQKBN1", 4),
+            ("rnb1kbnr/pppppppp/8/8/8/8/PPPPPPPP/RNB1KBNR", 14), // 30
+            ("r1bqkb1r/ppppp3/8/8/8/8/PPPPPP2/RNBQKBNR", 13),    // 25
+            ("rnbqkbnr/pppp4/8/8/8/8/PPPP4/RNBQKBNR", 9),        // 24
+            ("rnbqkbnr/ppppp3/8/8/8/8/PPP5/RNBQKBNR", 11),
+            ("2kr3r/pppppppp/8/8/8/8/PPPPPPPP/R4RK1", 12),
+            ("2kr3r/pppppppp/8/8/8/8/PPPPPP2/R4RK1", 10),
+            ("2kr3r/pppppppp/8/8/8/8/PPPPPPPP/R3K2R", 8),
+            ("rnbqkbnr/pp6/8/8/8/8/PP6/RNBQKBNR", 7),   // 20
+            ("rnbqkbnr/pppp4/8/8/8/8/P7/RNBQKBNR", 11), // 21
+            ("rnbqkbnr/8/8/8/8/8/P7/RNBQKBNR", 6),      // 17
+            ("rnbqkbnr/8/8/8/8/8/8/RNBQKBNR", 3),       // 16
+            ("r3k2r/pppp4/8/8/8/8/PPP5/R3K2R", 2),      // 13
+            ("r3k2r/ppp5/8/8/8/8/PPP5/R3K2R", 1),       // 12
+            ("r3k2r/ppp5/8/8/8/8/8/R3K2R", 5),          // 9, odd and unbalanced
+            ("r3k2r/pp6/8/8/8/8/P7/R3K2R", 0),          // 9
+            ("r3k2r/ppp5/8/8/8/8/P7/R3K2R", 4),
+            ("r3k2r/p7/8/8/8/8/P7/R3K2R", ENDGAME + 13), // 8
+            ("r3k2r/8/8/8/8/8/PP6/R3K2R", ENDGAME + 6),
+            ("r3k2r/8/8/8/8/8/P7/R3K2R", ENDGAME + 8),
+            ("4k2r/8/8/8/8/8/8/3QK3", ENDGAME + 15),
+            ("4k2r/8/8/8/8/8/8/3BK3", ENDGAME + 11),
+            ("rnb1kbnr/pppppppp/8/8/8/8/PPPPPPPP/RNBQKBN1", 13),
         ] {
             let b = board(fen);
             assert_eq!(b.training_bucket(), Some(expected), "{fen}");
@@ -361,7 +376,7 @@ mod tests {
         let mut state = params::init();
         let both = board("rnb1kbnr/pppppppp/8/8/8/8/PPPPPPPP/RNB1KBNR");
         let before = chess_evaluate(&state, &both, true);
-        state.buckets[5].weights.bishop_pair += 50;
+        state.buckets[14].weights.bishop_pair += 50;
         assert_eq!(chess_evaluate(&state, &both, true), before);
     }
 
@@ -381,7 +396,7 @@ mod tests {
     #[test]
     fn king_prefers_safety_early_and_activity_late() {
         let state = chess_init();
-        let early = &state.buckets[5].squares[5];
+        let early = &state.buckets[14].squares[5];
         let late = &state.endgames[0].squares[5];
         let (home, center) = (6, 27); // g1 and d4
         assert!(early[home] > early[center]);

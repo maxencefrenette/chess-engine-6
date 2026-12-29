@@ -129,7 +129,7 @@ mod tests {
         // White has one home-rank minor and one shelter pawn. The black
         // bishop attacks e2 and f1 next to the white king.
         let b = crate::bitboard::board("4k3/8/8/1b6/8/8/5P2/1N2K3 w");
-        let mut hce = crate::chess_init().buckets[4];
+        let mut hce = crate::chess_init().buckets[13];
         hce.weights.development = None;
         let white = hce.eval(&b, true);
         let black = hce.eval(&b, false);

@@ -29,13 +29,21 @@ pub(super) struct Weights {
 pub(super) fn init() -> EvalState {
     // Embed the weights so the engine also works in Fastchess's match directory.
     let inputs = [
-        include_str!("../../../config/hce/09-16-gap0-1.toml"),
-        include_str!("../../../config/hce/09-16-gap2plus.toml"),
-        include_str!("../../../config/hce/17-24-gap0-1.toml"),
-        include_str!("../../../config/hce/17-24-gap2plus.toml"),
+        include_str!("../../../config/hce/09-10-gap0-1.toml"),
+        include_str!("../../../config/hce/11-12-gap0-1.toml"),
+        include_str!("../../../config/hce/13-14-gap0-1.toml"),
+        include_str!("../../../config/hce/15-16-gap0-1.toml"),
+        include_str!("../../../config/hce/09-16-gap2plus-even.toml"),
+        include_str!("../../../config/hce/09-16-gap2plus-odd.toml"),
+        include_str!("../../../config/hce/17-18-gap0-1.toml"),
+        include_str!("../../../config/hce/19-20-gap0-1.toml"),
+        include_str!("../../../config/hce/21-22-gap0-1.toml"),
+        include_str!("../../../config/hce/23-24-gap0-1.toml"),
+        include_str!("../../../config/hce/17-20-gap2plus.toml"),
+        include_str!("../../../config/hce/21-24-gap2plus.toml"),
+        include_str!("../../../config/hce/17-24-gap0-1-flanks.toml"),
         include_str!("../../../config/hce/25-32-unequal-material.toml"),
         include_str!("../../../config/hce/25-32-equal-material.toml"),
-        include_str!("../../../config/hce/17-24-gap0-1-flanks.toml"),
     ];
     EvalState {
         endgames: [

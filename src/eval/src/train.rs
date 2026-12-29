@@ -207,7 +207,7 @@ mod tests {
                 _ => assert_eq!(value.as_integer(), Some(37)),
             }
         }
-        let mut weights = params::init().buckets[4].weights;
+        let mut weights = params::init().buckets[13].weights;
         assert!(weights.development.is_some());
         for weight in weights.coordinates() {
             *weight = 37;
