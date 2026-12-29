@@ -8,7 +8,7 @@ revision=$(git -C "$upstream" rev-parse HEAD)
 
 mkdir -p build
 cargo rustc --locked --release -p chess-eval --lib --target-dir target -- -C target-cpu=native
-cargo run --quiet --locked -p xtask -- header
+cbindgen --crate chess-eval --output build/chess_eval.h
 archive="$PWD/target/release/libchess_eval.a"
 
 # Keep the submodule pristine and compile in a separate worktree.

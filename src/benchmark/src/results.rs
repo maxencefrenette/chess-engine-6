@@ -1,0 +1,103 @@
+use crate::{CLOCK, RESULTS};
+use anyhow::{Context, Result, ensure};
+use std::{
+    collections::{HashMap, HashSet},
+    fs,
+    path::Path,
+};
+
+// Fastchess writes games in completion order. Match by round and color.
+pub fn verify(pgn: &str, fens: &[String], opponent: &str) -> Result<()> {
+    let mut seen = HashSet::new();
+    for game in pgn.split("[Event ").skip(1) {
+        let tags: HashMap<_, _> = game
+            .lines()
+            .skip(1)
+            .take_while(|s| !s.is_empty())
+            .filter_map(|s| s.strip_prefix('[')?.strip_suffix("\"]")?.split_once(" \""))
+            .collect();
+        let tag = |name: &str| {
+            tags.get(name)
+                .copied()
+                .with_context(|| format!("missing {name}"))
+        };
+        let round = tag("Round")?.parse::<usize>()?;
+        ensure!(
+            (1..=fens.len()).contains(&round) && tag("FEN")? == fens[round - 1],
+            "wrong opening in round {round}"
+        );
+        let white = tag("White")?;
+        let black = tag("Black")?;
+        ensure!(
+            (white == "Rust" && black == opponent) || (white == opponent && black == "Rust"),
+            "wrong engines"
+        );
+        ensure!(
+            seen.insert((round, white)),
+            "duplicate game in round {round}"
+        );
+        ensure!(
+            tag("TimeControl")? == CLOCK && tag("Termination")? == "normal",
+            "invalid game in round {round}"
+        );
+    }
+    ensure!(seen.len() == 2 * fens.len(), "incomplete pairs");
+    Ok(())
+}
+
+pub fn history() -> Result<()> {
+    if !Path::new(RESULTS).exists() {
+        return Ok(());
+    }
+    let mut reports = Vec::new();
+    for entry in fs::read_dir(RESULTS)? {
+        let entry = entry?;
+        let report = entry.path().join("summary.txt");
+        if entry.file_name().to_string_lossy().contains("-elo") && report.is_file() {
+            reports.push(report);
+        }
+    }
+    reports.sort();
+    for report in reports {
+        println!("{}", report.display());
+        for line in fs::read_to_string(report)?.lines() {
+            if line.starts_with("Results of ")
+                || line.starts_with("Elo:")
+                || line.starts_with("Games:")
+            {
+                println!("{line}");
+            }
+        }
+    }
+    Ok(())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn game(white: &str, black: &str) -> String {
+        format!(
+            "[Event \"Fastchess Tournament\"]\n[Round \"1\"]\n[White \"{white}\"]\n[Black \"{black}\"]\n[FEN \"opening\"]\n[Termination \"normal\"]\n[TimeControl \"{CLOCK}\"]\n\n"
+        )
+    }
+
+    #[test]
+    fn each_opening_requires_both_colors() {
+        let fens = ["opening".to_string()];
+        let first = game("Rust", "SF");
+        let second = game("SF", "Rust");
+        assert!(verify(&format!("{second}{first}"), &fens, "SF").is_ok());
+        assert!(verify(&first, &fens, "SF").is_err());
+        assert!(verify(&first.repeat(2), &fens, "SF").is_err());
+    }
+
+    #[test]
+    fn reject_mismatched_match_conditions() {
+        let fens = ["opening".to_string()];
+        let pair = game("Rust", "SF") + &game("SF", "Rust");
+        for tag in ["opening", "normal", CLOCK, "SF"] {
+            assert!(verify(&pair.replacen(tag, "wrong", 1), &fens, "SF").is_err());
+        }
+    }
+}

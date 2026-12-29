@@ -2,16 +2,24 @@
 "github:official-stockfish/Stockfish" = { version = "sf_19", asset_pattern = "stockfish-linux-x86-64-universal.tar.gz", bin = "stockfish-linux-x86-64-universal" }
 "github:Disservin/fastchess" = { version = "1.8.3-alpha", asset_pattern = "fastchess-linux-x86-64.tar", bin = "fastchess" }
 rust = "1.95.0"
+"cargo:cbindgen" = "0.29.4"
 
 [tasks.build]
 description = "Build Stockfish with the Rust evaluator"
-sources = [".gitmodules", "vendor/Stockfish/src/**/*", "Cargo.toml", "Cargo.lock", "crates/eval/**/*", "xtask/src/main.rs", "stockfish.patch", "scripts/build.sh", "mise.toml"]
+sources = [".gitmodules", "vendor/Stockfish/src/**/*", "Cargo.toml", "Cargo.lock", "src/eval/**/*", "stockfish.patch", "scripts/build.sh", "mise.toml"]
 outputs = ["build/stockfish-rust"]
 run = "bash scripts/build.sh"
 
 [tasks.test]
 description = "Run workspace unit tests"
 run = "cargo test --workspace --locked"
+
+[tasks.lint]
+description = "Check Rust formatting and Clippy lints"
+run = [
+  "cargo fmt --all --check",
+  "cargo clippy --workspace --all-targets --locked -- -D warnings",
+]
 
 [tasks.uci]
 description = "Launch the patched UCI engine"
@@ -25,8 +33,8 @@ run = "git submodule update --init --checkout -- vendor/books"
 [tasks.bench]
 description = "Play timed pairs against Stockfish 19 at UCI Elo 2500, one game per core"
 depends = ["build", "bench-book"]
-run = "cargo run --quiet --locked -p xtask -- bench"
+run = "cargo run --quiet --locked -p chess-benchmark"
 
 [tasks.bench-history]
 description = "Show verified Fastchess results by run"
-run = "cargo run --quiet --locked -p xtask -- history"
+run = "cargo run --quiet --locked -p chess-benchmark -- history"
