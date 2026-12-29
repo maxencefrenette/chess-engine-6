@@ -1,0 +1,17 @@
+[package]
+name = "chess-datagen"
+version = "0.1.0"
+edition.workspace = true
+publish = false
+
+[dependencies]
+anyhow = "1"
+arrow-array = "58.4.2"
+chess-benchmark = { path = "../benchmark" }
+parquet = { version = "58.4.2", default-features = false, features = ["arrow", "zstd"] }
+serde = { version = "1", features = ["derive"] }
+serde_json = "1"
+tempfile = "3"
+
+[lints]
+workspace = true

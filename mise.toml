@@ -55,3 +55,10 @@ run = [
   "git submodule update --init --checkout -- vendor/books",
   "cargo run --quiet --locked -p chess-benchmark",
 ]
+
+[tasks.datagen]
+description = "Append 20 minutes of Stockfish 19 self-play at 1+0.01 to data/positions"
+run = [
+  "git submodule update --init --checkout -- vendor/books",
+  "cargo run --quiet --release --locked -p chess-datagen --",
+]
