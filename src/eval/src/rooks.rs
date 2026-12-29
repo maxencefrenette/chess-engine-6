@@ -181,7 +181,7 @@ mod tests {
         for (fen, expected) in [
             ("4k2r/8/8/8/8/8/P7/R3K3", Some(ROOKS)),
             ("4k2r/pppppppp/8/8/8/8/PPPPPPPP/R3K3", Some(ROOKS)),
-            ("4k2r/8/8/8/8/8/8/R3K3", Some(0)),
+            ("4k2r/8/8/8/8/8/8/R3K3", Some(1)),
             ("4k3/8/8/8/8/8/P7/R3K2R", Some(0)),
             ("4k2r/8/8/8/8/8/P7/RN2K3", Some(0)),
         ] {

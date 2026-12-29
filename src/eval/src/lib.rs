@@ -31,24 +31,38 @@ pub struct EvalBoard {
 /// Opaque to C++. Rust owns the evaluator instances for the process lifetime.
 #[derive(Clone)]
 pub struct EvalState {
-    buckets: [Hce; 4],
+    buckets: [Hce; 6],
     pawns: pawns::Pawns,
     rooks: rooks::Rooks,
 }
 
 /// cbindgen:ignore
-pub const BUCKETS: [&str; 6] = [
-    "hce/01-08",
+pub const BUCKETS: [&str; 8] = [
+    "hce/01-08-unequal-count",
+    "hce/01-08-equal-count",
     "hce/09-16",
     "hce/17-24",
-    "hce/25-32",
+    "hce/25-32-unequal-material",
+    "hce/25-32-equal-material",
     "pawns",
     "rooks",
 ];
-const PAWNS: usize = 4;
-const ROOKS: usize = 5;
+const PAWNS: usize = 6;
+const ROOKS: usize = 7;
 
 impl EvalBoard {
+    // Keep routing independent of the weights being trained.
+    fn equal_material(&self) -> bool {
+        let balance = |pieces: u64| {
+            (pieces & self.white).count_ones() as i32 - (pieces & self.black).count_ones() as i32
+        };
+        balance(self.pawns)
+            + 3 * balance(self.knights | self.bishops)
+            + 5 * balance(self.rooks)
+            + 9 * balance(self.queens)
+            == 0
+    }
+
     pub fn training_bucket(&self) -> Option<usize> {
         let count = (self.white | self.black).count_ones();
         if self.queens | self.knights | self.bishops == 0
@@ -68,9 +82,11 @@ impl EvalBoard {
             }
         }
         Some(match count {
-            25.. => 3,
-            17..=24 => 2,
-            9..=16 => 1,
+            25.. if self.equal_material() => 5,
+            25.. => 4,
+            17..=24 => 3,
+            9..=16 => 2,
+            0..=8 if self.white.count_ones() == self.black.count_ones() => 1,
             0..=8 => 0,
         })
     }
@@ -153,25 +169,27 @@ mod tests {
     }
 
     #[test]
-    fn piece_count_selects_the_expected_evaluator() {
+    fn routes_hce_by_count_and_material() {
         let state = chess_init();
         for (fen, expected) in [
-            (
-                "rnbqkbnr/pppppppp/8/8/8/8/PPPPPPPP/RNBQKBNR",
-                &state.buckets[3],
-            ), // 32
-            ("rnbqkbnr/pppp4/8/8/8/8/PPPPP3/RNBQKBNR", &state.buckets[3]), // 25
-            ("rnbqkbnr/pppp4/8/8/8/8/PPPP4/RNBQKBNR", &state.buckets[2]),  // 24
-            ("rnbqkbnr/8/8/8/8/8/P7/RNBQKBNR", &state.buckets[2]),         // 17
-            ("rnbqkbnr/8/8/8/8/8/8/RNBQKBNR", &state.buckets[1]),          // 16
-            ("r3k2r/pp6/8/8/8/8/P7/R3K2R", &state.buckets[1]),             // 9
-            ("r3k2r/p7/8/8/8/8/P7/R3K2R", &state.buckets[0]),              // 8
-            ("8/8/8/8/8/8/8/4K3", &state.buckets[0]),                      // 1
+            ("rnbqkbnr/pppppppp/8/8/8/8/PPPPPPPP/RNBQKBNR", 5), // 32
+            ("rnbqkbnr/pppp4/8/8/8/8/PPPPP3/RNBQKBNR", 4),      // 25
+            ("rnbqkbnr/pppp4/8/8/8/8/PPPP4/RNBQKBNR", 3),       // 24
+            ("rnbqkbnr/8/8/8/8/8/P7/RNBQKBNR", 3),              // 17
+            ("rnbqkbnr/8/8/8/8/8/8/RNBQKBNR", 2),               // 16
+            ("r3k2r/pp6/8/8/8/8/P7/R3K2R", 2),                  // 9
+            ("r3k2r/p7/8/8/8/8/P7/R3K2R", 1),                   // 8
+            ("r3k2r/8/8/8/8/8/PP6/R3K2R", 0),                   // 8
+            ("8/8/8/8/8/8/8/4K3", 0),                           // 1
+            // Equal piece counts, unequal material value.
+            ("rnb1kbnr/pppppppp/8/8/8/8/PPPPPPPP/RNBQKBN1", 4),
+            ("4k2r/8/8/8/8/8/8/3QK3", 1),
         ] {
             let b = board(fen);
+            assert_eq!(b.training_bucket(), Some(expected), "{fen}");
             assert_eq!(
                 chess_evaluate(state, &b, true),
-                expected.eval(&b, true),
+                state.buckets[expected].eval(&b, true),
                 "{fen}"
             );
         }
@@ -196,7 +214,7 @@ mod tests {
         let mut state = params::init();
         let both = board("rnbqkbnr/pppppppp/8/8/8/8/PPPPPPPP/RNBQKBNR");
         let before = chess_evaluate(&state, &both, true);
-        state.buckets[3].weights.bishop_pair += 50;
+        state.buckets[5].weights.bishop_pair += 50;
         assert_eq!(chess_evaluate(&state, &both, true), before);
     }
 
@@ -216,7 +234,7 @@ mod tests {
     #[test]
     fn king_prefers_safety_early_and_activity_late() {
         let state = chess_init();
-        let early = &state.buckets[3].squares[5];
+        let early = &state.buckets[5].squares[5];
         let late = &state.buckets[0].squares[5];
         let (home, center) = (6, 27); // g1 and d4
         assert!(early[home][0] > early[center][0]);
