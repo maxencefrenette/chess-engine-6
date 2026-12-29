@@ -12,7 +12,7 @@ use std::{
 #[derive(Deserialize)]
 pub struct Config {
     pub mae: MaeConfig,
-    dataset: Dataset,
+    pub dataset: Dataset,
 }
 
 #[derive(Deserialize)]
@@ -21,9 +21,9 @@ pub struct MaeConfig {
 }
 
 #[derive(Deserialize)]
-struct Dataset {
-    parquet: PathBuf,
-    sequences: usize,
+pub struct Dataset {
+    pub parquet: PathBuf,
+    pub sequences: usize,
 }
 
 impl Config {

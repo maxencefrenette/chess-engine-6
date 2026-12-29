@@ -2,18 +2,18 @@
 
 Run `mise run convert` from the workspace root to convert the **entire** binpack
 from `config/eval.toml` into `dataset.parquet` (default `data/positions/`).
-The input stays in place. Training and MAE read the first `dataset.sequences`
+The input stays in place. Training and benchmarking read the first `dataset.sequences`
 complete sequences from Parquet. The limit applies before evaluator selection.
 
 Both tasks accept evaluator paths relative to `config/` without the `.toml`
 extension, or whole folders (`openings`, `middlegame`, `endgame`). With no
 arguments they use all positions. Use `--list` to see the available names. The exact evaluators
-`draw` and `kpk` are available for MAE only.
+`draw` and `kpk` are available for benchmarking only.
 
 ```sh
-mise run mae -- --list
-mise run mae middlegame
-mise run mae endgame/bvb-same endgame/bvb-opposite
+mise run benchmark -- --list
+mise run benchmark middlegame
+mise run benchmark endgame/bvb-same endgame/bvb-opposite
 mise run train endgame/bvn
 mise run train endgame/09-10-gap0-1
 ```

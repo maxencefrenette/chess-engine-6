@@ -419,8 +419,11 @@ name = "chess-mae"
 version = "0.1.0"
 dependencies = [
  "anyhow",
+ "chess-benchmark",
  "chess-dataset",
  "chess-eval",
+ "serde",
+ "toml",
 ]
 
 [[package]]

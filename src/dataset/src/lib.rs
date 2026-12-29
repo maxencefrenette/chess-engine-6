@@ -74,6 +74,10 @@ pub struct Mae {
 }
 
 impl Mae {
+    pub fn mean_cp(&self) -> Option<f64> {
+        (self.count > 0).then(|| self.before as f64 / self.count as f64)
+    }
+
     pub fn add(&mut self, count: usize, before: u64, after: Option<u64>) {
         self.count += count;
         self.before += before;
@@ -83,18 +87,13 @@ impl Mae {
     }
 
     pub fn report(&self, name: &str) {
-        if self.count == 0 {
+        let Some(mean) = self.mean_cp() else {
             println!("{name} (0 positions): n/a");
             return;
-        }
-        let mean = |error: u64| error as f64 / self.count as f64;
-        print!(
-            "{name} ({} positions): {:.3}",
-            self.count,
-            mean(self.before)
-        );
+        };
+        print!("{name} ({} positions): {mean:.3}", self.count);
         if let Some(error) = self.after {
-            print!(" -> {:.3}", mean(error));
+            print!(" -> {:.3}", error as f64 / self.count as f64);
         }
         println!(" cp");
     }

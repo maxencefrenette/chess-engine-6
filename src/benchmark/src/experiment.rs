@@ -1,49 +1,5 @@
 use anyhow::{Context, Result, ensure};
 
-#[derive(serde::Deserialize)]
-struct Calibration {
-    elo_per_mae_cp: f64,
-    elo_per_eval_ns: f64,
-}
-
-pub fn estimate(changes: &[String]) -> Result<()> {
-    #[derive(serde::Deserialize)]
-    struct Config {
-        calibration: Calibration,
-    }
-
-    let text = std::fs::read_to_string("config/eval.toml")?;
-    let Config { calibration } = toml::from_str(&text)?;
-    if changes.is_empty() {
-        println!("Validation MAE: {:+.2} Elo/cp", calibration.elo_per_mae_cp);
-        println!(
-            "Evaluation latency: {:+.2} Elo per 100 ns/eval",
-            100. * calibration.elo_per_eval_ns
-        );
-        return Ok(());
-    }
-    let [mae, ns] = changes else {
-        anyhow::bail!("expected changes in validation MAE (cp) and latency (ns/eval)");
-    };
-    let accuracy = calibration.elo_per_mae_cp * mae.parse::<f64>().context("invalid MAE change")?;
-    let speed =
-        calibration.elo_per_eval_ns * ns.parse::<f64>().context("invalid latency change")?;
-    let total = accuracy + speed;
-    ensure!(total.is_finite(), "changes must be finite");
-    for (label, value) in [
-        ("Validation MAE", accuracy),
-        ("Evaluation latency", speed),
-        ("Combined estimate", total),
-    ] {
-        if value.abs() < 0.05 {
-            println!("{label}: 0.0 Elo");
-        } else {
-            println!("{label}: {value:+.1} Elo");
-        }
-    }
-    Ok(())
-}
-
 #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
 pub enum Experiment {
     Control,

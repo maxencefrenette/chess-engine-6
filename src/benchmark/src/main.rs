@@ -61,7 +61,7 @@ fn main() -> Result<()> {
     let args: Vec<_> = env::args().skip(1).collect();
     let experiments = match args.as_slice() {
         [name] if name == "history" => return results::history(),
-        [name, changes @ ..] if name == "estimate" => return experiment::estimate(changes),
+        [name, changes @ ..] if name == "estimate" => return chess_benchmark::estimate(changes),
         [name, dirs @ ..] if name == "fit" => return fit::report(dirs),
         [name, values @ ..] if matches!(name.as_str(), "noise" | "latency") => {
             ensure!(

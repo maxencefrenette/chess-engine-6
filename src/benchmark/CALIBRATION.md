@@ -1,5 +1,23 @@
 # Estimating Elo from evaluation changes
 
+Save a baseline before changing the evaluator, then compare on the same machine.
+
+```sh
+mise run benchmark -- --save-baseline
+# Make the evaluation change.
+mise run benchmark
+```
+
+The first command creates or replaces `bench/results/baseline.toml` locally.
+Git ignores this directory. The comparison uses validation MAE and the median
+time per evaluation across five single-threaded passes through the in-memory
+validation positions. Timing includes routing and excludes Parquet reads.
+Repeat close comparisons on an idle machine to check timing variation.
+
+Full runs automatically compare against the saved baseline when it exists.
+Pass evaluator names to narrow the selection and skip the comparison. Elo estimates require the full selection because
+the slopes were fitted across all evaluators.
+
 Run `mise run bench-estimate` to see the current Elo slopes for MAE and latency.
 To estimate a change in Elo, pass both differences from the same baseline, new minus old.
 For a 1 cp improvement in clipped validation MAE and a 100 ns slower evaluation, run
