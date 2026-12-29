@@ -23,6 +23,7 @@ struct Side {
     mg: i32,
     eg: i32,
     attacks: u64,
+    king_ring: u64,
 }
 
 impl Hce {
@@ -66,7 +67,9 @@ impl Hce {
                 score.eg += end + mobility * eg;
             }
             score.attacks |= role_attacks;
-            if role == Role::Pawn {
+            if role == Role::King {
+                score.king_ring = role_attacks;
+            } else if role == Role::Pawn {
                 let targets = (b.knights | b.bishops | b.rooks | b.queens) & !own;
                 let threats = (targets & role_attacks).count_ones() as i32;
                 score.mg += self.weights.pawn_threat[0] * threats;
@@ -124,8 +127,22 @@ impl Evaluator for Hce {
         } else {
             score
         };
+        let opening = if let Some([minor, cover, pressure]) = self.weights.opening {
+            let safety = |side: u64, white: bool, ring: u64, attacks: u64| {
+                let home = if white { 0xff } else { 0xff << 56 };
+                let undeveloped = side & (b.knights | b.bishops) & home;
+                minor * undeveloped.count_ones() as i32
+                    + cover * (ring & side & b.pawns).count_ones() as i32
+                    + pressure * (ring & attacks).count_ones() as i32
+            };
+            safety(own, white_to_move, us.king_ring, them.attacks)
+                - safety(enemy, !white_to_move, them.king_ring, us.attacks)
+        } else {
+            0
+        };
         let has_pair = |side: u64| i32::from((b.bishops & side).count_ones() >= 2);
         score
+            + opening
             + self.weights.bishop_pair * (has_pair(own) - has_pair(enemy))
             + self.weights.tempo
             + self.capture_bonus(b, white_to_move, enemy & us.attacks, them.attacks)
@@ -134,6 +151,22 @@ impl Evaluator for Hce {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn opening_terms_follow_the_side_to_move() {
+        // White has one home-rank minor and one shelter pawn. The black
+        // bishop attacks e2 and f1 next to the white king.
+        let b = crate::Sample::new("4k3/8/8/1b6/8/8/5P2/1N2K3 w", 0)
+            .unwrap()
+            .board;
+        let mut hce = crate::chess_init().buckets[8];
+        hce.weights.opening = None;
+        let white = hce.eval(&b, true);
+        let black = hce.eval(&b, false);
+        hce.weights.opening = Some([-10, 20, -30]);
+        assert_eq!(hce.eval(&b, true) - white, -10 + 20 - 2 * 30);
+        assert_eq!(hce.eval(&b, false) - black, 10 - 20 + 2 * 30);
+    }
 
     #[test]
     fn only_enemy_pawns_ahead_on_nearby_files_stop_passers() {

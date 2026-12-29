@@ -31,13 +31,13 @@ pub struct EvalBoard {
 /// Opaque to C++. Rust owns the evaluator instances for the process lifetime.
 #[derive(Clone)]
 pub struct EvalState {
-    buckets: [Hce; 10],
+    buckets: [Hce; 11],
     pawns: pawns::Pawns,
     rooks: rooks::Rooks,
 }
 
 /// cbindgen:ignore
-pub const BUCKETS: [&str; 12] = [
+pub const BUCKETS: [&str; 13] = [
     "hce/01-08-unequal-count-gap2plus",
     "hce/01-08-unequal-count-gap0-1",
     "hce/01-08-equal-count-gap0-3",
@@ -48,11 +48,12 @@ pub const BUCKETS: [&str; 12] = [
     "hce/17-24-gap2plus",
     "hce/25-32-unequal-material",
     "hce/25-32-equal-material",
+    "hce/17-24-gap0-1-flanks",
     "pawns",
     "rooks",
 ];
-const PAWNS: usize = 10;
-const ROOKS: usize = 11;
+const PAWNS: usize = 11;
+const ROOKS: usize = 12;
 
 impl EvalBoard {
     // Keep routing independent of the weights being trained.
@@ -65,6 +66,11 @@ impl EvalBoard {
             + 5 * balance(self.rooks)
             + 9 * balance(self.queens))
         .unsigned_abs()
+    }
+
+    fn kings_on_home_flanks(&self) -> bool {
+        // Files a-c or g-h on each king's own back rank.
+        self.kings & self.white & 0xc7 != 0 && self.kings & self.black & (0xc7 << 56) != 0
     }
 
     pub fn training_bucket(&self) -> Option<usize> {
@@ -90,6 +96,7 @@ impl EvalBoard {
             25.. if gap == 0 => 9,
             25.. => 8,
             17..=24 if gap >= 2 => 7,
+            17..=24 if self.kings_on_home_flanks() => 10,
             17..=24 => 6,
             9..=16 if gap >= 2 => 5,
             9..=16 => 4,
@@ -190,6 +197,9 @@ mod tests {
             ("rnbqkbnr/pppp4/8/8/8/8/PPPPP3/RNBQKBNR", 8),      // 25
             ("rnbqkbnr/pppp4/8/8/8/8/PPPP4/RNBQKBNR", 6),       // 24
             ("rnbqkbnr/ppppp3/8/8/8/8/PPP5/RNBQKBNR", 7),
+            ("2kr3r/pppppppp/8/8/8/8/PPPPPPPP/R4RK1", 10),
+            ("2kr3r/pppppppp/8/8/8/8/PPPPPP2/R4RK1", 7),
+            ("2kr3r/pppppppp/8/8/8/8/PPPPPPPP/R3K2R", 6),
             ("rnbqkbnr/8/8/8/8/8/P7/RNBQKBNR", 6), // 17
             ("rnbqkbnr/8/8/8/8/8/8/RNBQKBNR", 4),  // 16
             ("r3k2r/pp6/8/8/8/8/P7/R3K2R", 4),     // 9

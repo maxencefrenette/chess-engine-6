@@ -28,6 +28,7 @@ impl Weights {
         ]
         .into_iter()
         .flatten()
+        .chain(self.opening.iter_mut().flatten())
     }
 }
 
@@ -175,7 +176,8 @@ mod tests {
                 _ => assert_eq!(value.as_integer(), Some(37)),
             }
         }
-        let mut weights = params::init().buckets[0].weights;
+        let mut weights = params::init().buckets[8].weights;
+        assert!(weights.opening.is_some());
         for weight in weights.coordinates() {
             *weight = 37;
         }

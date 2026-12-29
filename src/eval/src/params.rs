@@ -6,6 +6,8 @@ use serde::{Deserialize, Serialize};
 #[derive(Clone, Copy, Deserialize, Serialize)]
 #[serde(deny_unknown_fields)]
 pub(super) struct Weights {
+    // Per undeveloped minor, shelter pawn and attacked square next to the king.
+    pub opening: Option<[i32; 3]>,
     pub tempo: i32,
     pub bishop_pair: i32,
     pub material: [[i32; 2]; 5],
@@ -38,6 +40,7 @@ pub(super) fn init() -> EvalState {
         include_str!("../../../config/hce/17-24-gap2plus.toml"),
         include_str!("../../../config/hce/25-32-unequal-material.toml"),
         include_str!("../../../config/hce/25-32-equal-material.toml"),
+        include_str!("../../../config/hce/17-24-gap0-1-flanks.toml"),
     ];
     EvalState {
         rooks: toml::from_str(include_str!("../../../config/rooks.toml"))
