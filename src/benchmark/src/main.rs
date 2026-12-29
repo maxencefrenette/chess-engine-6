@@ -81,6 +81,10 @@ fn main() -> Result<()> {
         .parse()
         .context("invalid PAIRS")?;
     ensure!(pairs > 0, "PAIRS must be positive");
+    ensure!(
+        Path::new("build/stockfish-rust").is_file(),
+        "missing engine, run mise run build-stockfish first"
+    );
     fs::create_dir_all(RESULTS)?;
     let lock = File::create(format!("{RESULTS}/match.lock"))?;
     lock.try_lock().context("a benchmark is already running")?;

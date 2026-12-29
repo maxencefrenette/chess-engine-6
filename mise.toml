@@ -4,11 +4,33 @@
 rust = "1.95.0"
 "cargo:cbindgen" = "0.29.4"
 
-[tasks.build]
+[tasks.patch-stockfish]
+hide = true
+sources = ["stockfish.patch", "vendor/Stockfish/src/**/*", "vendor/Stockfish/scripts/**/*"]
+outputs = ["build/stockfish-src/src/evaluate.cpp"]
+run = '''
+set -eu
+git submodule update --init --checkout -- vendor/Stockfish
+mkdir -p build/stockfish-src
+git -C vendor/Stockfish archive HEAD src scripts | tar -xmC build/stockfish-src
+git apply --directory=build/stockfish-src stockfish.patch
+'''
+
+[tasks.build-stockfish]
+alias = "build"
 description = "Build Stockfish with the Rust evaluator"
-sources = [".gitmodules", "vendor/Stockfish/src/**/*", "Cargo.toml", "Cargo.lock", "src/eval/**/*", "stockfish.patch", "scripts/build.sh", "mise.toml"]
-outputs = ["build/stockfish-rust"]
-run = "bash scripts/build.sh"
+depends = ["patch-stockfish"]
+run = '''
+set -eu
+RUSTFLAGS="-C target-cpu=native" cargo build --release --locked -p chess-eval --target-dir target
+cbindgen --crate chess-eval --output build/chess_eval.h
+lib="$PWD/target/release/libchess_eval.a"
+make -s -C build/stockfish-src/src -j"${JOBS:-$(nproc)}" all \
+    DEPENDFLAGS="-std=c++17 -I$PWD/build" \
+    EXTRACXXFLAGS="-DNNUE_EMBEDDING_OFF -I$PWD/build" \
+    EXTRALDFLAGS="$lib" --eval="stockfish: $lib"
+cp build/stockfish-src/src/stockfish build/stockfish-rust
+'''
 
 [tasks.test]
 description = "Run workspace unit tests"
@@ -23,7 +45,7 @@ run = [
 
 [tasks.uci]
 description = "Launch the patched UCI engine"
-depends = ["build"]
+depends = ["build-stockfish"]
 run = "exec build/stockfish-rust"
 
 [tasks.bench-book]
@@ -32,7 +54,7 @@ run = "git submodule update --init --checkout -- vendor/books"
 
 [tasks.bench]
 description = "Play timed pairs against Stockfish 19 at UCI Elo 2500, one game per core"
-depends = ["build", "bench-book"]
+depends = ["build-stockfish", "bench-book"]
 run = "cargo run --quiet --locked -p chess-benchmark"
 
 [tasks.bench-history]
