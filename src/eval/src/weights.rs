@@ -2,30 +2,30 @@ use serde::{Deserialize, Serialize};
 // Feature values and weights have the same shape and order.
 macro_rules! terms {
     ($($name:ident),* ; $($array:ident:$len:literal),* $(,)?) => {
-        #[derive(Default, Clone, Copy, Deserialize, Serialize, Debug)]
+        #[derive(Default, Clone, Copy, Deserialize, Serialize, Debug, bytemuck::Pod, bytemuck::Zeroable)]
         #[serde(deny_unknown_fields)]
+        // Preserve declaration order for the array view. Pod rejects padding.
+        #[repr(C)]
         pub(super) struct Weights {
             $(pub $name: i32,)*
             $(pub $array: [i32; $len],)*
         }
 
-        pub(super) const N:usize=[$(stringify!($name)),*].len() $(+ $len)*;
+        pub(super) const N: usize = [$(stringify!($name)),*].len() $(+ $len)*;
+
         impl Weights {
-            pub fn vector(self)->[i32;N]{
-                let mut out=[0;N];
-                let mut i=0;
-                $(out[i]=self.$name;i+=1;)*
-                $(out[i..i+$len].copy_from_slice(&self.$array); i+=$len;)*
-                debug_assert_eq!(i,N);
-                out
+            pub fn as_array(&self) -> &[i32; N] {
+                bytemuck::must_cast_slice(std::slice::from_ref(self)).try_into().unwrap()
             }
-            #[cfg(feature="training")]
-            pub fn from_vector(x:&[i32])->Self{
-                let mut out=Self::default();let mut i=0;
-                $(out.$name=x[i];i+=1;)*
-                $(out.$array.copy_from_slice(&x[i..i+$len]);i+=$len;)*
-                debug_assert_eq!(i,N);
-                out
+
+            #[cfg(feature = "training")]
+            pub fn vector(&self) -> [i32; N] {
+                *self.as_array()
+            }
+
+            #[cfg(feature = "training")]
+            pub fn from_vector(x: &[i32; N]) -> Self {
+                bytemuck::cast_slice(x)[0]
             }
         }
     }

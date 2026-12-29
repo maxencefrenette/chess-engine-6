@@ -1,9 +1,12 @@
+mod geometry;
+
 use crate::{
     EvalBoard,
     bitboard::{CENTRALITY, orient, passed_pawns, pawn_attacks},
     see::See,
     weights::{N, Weights},
 };
+use geometry::distance;
 use shakmaty::{Bitboard, Square, attacks};
 
 const FILE_A: u64 = 0x0101_0101_0101_0101;
@@ -56,35 +59,100 @@ struct Side {
     all: u64,
     twice: u64,
     zone: u64,
-    x: Weights,
+    pawn_files: u64,
+    king_rank: i32,
+    king_center_file: i32,
 }
 
 impl Side {
-    fn new(b: &EvalBoard, white: bool) -> Self {
+    // Only remove targets attacked exclusively by a pinned piece. A slider
+    // or pawn may still capture along the line between the king and pinner.
+    #[inline(never)]
+    fn pinned_targets(&self, b: &EvalBoard, them: &Self, pinned: u64, white: bool) -> u64 {
+        let mut forbidden = 0;
+        for sq in Bitboard(pinned) {
+            let occupied = Bitboard(self.own | them.own);
+            let piece = 1u64 << sq as u32;
+            let moves = if piece & b.pawns != 0 {
+                pawn_attacks(piece, white)
+            } else if piece & b.knights != 0 {
+                attacks::knight_attacks(sq).0
+            } else if piece & b.bishops != 0 {
+                attacks::bishop_attacks(sq, occupied).0
+            } else if piece & b.rooks != 0 {
+                attacks::rook_attacks(sq, occupied).0
+            } else {
+                attacks::queen_attacks(sq, occupied).0
+            };
+            forbidden |= moves & !attacks::ray(self.king, sq).0;
+        }
+        forbidden & !self.twice
+    }
+
+    // For a single attacker, estimate one recapture from the existing maps.
+    // This overlooks hidden sliders. Search the full exchange on multiply
+    // attacked, defended squares and on promotion captures.
+    #[inline(always)]
+    fn capture_gain(&self, b: &EvalBoard, them: &Self, white: bool, targets: u64) -> i32 {
+        if targets == 0 {
+            return 0;
+        }
+        let [pawn, knight, bishop, rook, _, _] = self.moves;
+        if targets & ((self.twice & them.all) | (pawn & 0xff00_0000_0000_00ff)) != 0 {
+            return See([1, 3, 3, 5, 9]).capture_bonus(b, white, targets, them.all);
+        }
+        // Check gains in descending order, in nominal pawn units.
+        let loose = !them.all;
+        let knights_bishops = knight | bishop;
+        let queens = targets & b.queens;
+        if queens != 0 {
+            if queens & loose != 0 {
+                return 9;
+            }
+            if queens & pawn != 0 {
+                return 8;
+            }
+            if queens & knights_bishops != 0 {
+                return 6;
+            }
+        }
+        let rooks = targets & b.rooks;
+        if rooks & loose != 0 {
+            return 5;
+        }
+        if (rooks & pawn) | (queens & rook) != 0 {
+            return 4;
+        }
+        let minors = targets & (b.bishops | b.knights);
+        if minors & loose != 0 {
+            return 3;
+        }
+        if (minors & pawn) | (rooks & knights_bishops) != 0 {
+            return 2;
+        }
+        i32::from(targets & loose != 0)
+    }
+
+    fn new(b: &EvalBoard, white: bool, x: &mut Weights) -> Self {
         let (own, enemy) = if white {
             (b.white, b.black)
         } else {
             (b.black, b.white)
         };
-        let occupied = Bitboard(own | enemy);
         let pawns = own & b.pawns;
         let their_pawns = enemy & b.pawns;
         let k = king(b, own);
         let foe = king(b, enemy);
         let zone = attacks::king_attacks(k).0;
-        let ring = attacks::king_attacks(foe).0;
         let relative = orient(white);
-        let mut x = Weights::default();
         let mut moves = [0; 6];
         let p = pawn_attacks(pawns, white);
         let ep = pawn_attacks(their_pawns, !white);
         moves[0] = p;
         moves[5] = zone;
-        let mut all = p | zone;
+        let all = p | zone;
         let north = relative(pawns);
-        let mut twice = (p & zone) | relative(((north & !FILE_A) << 7) & ((north & !FILE_H) << 9));
-        let open = !files(pawns);
-        let semi = files(their_pawns);
+        let twice = (p & zone) | relative(((north & !FILE_A) << 7) & ((north & !FILE_H) << 9));
         let outpost = p & relative(0x0000_ffff_ff00_0000 & !fill(relative(ep)));
         let home = relative(255);
         x.undeveloped = count(own & home & (b.bishops | b.knights));
@@ -92,8 +160,6 @@ impl Side {
         x.bishop_pair = i32::from(count(own & b.bishops) >= 2);
         x.knight_pair = i32::from(count(own & b.knights) >= 2);
         x.rook_pair = i32::from(count(own & b.rooks) >= 2);
-        x.rook_open = count(own & b.rooks & open & !semi);
-        x.rook_semi_open = count(own & b.rooks & open & semi);
         x.rook_seventh = count(own & b.rooks & relative(255 << 48));
         x.knight_outpost = count(own & b.knights & outpost);
         x.bishop_outpost = count(own & b.bishops & outpost);
@@ -108,48 +174,7 @@ impl Side {
         x.mobility[5] = count(zone & !own);
         x.material[0] = count(pawns);
         let safe = !(own | ep);
-        for (i, pieces) in [b.knights, b.bishops, b.rooks, b.queens]
-            .into_iter()
-            .enumerate()
-        {
-            let ours = own & pieces;
-            x.material[i + 1] = count(ours);
-            for sq in Bitboard(ours) {
-                let a = match i {
-                    0 => attacks::knight_attacks(sq).0,
-                    1 => attacks::bishop_attacks(sq, occupied).0,
-                    2 => attacks::rook_attacks(sq, occupied).0,
-                    _ => attacks::queen_attacks(sq, occupied).0,
-                };
-                if i == 3 {
-                    x.queen_distance += sq.distance(foe) as i32;
-                }
-                if i == 1 {
-                    x.bishop_blocked += count(
-                        pawns
-                            & if (sq.file() as u32 + sq.rank() as u32).is_multiple_of(2) {
-                                0xaa55_aa55_aa55_aa55
-                            } else {
-                                0x55aa_55aa_55aa_55aa
-                            },
-                    );
-                }
-                moves[i + 1] |= a;
-                twice |= all & a;
-                all |= a;
-                x.center[i + 1] += CENTRALITY[sq as usize];
-                let mobility = count(a & safe);
-                x.mobility[i + 1] += mobility;
-                x.trapped[i] += i32::from(mobility <= 1);
-                if a & ring != 0 {
-                    x.king_attackers += 1;
-                    x.attacks[i] += count(a & ring);
-                    x.attack_power += [2, 2, 3, 5][i];
-                }
-            }
-        }
-        x.connected_rooks = i32::from(moves[3] & own & b.rooks != 0);
-        Self {
+        let mut side = Self {
             own,
             pawns,
             king: k,
@@ -157,17 +182,88 @@ impl Side {
             all,
             twice,
             zone,
-            x,
+            pawn_files: files(pawns),
+            king_rank: x.king_rank,
+            king_center_file: x.king_center_file,
+        };
+        side.add_pieces::<0>(b, foe, safe, x);
+        side.add_pieces::<1>(b, foe, safe, x);
+        side.add_pieces::<2>(b, foe, safe, x);
+        side.add_pieces::<3>(b, foe, safe, x);
+        x.connected_rooks = i32::from(side.moves[3] & own & b.rooks != 0);
+        side
+    }
+
+    // Specialize the inner attack loop for each piece type.
+    #[inline(always)]
+    fn add_pieces<const I: usize>(
+        &mut self,
+        b: &EvalBoard,
+        foe: Square,
+        safe: u64,
+        x: &mut Weights,
+    ) {
+        let pieces = [b.knights, b.bishops, b.rooks, b.queens][I];
+        let occupied = Bitboard(b.white | b.black);
+        let ring = attacks::king_attacks(foe).0;
+        let ours = self.own & pieces;
+        x.material[I + 1] = count(ours);
+        for sq in Bitboard(ours) {
+            let a = match I {
+                0 => attacks::knight_attacks(sq).0,
+                1 => attacks::bishop_attacks(sq, occupied).0,
+                2 => attacks::rook_attacks(sq, occupied).0,
+                _ => attacks::queen_attacks(sq, occupied).0,
+            };
+            if I == 3 {
+                x.queen_distance += distance(foe, sq) as i32;
+            } else {
+                let dist = distance(foe, sq) as i32;
+                x.tropism += dist;
+                x.near_king += i32::from(dist <= 3);
+            }
+            if I == 1 {
+                x.bishop_blocked += count(
+                    self.pawns
+                        & if (sq.file() as u32 + sq.rank() as u32).is_multiple_of(2) {
+                            0xaa55_aa55_aa55_aa55
+                        } else {
+                            0x55aa_55aa_55aa_55aa
+                        },
+                );
+            }
+            self.moves[I + 1] |= a;
+            self.twice |= self.all & a;
+            self.all |= a;
+            x.center[I + 1] += CENTRALITY[sq as usize];
+            let mobility = count(a & safe);
+            x.mobility[I + 1] += mobility;
+            x.trapped[I] += i32::from(mobility <= 1);
+            let attacker = i32::from(a & ring != 0);
+            x.king_attackers += attacker;
+            x.attacks[I] += count(a & ring);
+            x.attack_power += attacker * [2, 2, 3, 5][I];
         }
     }
 
     fn pawns(&self, b: &EvalBoard, them: &Self, white: bool, x: &mut Weights) {
         let rel = orient(white);
         let p = rel(self.pawns) & 0x00ff_ffff_ffff_ff00;
+        x.king_pawn_attacks = count(self.zone & them.pawns);
+        x.weak_targets = count(them.pawns & !them.all & self.moves[3]);
+        x.king_forward = i32::from(self.king_rank >= 4);
+        if p == 0 {
+            x.bare = 1;
+            x.few = 1;
+            x.king_nearest = 7;
+            x.own_nearest = 7;
+            x.enemy_nearest = 7;
+            return;
+        }
         let foe = rel(them.pawns);
         let passed = passed_pawns(p, foe);
         let adjacent_pawns = adjacent(p);
-        let friends = files(adjacent_pawns);
+        let friends = adjacent(self.pawn_files);
         let supported = rel(self.moves[0]);
         let us = if white {
             self.king
@@ -186,61 +282,29 @@ impl Side {
         x.blocked_pawn = count((p << 8) & rel(self.own | them.own));
         x.backward =
             count((p << 8) & rel(them.moves[0]) & !fill(adjacent_pawns.swap_bytes()).swap_bytes());
-        let f = files(p) & 255;
+        let f = self.pawn_files & 255;
         x.pawn_islands = count(f & !(f << 1));
         x.pawn_space = count(fill(p) & 0xffff_ffff_ff00_0000);
         x.center_pawns = count(p & CENTER);
         x.passed_connected = count(passed & (adjacent_pawns | supported));
-        x.king_pawn_attacks = count(self.zone & them.pawns);
         x.king_pawn_defense = count(self.zone & self.pawns);
-        let mut nearest = 8;
-        let mut closest = 8;
-        let mut nearest_enemy = 8;
         x.both_wings = i32::from(p & 0x0f0f_0f0f_0f0f_0f0f != 0 && p & 0xf0f0_f0f0_f0f0_f0f0 != 0);
         x.split_passers =
             i32::from(passed & 0x0f0f_0f0f_0f0f_0f0f != 0 && passed & 0xf0f0_f0f0_f0f0_f0f0 != 0);
         x.connected_passers = count(passed & (adjacent(passed) | pawn_attacks(passed, true)));
         x.lone = i32::from(p.count_ones() == 1 && foe == 0);
-        x.bare = i32::from(p == 0);
         x.few = i32::from(p.count_ones() <= 1);
         x.two_up = i32::from(count(p) >= 2 + count(foe));
         x.extra_pieces = count(self.own & !(b.kings | b.pawns)) * count(p);
-        x.weak_targets = count(them.pawns & !them.all & self.moves[3]);
-        x.king_forward = i32::from(rel(self.own & b.kings) & 0xffff_ffff_0000_0000 != 0);
 
-        for sq in Bitboard(p) {
-            let r = sq.rank() as usize;
-            let file = sq.file() as i32;
-            let center = file.min(7 - file);
-            x.pawn_rank[r - 1] += 1;
-            x.center[0] += CENTRALITY[sq as usize];
-            x.pawn_center_file += center;
-            let du = us.distance(sq) as i32;
-            let de = enemy.distance(sq) as i32;
-            nearest = nearest.min(du);
-            x.king_near_pawns += du;
-            x.king_near_enemy += de;
-            let target = Square::new(sq as u32 + 8);
-            let king_file = (enemy.file() as i32 - file).abs();
-            let du = us.distance(target) as i32;
-            let de = enemy.distance(target) as i32;
-            x.king_race += de - du;
-            nearest_enemy = nearest_enemy.min(de);
-            closest = closest.min(du);
-            x.king_files_near += king_file;
-            x.king_near_push += i32::from(de <= 1);
-            x.king_escorting += i32::from(du <= 1);
-            x.weak_flank += i32::from(king_file > 3);
-            x.relative_rank += r as i32 * de;
-        }
-        x.enemy_nearest = nearest_enemy.min(7);
-        x.own_nearest = closest.min(7);
-        x.king_nearest = nearest.min(7);
+        geometry::pawn_terms(x, p, us, enemy);
         if passed != 0 {
             self.passers(b, them, white, passed, x);
         }
     }
 
+    // Keep the less common passed-pawn loop out of the main feature path.
+    #[inline(never)]
     fn passers(&self, b: &EvalBoard, them: &Self, white: bool, passed: u64, x: &mut Weights) {
         let rel = orient(white);
         let occupied = rel(self.own | them.own);
@@ -255,8 +319,8 @@ impl Side {
             let r = sq.rank() as usize;
             let file = sq.file() as i32;
             let target = Square::new(sq as u32 + 8);
-            let du = us.distance(target) as i32;
-            let de = enemy.distance(target) as i32;
+            let du = distance(us, target) as i32;
+            let de = distance(enemy, target) as i32;
             x.passed_pawn[r - 1] += 1;
             let step = 1u64 << target as u32;
             let bit = 1u64 << sq as u32;
@@ -292,10 +356,10 @@ impl Side {
             let attacked = (their & step) != 0;
             let safe = clear && path & their == 0 && !danger;
             let immediate = occupied & step == 0 && (!attacked || protected || support) && !danger;
-            let runner = enemy.distance(prom) as usize > 7 - r;
-            x.king_prom += weight * (enemy.distance(prom) as i32 - us.distance(prom) as i32);
-            x.prom_king += i32::from(enemy.distance(prom) <= 1) * weight;
-            x.prom_us += i32::from(us.distance(prom) <= 1) * weight;
+            let runner = distance(enemy, prom) as usize > 7 - r;
+            x.king_prom += weight * (distance(enemy, prom) as i32 - distance(us, prom) as i32);
+            x.prom_king += i32::from(distance(enemy, prom) <= 1) * weight;
+            x.prom_us += i32::from(distance(us, prom) <= 1) * weight;
             x.unstoppable += i32::from(safe && runner) * weight;
             x.passer_safe += i32::from(safe) * weight;
             x.passer_delayed += i32::from(attacked && !protected) * weight;
@@ -323,7 +387,7 @@ impl Side {
 
     // Slider rays through the first blocker identify absolute pins and
     // discovered attacks. The pressure terms also account for defenders.
-    fn tactics(&self, b: &EvalBoard, them: &Self, white: bool, x: &mut Weights) {
+    fn tactics(&self, b: &EvalBoard, them: &Self, white: bool, x: &mut Weights) -> (u64, u64) {
         let occ = Bitboard(self.own | them.own);
         let diag = attacks::bishop_attacks(them.king, occ).0;
         let straight = attacks::rook_attacks(them.king, occ).0;
@@ -357,6 +421,13 @@ impl Side {
         let knight = attacks::knight_attacks(them.king).0;
         let [p, n, m, r, q, _] = self.moves;
         let checks = (knight & n) | (diag & m) | (straight & r) | (lines & q);
+        for (i, ray) in [knight, diag, straight, lines].into_iter().enumerate() {
+            let moves = self.moves[i + 1] & safe;
+            x.safe_mobility[i + 1] = count(moves);
+            x.checks[i] = count(moves & ray);
+        }
+        x.safe_checks = count(checks & safe);
+        x.queen_contact = count(q & safe & them.zone);
         x.unsafe_checks = count(checks & !self.own & !safe);
         x.holes = count(zones & !defense);
         x.zone_pressure = count(zones & self.all);
@@ -383,33 +454,34 @@ impl Side {
         x.restricted = count(self.twice & !them.twice & them.all & !them.moves[0]);
         x.pressure_pawn = count(them.pawns & self.all & !them.moves[0]);
         let rel = orient(white);
-        let zone = rel(them.zone);
         let kf = FILE_A << (them.king.file() as u32);
-        let shelter = files(zone);
+        let shelter = kf | adjacent(kf);
         x.flank = count(self.all & shelter & rel(0xffff_ffff_0000_0000));
         x.king_file = i32::from(kf & them.pawns == 0);
-        x.king_files = count((!files(them.pawns) & shelter) & 255);
-        x.flank_files = count((!files(b.pawns) & shelter) & 255);
+        x.king_files = count((!them.pawn_files & shelter) & 255);
+        x.flank_files = count((!(them.pawn_files | self.pawn_files) & shelter) & 255);
         x.home_shelter = count(them.pawns & shelter & rel(0x00ff_0000_0000_0000));
         x.near_shelter = count(them.pawns & shelter & rel(0x0000_ff00_0000_0000));
         x.close_storm = count(self.pawns & shelter & rel(0x00ff_ffff_0000_0000));
         x.pawn_levers = count(p & them.pawns & shelter);
-        x.advanced_king = i32::from(them.x.king_rank >= 2);
-        x.king_in_middle = i32::from(them.x.king_center_file == 3);
-        x.at_home = i32::from(them.x.king_center_file < 2 && them.x.king_rank == 0);
+        x.advanced_king = i32::from(them.king_rank >= 2);
+        x.king_in_middle = i32::from(them.king_center_file == 3);
+        x.at_home = i32::from(them.king_center_file < 2 && them.king_rank == 0);
         x.queen_flank = x.flank * i32::from(self.own & b.queens != 0);
-        for sq in Bitboard((b.knights | b.bishops | b.rooks) & self.own) {
-            let dist = sq.distance(them.king) as i32;
-            x.tropism += dist;
-            x.near_king += i32::from(dist <= 3);
-        }
         x.defenders = count((b.knights | b.bishops | b.rooks) & them.own & zones);
+        let checkers = self.own
+            & ((diag & (b.queens | b.bishops))
+                | (straight & (b.queens | b.rooks))
+                | (knight & b.knights)
+                | (pawn_attacks(b.kings & them.own, !white) & b.pawns));
+        (pinned & them.own, checkers)
     }
 
-    fn terms(&self, b: &EvalBoard, them: &Self, white: bool) -> Weights {
-        let mut x = self.x;
-        self.pawns(b, them, white, &mut x);
-        self.tactics(b, them, white, &mut x);
+    fn terms(&self, b: &EvalBoard, them: &Self, white: bool, x: &mut Weights) -> (u64, u64) {
+        let open_rooks = self.own & b.rooks & !self.pawn_files;
+        x.rook_open = count(open_rooks & !them.pawn_files);
+        x.rook_semi_open = count(open_rooks & them.pawn_files);
+        self.pawns(b, them, white, x);
 
         let [p, n, bish, r, _, _] = self.moves;
         let targets = them.own & !b.kings;
@@ -425,7 +497,7 @@ impl Side {
         x.threatened_pawns = count(them.pawns & self.all);
         x.overloaded = count(self.all & weak & them.all & pieces);
         let rel = orient(white);
-        let free = rel(rel(self.pawns) << 8)
+        let free = rel_shift(self.pawns, white)
             & !(self.own | them.own | them.moves[0])
             & (self.all | !them.all);
         x.pawn_push = count(pawn_attacks(free, white) & pieces);
@@ -436,27 +508,9 @@ impl Side {
             x.undefended[i] = count(pieces & loose);
             x.weak[i] = count(pieces & targets & weak & self.all);
         }
-        let occupied = Bitboard(self.own | them.own);
-        let diag = attacks::bishop_attacks(them.king, occupied).0;
-        let line = attacks::rook_attacks(them.king, occupied).0;
-        let checks = [
-            attacks::knight_attacks(them.king).0,
-            diag,
-            line,
-            diag | line,
-        ];
-        let safe = !self.own & (!them.all | (self.twice & !them.twice & !them.moves[0]));
-        let mut all_checks = 0;
-        for (i, check) in checks.into_iter().enumerate() {
-            let moves = self.moves[i + 1];
-            x.safe_mobility[i + 1] = count(moves & safe);
-            x.checks[i] = count(moves & check & safe);
-            all_checks |= moves & check;
-        }
         x.safe_mobility[0] = count(free);
         x.safe_mobility[5] = count(self.zone & !self.own & !them.all);
-        x.safe_checks = count(all_checks & safe);
-        x.queen_contact = count(self.moves[4] & safe & them.zone);
+
         x.escapes = count(them.zone & !(them.own | self.all));
         x.king_pressure = count(self.all & them.zone);
         x.king_weak = count(self.all & them.zone & !them.twice);
@@ -464,25 +518,47 @@ impl Side {
         x.danger = x.attack_power * (x.king_pressure + x.king_weak);
         x.queen_danger = i32::from(self.own & b.queens != 0) * (x.king_pressure + x.king_weak);
         x.shelter = count(them.zone & them.pawns);
-        x.open_file = count((them.zone & !files(them.pawns)) & rel(0xff00_0000_0000_0000));
-        x.storm = count(self.pawns & (them.zone | rel(rel(them.zone) >> 8)));
+        x.open_file = count((them.zone & !them.pawn_files) & rel(0xff00_0000_0000_0000));
+        x.storm = count(self.pawns & (them.zone | rel_shift(them.zone, !white)));
         x.center_control = count(self.all & CENTER);
         x.space = count(self.all & rel(0xffff_ffff_0000_0000) & !them.moves[0]);
-        x
+        self.tactics(b, them, white, x)
     }
 }
 
+#[inline(always)]
 pub(super) fn features(b: &EvalBoard, white: bool) -> Features {
-    let us = Side::new(b, white);
-    let them = Side::new(b, !white);
-    let mut a = us.terms(b, &them, white);
-    let d = them.terms(b, &us, !white);
-    // SEE and the routing material gap both use nominal pawn units.
-    let see = See([1, 3, 3, 5, 9]);
-    let won = see.capture_bonus(b, white, them.own & us.all, them.all);
-    let lost = see.capture_bonus(b, !white, us.own & them.all, us.all);
+    // Keep the two feature buffers aligned for the vectorized dot product.
+    #[repr(align(32))]
+    struct Aligned(Weights);
+    let mut a_storage = Aligned(Weights::default());
+    let mut d_storage = Aligned(Weights::default());
+    let a = &mut a_storage.0;
+    let d = &mut d_storage.0;
+    let us = Side::new(b, white, a);
+    let them = Side::new(b, !white, d);
+    us.terms(b, &them, white, a);
+    let (pinned, checkers) = them.terms(b, &us, !white, d);
+
+    // The side to move must answer check. A double check permits only king moves.
+    // The opponent's potential reply is just a pressure estimate.
+    let mut targets = us.all & them.own & !b.kings;
+    if targets != 0 && pinned != 0 {
+        targets &= !us.pinned_targets(b, &them, pinned, white);
+    }
+    if checkers != 0 {
+        let king_takes = us.zone & !them.all;
+        targets &= if checkers.is_power_of_two() {
+            checkers | king_takes
+        } else {
+            king_takes
+        };
+    }
+    let won = us.capture_gain(b, &them, white, targets);
+    let lost = them.capture_gain(b, &us, !white, them.all & us.own & !b.kings);
+
     a.tempo = 1;
-    a.in_check = i32::from(them.all & us.own & b.kings != 0);
+    a.in_check = i32::from(checkers != 0);
     a.capture = won;
     a.capture_two = i32::from(won >= 2);
     a.capture_three = i32::from(won >= 3);
@@ -504,7 +580,7 @@ pub(super) fn features(b: &EvalBoard, white: bool) -> Features {
             .map(|(v, w)| v * w)
             .sum::<i32>()
     };
-    let gap = material(&a) - material(&d);
+    let gap = material(a) - material(d);
     a.mat_gap = gap.signum();
     a.pawn_gap = (a.material[0] - d.material[0]).signum();
     a.strong_pawns = gap.signum()
@@ -546,11 +622,57 @@ pub(super) fn features(b: &EvalBoard, white: bool) -> Features {
     a.recapture = i32::from(won > 0 && gap < 0);
     a.still_winning = net.signum() * i32::from(net.abs() >= 2);
     a.bad_capture = i32::from(won > 0 && lost > 0);
-    let x = a.vector();
-    let y = d.vector();
+    let x = a.as_array();
+    let y = d.as_array();
     Features {
         values: std::array::from_fn(|i| x[i] - y[i]),
         net,
         pawns: b.pawns.count_ones().min(4) as usize,
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::bitboard::position;
+
+    fn capture(fen: &str) -> i32 {
+        let (board, white) = position(fen);
+        let weights = Weights {
+            capture: 1,
+            ..Weights::default()
+        };
+        features(&board, white).score(weights.as_array())
+    }
+
+    #[test]
+    fn captures_must_address_check() {
+        // The rook on a1 can take the queen only when the king is safe.
+        assert_eq!(capture("4r2k/8/8/8/q7/8/8/R3K3 w"), 0);
+        assert_eq!(capture("4r2k/8/8/8/q7/8/8/R4K2 w"), 9);
+        // Capturing the checking bishop is possible until a second piece checks.
+        assert_eq!(capture("7k/8/8/8/1b6/8/8/1R2K3 w"), 3);
+        assert_eq!(capture("4r2k/8/8/8/1b6/8/8/1R2K3 w"), 0);
+    }
+
+    #[test]
+    fn black_can_capture_a_checking_pawn() {
+        assert_eq!(capture("3rk3/3P4/8/8/8/8/8/7K b"), 1);
+        // The rook on a8 cannot take the queen on a5 while the pawn checks.
+        assert_eq!(capture("r3k3/3P4/8/Q7/8/8/8/3R3K b"), 0);
+    }
+
+    #[test]
+    fn pins_restrict_captures_to_the_pin_line() {
+        assert_eq!(capture("4r2k/8/8/8/3q4/8/4N3/4K3 w"), 0);
+        assert_eq!(capture("4r2k/8/8/8/3q4/8/4N3/5K2 w"), 9);
+        assert_eq!(capture("4r2k/8/8/8/8/8/4R3/4K3 w"), 5);
+    }
+
+    #[test]
+    fn capture_gain_accounts_for_recaptures_and_promotions() {
+        assert_eq!(capture("7k/8/4p3/3r4/2P5/8/8/K7 w"), 4);
+        assert_eq!(capture("7k/8/4p3/3r4/2P1P3/8/8/K7 w"), 5);
+        assert_eq!(capture("4k2r/6P1/8/8/8/8/8/K7 w"), 13);
     }
 }

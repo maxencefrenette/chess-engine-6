@@ -13,7 +13,7 @@ pub(super) struct Hce {
 impl Evaluator for Hce {
     fn eval(&self, b: &EvalBoard, white: bool) -> i32 {
         let x = features(b, white);
-        self.calibration.apply(&x, x.score(&self.weights.vector()))
+        self.calibration.apply(&x, x.score(self.weights.as_array()))
     }
 
     #[cfg(feature = "training")]
