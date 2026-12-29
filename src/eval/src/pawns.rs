@@ -1,5 +1,8 @@
 //! King and pawn endings with at least two pawns. Each side is evaluated facing north.
-use crate::{EvalBoard, Evaluator, hce::passed_pawns};
+use crate::{
+    EvalBoard, Evaluator,
+    bitboard::{orient, passed_pawns, pawn_attacks},
+};
 use serde::{Deserialize, Serialize};
 use shakmaty::{Bitboard, Square, attacks};
 
@@ -17,10 +20,6 @@ pub(super) struct Pawns {
     race: i32,
     both_racing: i32,
     wins_alone: i32,
-}
-
-pub(super) fn pawn_attacks(pawns: u64) -> u64 {
-    ((pawns & !0x0101_0101_0101_0101) << 7) | ((pawns & !0x8080_8080_8080_8080) << 9)
 }
 
 struct Side {
@@ -50,14 +49,14 @@ impl crate::train::Tunable for Pawns {
 
 impl Pawns {
     fn side(&self, b: &EvalBoard, white: bool, to_move: bool) -> Side {
-        let relative = |mask: u64| if white { mask } else { mask.swap_bytes() };
+        let relative = orient(white);
         let own = if white { b.white } else { b.black };
         let pawns = relative(b.pawns & own);
         let enemy = relative(b.pawns & !own);
         let king = Square::new(relative(b.kings & own).trailing_zeros());
         let defender = Square::new(relative(b.kings & !own).trailing_zeros());
         let passed = passed_pawns(pawns, enemy);
-        let supported = pawn_attacks(pawns);
+        let supported = pawn_attacks(pawns, true);
         let mut score = self.pawn * pawns.count_ones() as i32;
         let mut promotion = u32::MAX;
         let occupied = relative(b.white | b.black);
@@ -87,8 +86,7 @@ impl Pawns {
             }
         }
         if to_move {
-            let defended =
-                attacks::king_attacks(defender).0 | pawn_attacks(enemy.swap_bytes()).swap_bytes();
+            let defended = attacks::king_attacks(defender).0 | pawn_attacks(enemy, false);
             if (attacks::king_attacks(king).0 | supported) & enemy & !defended != 0 {
                 score += self.capture;
             }
@@ -134,7 +132,7 @@ impl Evaluator for Pawns {
 
 #[cfg(test)]
 mod tests {
-    use crate::{Evaluator, PAWNS, Sample, chess_init};
+    use crate::{Evaluator, PAWNS, bitboard::board, chess_init};
 
     #[test]
     fn routes_only_multi_pawn_endings() {
@@ -144,16 +142,13 @@ mod tests {
             ("7k/8/8/8/8/8/P7/K7", None),
             ("7k/8/8/8/8/8/PP6/KN6", Some(0)),
         ] {
-            assert_eq!(
-                Sample::new(fen, 0).unwrap().board.training_bucket(),
-                expected
-            );
+            assert_eq!(board(fen).training_bucket(), expected);
         }
     }
 
     #[test]
     fn race_counts_the_double_push_and_tempo() {
-        let board = Sample::new("7k/8/8/8/8/8/P6p/4K3", 0).unwrap().board;
+        let board = board("7k/8/8/8/8/8/P6p/4K3");
         let pawns = &chess_init().pawns;
         assert_eq!(pawns.side(&board, true, true).promotion, 9);
         assert_eq!(pawns.side(&board, true, false).promotion, 10);
@@ -162,11 +157,11 @@ mod tests {
 
     #[test]
     fn reversing_colors_preserves_the_score() {
-        let white = Sample::new("7k/8/8/2P5/8/5p2/8/K7", 0).unwrap();
-        let black = Sample::new("k7/8/5P2/8/2p5/8/8/7K", 0).unwrap();
+        let white = board("7k/8/8/2P5/8/5p2/8/K7");
+        let black = board("k7/8/5P2/8/2p5/8/8/7K");
         assert_eq!(
-            chess_init().eval(&white.board, true),
-            chess_init().eval(&black.board, false)
+            chess_init().eval(&white, true),
+            chess_init().eval(&black, false)
         );
     }
 }

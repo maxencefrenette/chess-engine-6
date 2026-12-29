@@ -110,12 +110,12 @@ impl Evaluator for Kpk {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::{Sample, chess_evaluate, chess_init};
+    use crate::{bitboard::position, chess_evaluate, chess_init};
 
     fn score(fen: &str) -> i32 {
-        let s = Sample::new(fen, 0).unwrap();
-        assert_eq!(s.board.training_bucket(), None);
-        chess_evaluate(chess_init(), &s.board, s.white_to_move)
+        let (board, white) = position(fen);
+        assert_eq!(board.training_bucket(), None);
+        chess_evaluate(chess_init(), &board, white)
     }
 
     #[test]

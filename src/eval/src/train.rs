@@ -5,7 +5,7 @@ use nalgebra::{SMatrix, SVector};
 // Tempo, bishop pair, then middlegame/endgame balances for pawn through queen.
 type Features = SVector<f64, 12>;
 
-impl Weights {
+impl Tunable for Weights {
     fn coordinates(&mut self) -> impl Iterator<Item = &mut i32> {
         use std::slice::from_mut;
         [
@@ -28,7 +28,7 @@ impl Weights {
         ]
         .into_iter()
         .flatten()
-        .chain(self.opening.iter_mut().flatten())
+        .chain(self.development.iter_mut().flatten())
     }
 }
 
@@ -109,24 +109,14 @@ impl Hce {
             }
         }
         // Refine every weight against the actual loss, including nonlinear terms.
-        for step in [16, 4, 1] {
-            for i in 0..self.weights.coordinates().count() {
-                let start = self.weights;
-                for delta in [-step, step] {
-                    let mut w = start;
-                    *w.coordinates().nth(i).unwrap() += delta;
-                    if !w.valid() {
-                        continue;
-                    }
-                    let candidate = Self::new(w);
-                    let loss = crate::total_error(&candidate, samples, limit);
-                    if loss < best {
-                        *self = candidate;
-                        best = loss;
-                    }
-                }
+        refine(&mut self.weights, &[16, 4, 1], best, |w| {
+            if w.valid() {
+                crate::total_error(&Self::new(*w), samples, limit)
+            } else {
+                u64::MAX
             }
-        }
+        });
+        *self = Self::new(self.weights);
         Ok(())
     }
 }
@@ -138,24 +128,54 @@ pub(super) fn save(path: &std::path::Path, weights: &impl serde::Serialize) -> R
     Ok(())
 }
 
-pub(super) trait Tunable: crate::Evaluator + Copy {
+pub(super) trait Tunable: Copy {
     fn coordinates(&mut self) -> impl Iterator<Item = &mut i32>;
 }
 
-// Coordinate descent directly on clipped MAE for the small endgame models.
-pub(super) fn tune(weights: &mut impl Tunable, samples: &[Sample], limit: i32) {
-    let mut best = crate::total_error(weights, samples, limit);
-    for step in [128, 64, 32, 16, 8, 4, 2, 1] {
-        for i in 0..weights.coordinates().count() {
-            let start = *weights;
+pub(super) const STEPS: &[i32] = &[128, 64, 32, 16, 8, 4, 2, 1];
+
+pub(super) fn tune<W: Tunable + crate::Evaluator>(weights: &mut W, samples: &[Sample], limit: i32) {
+    let loss = |w: &W| crate::total_error(w, samples, limit);
+    refine(weights, STEPS, loss(weights), loss);
+}
+
+fn refine<W: Tunable>(weights: &mut W, steps: &[i32], best: u64, loss: impl Fn(&W) -> u64) {
+    let count = weights.coordinates().count();
+    descend(
+        weights,
+        count,
+        steps,
+        best,
+        |w, i, delta| {
+            let mut candidate = *w;
+            *candidate.coordinates().nth(i).unwrap() += delta;
+            loss(&candidate)
+        },
+        |w, i, delta| *w.coordinates().nth(i).unwrap() += delta,
+    );
+}
+
+// Evaluate both directions from the same state. On a tie keep the first improvement.
+pub(super) fn descend<S>(
+    state: &mut S,
+    count: usize,
+    steps: &[i32],
+    mut best: u64,
+    loss: impl Fn(&S, usize, i32) -> u64,
+    mut apply: impl FnMut(&mut S, usize, i32),
+) {
+    for &step in steps {
+        for i in 0..count {
+            let mut change = 0;
             for delta in [-step, step] {
-                let mut candidate = start;
-                *candidate.coordinates().nth(i).unwrap() += delta;
-                let loss = crate::total_error(&candidate, samples, limit);
-                if loss < best {
-                    best = loss;
-                    *weights = candidate;
+                let error = loss(state, i, delta);
+                if error < best {
+                    best = error;
+                    change = delta;
                 }
+            }
+            if change != 0 {
+                apply(state, i, change);
             }
         }
     }
@@ -163,9 +183,24 @@ pub(super) fn tune(weights: &mut impl Tunable, samples: &[Sample], limit: i32) {
 
 #[cfg(test)]
 mod tests {
+    use super::Tunable;
     use crate::{Evaluator, Sample, params, total_error};
 
     const FEN: &str = "4k3/8/8/8/8/8/8/4K3 w - - 0 1";
+
+    #[test]
+    fn descent_keeps_the_first_improvement_and_skips_equal_loss() {
+        let mut value = 0;
+        super::descend(
+            &mut value,
+            1,
+            &[2, 1],
+            1,
+            |&v, _, delta| if v + delta == 0 { 1 } else { 0 },
+            |v, _, delta| *v += delta,
+        );
+        assert_eq!(value, -2);
+    }
 
     #[test]
     fn every_serialized_weight_is_trainable() {
@@ -177,7 +212,7 @@ mod tests {
             }
         }
         let mut weights = params::init().buckets[8].weights;
-        assert!(weights.opening.is_some());
+        assert!(weights.development.is_some());
         for weight in weights.coordinates() {
             *weight = 37;
         }
@@ -205,7 +240,7 @@ mod tests {
         let mut hce = params::init().buckets[0];
         hce.weights.tempo = 0;
         let before = hce.weights;
-        let samples: Vec<_> = (0..200).map(|_| Sample::new(FEN, 50).unwrap()).collect();
+        let samples: Vec<_> = (0..200).map(|_| Sample::test(FEN, 50)).collect();
         let initial = total_error(&hce, &samples, 300);
         hce.train(&samples, 300).unwrap();
         assert!(total_error(&hce, &samples, 300) < initial);
@@ -218,7 +253,7 @@ mod tests {
         let mut hce = params::init().buckets[0];
         hce.weights.tempo = 0;
         let samples: Vec<_> = (0..200)
-            .map(|i| Sample::new(FEN, if i < 50 { 300 } else { 0 }).unwrap())
+            .map(|i| Sample::test(FEN, if i < 50 { 300 } else { 0 }))
             .collect();
         hce.train(&samples, 300).unwrap();
         assert_eq!(hce.weights.tempo, 0);

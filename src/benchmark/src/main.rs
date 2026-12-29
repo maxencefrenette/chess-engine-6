@@ -1,5 +1,5 @@
 use anyhow::{Context, Result, ensure};
-use chess_benchmark::{BOOK, book, cores, stockfish_path};
+use resources::{BOOK, book, cores, stockfish_path};
 use std::{
     env,
     fs::{self, File},
@@ -9,6 +9,7 @@ use std::{
 };
 
 mod fastchess;
+mod resources;
 mod results;
 
 const RESULTS: &str = "bench/results";

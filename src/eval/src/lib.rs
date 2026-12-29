@@ -1,33 +1,24 @@
 //! Static evaluation in Stockfish internal units, from the side to move.
 
+mod bitboard;
 mod hce;
 mod kpk;
 mod opening;
 mod params;
 mod pawns;
 mod rooks;
+#[cfg(feature = "scoring")]
 mod sample;
 mod see;
 #[cfg(feature = "training")]
 mod train;
+
+pub use bitboard::EvalBoard;
+#[cfg(feature = "scoring")]
 pub use sample::{Sample, total_error};
 
 use hce::Hce;
 use std::sync::LazyLock;
-
-/// Stockfish bitboards, with bit 0 at a1. Field order matches the C++ adapter.
-#[repr(C)]
-#[derive(Clone, Copy)]
-pub struct EvalBoard {
-    pub white: u64,
-    pub black: u64,
-    pub pawns: u64,
-    pub knights: u64,
-    pub bishops: u64,
-    pub rooks: u64,
-    pub queens: u64,
-    pub kings: u64,
-}
 
 /// Opaque to C++. Rust owns the evaluator instances for the process lifetime.
 #[derive(Clone)]
@@ -146,7 +137,7 @@ pub trait Evaluator: Sync {
 }
 
 impl EvalState {
-    pub fn route(&self, board: &EvalBoard) -> &dyn Evaluator {
+    fn route(&self, board: &EvalBoard) -> &dyn Evaluator {
         match board.training_bucket() {
             Some(OPENING) => &self.opening,
             Some(PAWNS) => &self.pawns,
@@ -185,21 +176,7 @@ pub extern "C" fn chess_evaluate(state: &EvalState, board: &EvalBoard, white_to_
 #[cfg(test)]
 mod tests {
     use super::*;
-    use shakmaty::fen::Fen;
-
-    fn board(fen: &str) -> EvalBoard {
-        let b = fen.parse::<Fen>().unwrap().into_setup().board;
-        EvalBoard {
-            white: b.white().0,
-            black: b.black().0,
-            pawns: b.pawns().0,
-            knights: b.knights().0,
-            bishops: b.bishops().0,
-            rooks: b.rooks().0,
-            queens: b.queens().0,
-            kings: b.kings().0,
-        }
-    }
+    use crate::bitboard::board;
 
     #[test]
     fn routes_openings_and_preserves_color_symmetry() {
@@ -221,7 +198,10 @@ mod tests {
     #[test]
     fn opening_training_reduces_clipped_error() {
         let mut opening = opening::Opening::default();
-        let samples = [Sample::new("rnbqkbnr/pppppppp/8/8/4P3/8/PPPP1PPP/RNBQKBNR b", 50).unwrap()];
+        let samples = [Sample::test(
+            "rnbqkbnr/pppppppp/8/8/4P3/8/PPPP1PPP/RNBQKBNR b",
+            50,
+        )];
         let before = total_error(&opening, &samples, 300);
         opening.train(&samples, 300).unwrap();
         assert!(total_error(&opening, &samples, 300) < before);

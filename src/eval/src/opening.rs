@@ -1,5 +1,9 @@
 //! Linear opening evaluation. The route guarantees a queen on each side.
-use crate::{EvalBoard, Evaluator, pawns::pawn_attacks, see::See};
+use crate::{
+    EvalBoard, Evaluator,
+    bitboard::{orient, passed_pawns, pawn_attacks},
+    see::See,
+};
 use serde::{Deserialize, Serialize};
 use shakmaty::{Bitboard, Square, attacks};
 
@@ -60,7 +64,7 @@ impl Opening {
         } else {
             (b.black, b.white)
         };
-        let relative = |m: u64| if white { m } else { m.swap_bytes() };
+        let relative = orient(white);
         let occupied = Bitboard(own | enemy);
         let pawns = b.pawns & own;
         let minors = (b.knights | b.bishops) & own;
@@ -69,14 +73,14 @@ impl Opening {
             |side: u64| attacks::king_attacks(Square::new((side & b.kings).trailing_zeros())).0;
         let king = ring(own);
         let zone = ring(enemy);
-        let pawn_control = relative(pawn_attacks(relative(pawns)));
+        let pawn_control = pawn_attacks(pawns, white);
         let enemy_pawns = relative(enemy & b.pawns);
-        let defended = relative(pawn_attacks(enemy_pawns.swap_bytes()).swap_bytes());
+        let defended = pawn_attacks(enemy & b.pawns, !white);
         let safe = !(own | defended);
         let mut all = king | pawn_control;
 
         let mut t = Self::default();
-        let center = |sq: Square| crate::params::CENTER[sq as usize];
+        let center = |sq: Square| crate::bitboard::CENTRALITY[sq as usize];
         for sq in Bitboard(relative(pawns)) {
             t.pawn_center += center(sq);
             t.pawn_rank[sq.rank() as usize - 1] += 1;
@@ -87,7 +91,7 @@ impl Opening {
         let file = king_sq.file() as i32;
         t.king_center_file = file.min(7 - file);
         t.rook_seventh = (relative(rooks) & 0x00ff000000000000).count_ones() as i32;
-        for sq in Bitboard(crate::hce::passed_pawns(relative(pawns), enemy_pawns)) {
+        for sq in Bitboard(passed_pawns(relative(pawns), enemy_pawns)) {
             t.passed_advance += sq.rank() as i32;
         }
 
@@ -182,37 +186,35 @@ impl Evaluator for Opening {
             .map(|s| Self::features(&s.board, s.white_to_move))
             .collect();
         let mut scores: Vec<_> = xs.iter().map(|&x| self.score(x)).collect();
-        let mut best: u64 = samples
+        let best: u64 = samples
             .iter()
             .zip(&scores)
             .map(|(s, &v)| s.residual_from_score(v, limit).unsigned_abs())
             .sum();
-        for step in [128, 64, 32, 16, 8, 4, 2, 1] {
-            for (i, w) in self.terms().into_iter().enumerate() {
-                let mut change = 0;
-                for delta in [-step, step] {
-                    let loss: u64 = samples
-                        .iter()
-                        .zip(&scores)
-                        .zip(&xs)
-                        .map(|((s, &v), x)| {
-                            s.residual_from_score(v + delta * x[i], limit)
-                                .unsigned_abs()
-                        })
-                        .sum();
-                    if loss < best {
-                        best = loss;
-                        change = delta;
-                    }
+        let mut terms = self.terms();
+        crate::train::descend(
+            &mut scores,
+            N,
+            crate::train::STEPS,
+            best,
+            |scores, i, delta| {
+                samples
+                    .iter()
+                    .zip(scores)
+                    .zip(&xs)
+                    .map(|((s, &v), x)| {
+                        s.residual_from_score(v + delta * x[i], limit)
+                            .unsigned_abs()
+                    })
+                    .sum()
+            },
+            |scores, i, delta| {
+                *terms[i] += delta;
+                for (v, x) in scores.iter_mut().zip(&xs) {
+                    *v += delta * x[i];
                 }
-                if change != 0 {
-                    *w += change;
-                    for (v, x) in scores.iter_mut().zip(&xs) {
-                        *v += change * x[i];
-                    }
-                }
-            }
-        }
+            },
+        );
         Ok(())
     }
 

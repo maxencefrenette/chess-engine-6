@@ -4,7 +4,8 @@ version = "0.1.0"
 edition.workspace = true
 
 [features]
-training = ["dep:nalgebra", "toml/display"]
+scoring = []
+training = ["scoring", "dep:nalgebra", "toml/display"]
 
 [dependencies]
 anyhow = "1"

@@ -7,7 +7,7 @@ publish = false
 [dependencies]
 anyhow = "1"
 chess-eval = { path = "../eval", features = ["training"] }
-chess-mae = { path = "../mae" }
+chess-dataset = { path = "../dataset" }
 
 [lints]
 workspace = true

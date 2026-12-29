@@ -1,5 +1,5 @@
 [workspace]
-members = ["src/eval", "src/benchmark", "src/mae", "src/train"]
+members = ["src/eval", "src/benchmark", "src/dataset", "src/mae", "src/train"]
 default-members = ["src/eval", "src/benchmark"]
 resolver = "3"
 

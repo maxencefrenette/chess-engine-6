@@ -1,6 +1,4 @@
 use crate::{EvalBoard, Evaluator};
-use anyhow::Result;
-use shakmaty::fen::Fen;
 
 pub struct Sample {
     pub board: EvalBoard,
@@ -10,30 +8,23 @@ pub struct Sample {
 }
 
 impl Sample {
-    pub fn new(fen: &str, search_cp: i32) -> Result<Self> {
-        let setup = fen.parse::<Fen>()?.into_setup();
-        let b = setup.board;
-        let board = EvalBoard {
-            white: b.white().0,
-            black: b.black().0,
-            pawns: b.pawns().0,
-            knights: b.knights().0,
-            bishops: b.bishops().0,
-            rooks: b.rooks().0,
-            queens: b.queens().0,
-            kings: b.kings().0,
-        };
-        Ok(Self {
+    #[cfg(test)]
+    pub(super) fn test(fen: &str, search_cp: i32) -> Self {
+        let (board, white_to_move) = crate::bitboard::position(fen);
+        Self {
             board,
-            white_to_move: setup.turn.is_white(),
+            white_to_move,
             search_cp,
-            units_per_pawn: units_per_pawn(&board),
-        })
+            units_per_pawn: 300.0,
+        }
     }
 
-    // Use the same Stockfish 19 scale for the binpack score and our evaluation.
-    pub fn from_units(board: EvalBoard, white_to_move: bool, score: i32) -> Self {
-        let units_per_pawn = units_per_pawn(&board);
+    pub fn from_units(
+        board: EvalBoard,
+        white_to_move: bool,
+        score: i32,
+        units_per_pawn: f64,
+    ) -> Self {
         Self {
             board,
             white_to_move,
@@ -50,16 +41,6 @@ impl Sample {
         let cp = to_cp(score, self.units_per_pawn);
         i64::from(self.search_cp.clamp(-limit, limit)) - i64::from(cp.clamp(-limit, limit))
     }
-}
-
-// Stockfish 19 UCIEngine::to_cp and win_rate_params in vendor/Stockfish/src/uci.cpp.
-fn units_per_pawn(b: &EvalBoard) -> f64 {
-    let material = b.pawns.count_ones()
-        + 3 * (b.knights | b.bishops).count_ones()
-        + 5 * b.rooks.count_ones()
-        + 9 * b.queens.count_ones();
-    let m = f64::from(material.clamp(17, 78)) / 58.0;
-    ((-142.72052667 * m + 372.35176398) * m - 340.71073572) * m + 415.23490212
 }
 
 fn to_cp(score: i32, units_per_pawn: f64) -> i32 {
@@ -86,7 +67,7 @@ mod tests {
 
     #[test]
     fn clips_both_scores_before_subtracting() {
-        let sample = Sample::new("4k3/8/8/8/8/8/8/4K3 w - - 0 1", 600).unwrap();
+        let sample = Sample::test("4k3/8/8/8/8/8/8/4K3 w - - 0 1", 600);
         assert_eq!(sample.residual(&Fixed(2000), 300), 0);
         assert_eq!(sample.residual(&Fixed(-2000), 200), 400);
     }

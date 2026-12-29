@@ -1,3 +1,4 @@
+use crate::bitboard::{orient, passed_pawns};
 use crate::{EvalBoard, Evaluator};
 use shakmaty::{Bitboard, Color, Role, attacks};
 
@@ -5,17 +6,6 @@ use shakmaty::{Bitboard, Color, Role, attacks};
 pub(super) struct Hce {
     pub weights: crate::params::Weights,
     pub squares: [[[i32; 2]; 64]; 6],
-}
-
-pub(super) fn passed_pawns(pawns: u64, enemy: u64) -> u64 {
-    // Both masks face north. Fill behind enemy pawns and on adjacent files.
-    let west = (enemy & !0x0101_0101_0101_0101) >> 1;
-    let east = (enemy & !0x8080_8080_8080_8080) << 1;
-    let mut blocked = (enemy | west | east) >> 8;
-    blocked |= blocked >> 8;
-    blocked |= blocked >> 16;
-    blocked |= blocked >> 32;
-    pawns & !blocked
 }
 
 #[derive(Default)]
@@ -76,13 +66,7 @@ impl Hce {
                 score.eg += self.weights.pawn_threat[1] * threats;
             }
         }
-        let relative = |bits: u64| {
-            if color.is_white() {
-                bits
-            } else {
-                bits.swap_bytes()
-            }
-        };
+        let relative = orient(color.is_white());
         let passed = passed_pawns(relative(b.pawns & own), relative(b.pawns & !own));
         for sq in Bitboard(passed) {
             let [mg, eg] = self.weights.passed_pawn[sq.rank() as usize];
@@ -127,7 +111,7 @@ impl Evaluator for Hce {
         } else {
             score
         };
-        let opening = if let Some([minor, cover, pressure]) = self.weights.opening {
+        let development = if let Some([minor, cover, pressure]) = self.weights.development {
             let safety = |side: u64, white: bool, ring: u64, attacks: u64| {
                 let home = if white { 0xff } else { 0xff << 56 };
                 let undeveloped = side & (b.knights | b.bishops) & home;
@@ -142,7 +126,7 @@ impl Evaluator for Hce {
         };
         let has_pair = |side: u64| i32::from((b.bishops & side).count_ones() >= 2);
         score
-            + opening
+            + development
             + self.weights.bishop_pair * (has_pair(own) - has_pair(enemy))
             + self.weights.tempo
             + crate::see::See(self.weights.capture).capture_bonus(
@@ -158,26 +142,16 @@ mod tests {
     use super::*;
 
     #[test]
-    fn opening_terms_follow_the_side_to_move() {
+    fn development_terms_follow_the_side_to_move() {
         // White has one home-rank minor and one shelter pawn. The black
         // bishop attacks e2 and f1 next to the white king.
-        let b = crate::Sample::new("4k3/8/8/1b6/8/8/5P2/1N2K3 w", 0)
-            .unwrap()
-            .board;
+        let b = crate::bitboard::board("4k3/8/8/1b6/8/8/5P2/1N2K3 w");
         let mut hce = crate::chess_init().buckets[8];
-        hce.weights.opening = None;
+        hce.weights.development = None;
         let white = hce.eval(&b, true);
         let black = hce.eval(&b, false);
-        hce.weights.opening = Some([-10, 20, -30]);
+        hce.weights.development = Some([-10, 20, -30]);
         assert_eq!(hce.eval(&b, true) - white, -10 + 20 - 2 * 30);
         assert_eq!(hce.eval(&b, false) - black, 10 - 20 + 2 * 30);
-    }
-
-    #[test]
-    fn only_enemy_pawns_ahead_on_nearby_files_stop_passers() {
-        let a4 = 1 << 24;
-        assert_eq!(passed_pawns(a4, 1 << 33), 0); // b5
-        assert_eq!(passed_pawns(a4, 1 << 56), 0); // a8
-        assert_eq!(passed_pawns(a4, (1 << 17) | (1 << 39)), a4); // b3 and h5
     }
 }

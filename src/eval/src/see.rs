@@ -104,16 +104,11 @@ impl See {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::Sample;
+    use crate::bitboard::position;
 
     fn bonus(fen: &str, targets: u64, defended: u64) -> i32 {
-        let sample = Sample::new(fen, 0).unwrap();
-        See([100, 300, 300, 500, 900]).capture_bonus(
-            &sample.board,
-            sample.white_to_move,
-            targets,
-            defended,
-        )
+        let (board, white) = position(fen);
+        See([100, 300, 300, 500, 900]).capture_bonus(&board, white, targets, defended)
     }
 
     #[test]

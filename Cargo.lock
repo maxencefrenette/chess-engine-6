@@ -79,6 +79,17 @@ dependencies = [
 ]
 
 [[package]]
+name = "chess-dataset"
+version = "0.1.0"
+dependencies = [
+ "anyhow",
+ "chess-eval",
+ "serde",
+ "sfbinpack",
+ "toml",
+]
+
+[[package]]
 name = "chess-eval"
 version = "0.1.0"
 dependencies = [
@@ -94,9 +105,8 @@ name = "chess-mae"
 version = "0.1.0"
 dependencies = [
  "anyhow",
+ "chess-dataset",
  "chess-eval",
- "sfbinpack",
- "toml",
 ]
 
 [[package]]
@@ -104,8 +114,8 @@ name = "chess-train"
 version = "0.1.0"
 dependencies = [
  "anyhow",
+ "chess-dataset",
  "chess-eval",
- "chess-mae",
 ]
 
 [[package]]

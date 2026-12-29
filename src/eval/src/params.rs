@@ -7,7 +7,7 @@ use serde::{Deserialize, Serialize};
 #[serde(deny_unknown_fields)]
 pub(super) struct Weights {
     // Per undeveloped minor, shelter pawn and attacked square next to the king.
-    pub opening: Option<[i32; 3]>,
+    pub development: Option<[i32; 3]>,
     pub tempo: i32,
     pub bishop_pair: i32,
     pub material: [[i32; 2]; 5],
@@ -71,18 +71,6 @@ impl Hce {
     }
 }
 
-pub(super) const CENTER: [i32; 64] = {
-    let mut table = [0; 64];
-    let mut i = 0;
-    while i < 64 {
-        let x = (i % 8) as i32;
-        let y = (i / 8) as i32;
-        table[i] = (if x < 4 { x } else { 7 - x }) + (if y < 4 { y } else { 7 - y }) - 3;
-        i += 1;
-    }
-    table
-};
-
 impl Weights {
     pub(super) fn valid(&self) -> bool {
         self.max_phase > 0
@@ -97,7 +85,7 @@ impl Weights {
                 let rank = sq / 8;
                 let file = sq % 8;
                 let x = file.min(7 - file) as i32;
-                let center = CENTER[sq];
+                let center = crate::bitboard::CENTRALITY[sq];
                 std::array::from_fn(|phase| {
                     use shakmaty::Role;
                     let extra = match Role::ALL[piece] {

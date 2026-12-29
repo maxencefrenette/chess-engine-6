@@ -1,0 +1,15 @@
+[package]
+name = "chess-dataset"
+version = "0.1.0"
+edition.workspace = true
+publish = false
+
+[dependencies]
+anyhow = "1"
+chess-eval = { path = "../eval", features = ["scoring"] }
+sfbinpack = "0.6.5"
+serde = { version = "1", features = ["derive"] }
+toml = { version = "0.9", default-features = false, features = ["parse", "serde"] }
+
+[lints]
+workspace = true

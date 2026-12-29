@@ -1,4 +1,3 @@
-//! Stockfish and opening-book resources shared by matches and self-play.
 use anyhow::{Context, Result, ensure};
 use std::{
     collections::HashSet,
@@ -7,10 +6,10 @@ use std::{
     path::PathBuf,
 };
 
-pub const BOOK: &str = "UHO_Lichess_4852_v1.epd";
+pub(super) const BOOK: &str = "UHO_Lichess_4852_v1.epd";
 const BASELINE: &str = "stockfish-linux-x86-64-universal";
 
-pub fn stockfish_path() -> Result<PathBuf> {
+pub(super) fn stockfish_path() -> Result<PathBuf> {
     Ok(
         env::split_paths(&env::var_os("PATH").context("missing PATH")?)
             .map(|p| p.join(BASELINE))
@@ -20,14 +19,14 @@ pub fn stockfish_path() -> Result<PathBuf> {
     )
 }
 
-pub fn book() -> Result<zip::ZipArchive<File>> {
+pub(super) fn book() -> Result<zip::ZipArchive<File>> {
     let file = File::open(format!("vendor/books/{BOOK}.zip"))
         .context("initialize the opening book with git submodule update --init -- vendor/books")?;
     Ok(zip::ZipArchive::new(file)?)
 }
 
 // One allowed logical CPU per physical core, respecting the container's cpuset.
-pub fn cores() -> Result<Vec<String>> {
+pub(super) fn cores() -> Result<Vec<String>> {
     let status = fs::read_to_string("/proc/self/status")?;
     let allowed = status
         .lines()

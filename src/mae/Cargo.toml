@@ -7,8 +7,7 @@ publish = false
 [dependencies]
 anyhow = "1"
 chess-eval = { path = "../eval" }
-sfbinpack = "0.6.5"
-toml = { version = "0.9", default-features = false, features = ["parse", "serde"] }
+chess-dataset = { path = "../dataset" }
 
 [lints]
 workspace = true

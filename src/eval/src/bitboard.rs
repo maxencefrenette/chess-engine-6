@@ -1,0 +1,91 @@
+/// Stockfish bitboards, with bit 0 at a1. Field order matches the C++ adapter.
+#[repr(C)]
+#[derive(Clone, Copy)]
+pub struct EvalBoard {
+    pub white: u64,
+    pub black: u64,
+    pub pawns: u64,
+    pub knights: u64,
+    pub bishops: u64,
+    pub rooks: u64,
+    pub queens: u64,
+    pub kings: u64,
+}
+
+// View either side facing north. Applying the same transform restores board coordinates.
+pub(super) fn orient(white: bool) -> impl Fn(u64) -> u64 {
+    move |bits| if white { bits } else { bits.swap_bytes() }
+}
+
+pub(super) const CENTRALITY: [i32; 64] = {
+    let mut table = [0; 64];
+    let mut i = 0;
+    while i < 64 {
+        let x = (i % 8) as i32;
+        let y = (i / 8) as i32;
+        table[i] = (if x < 4 { x } else { 7 - x }) + (if y < 4 { y } else { 7 - y }) - 3;
+        i += 1;
+    }
+    table
+};
+
+pub(super) fn pawn_attacks(pawns: u64, white: bool) -> u64 {
+    let relative = orient(white);
+    let pawns = relative(pawns);
+    relative(((pawns & !0x0101_0101_0101_0101) << 7) | ((pawns & !0x8080_8080_8080_8080) << 9))
+}
+
+pub(super) fn passed_pawns(pawns: u64, enemy: u64) -> u64 {
+    // Both masks face north. Fill behind enemy pawns and on adjacent files.
+    let west = (enemy & !0x0101_0101_0101_0101) >> 1;
+    let east = (enemy & !0x8080_8080_8080_8080) << 1;
+    let mut blocked = (enemy | west | east) >> 8;
+    blocked |= blocked >> 8;
+    blocked |= blocked >> 16;
+    blocked |= blocked >> 32;
+    pawns & !blocked
+}
+
+#[cfg(test)]
+pub(super) fn position(fen: &str) -> (EvalBoard, bool) {
+    let setup = fen.parse::<shakmaty::fen::Fen>().unwrap().into_setup();
+    let b = setup.board;
+    (
+        EvalBoard {
+            white: b.white().0,
+            black: b.black().0,
+            pawns: b.pawns().0,
+            knights: b.knights().0,
+            bishops: b.bishops().0,
+            rooks: b.rooks().0,
+            queens: b.queens().0,
+            kings: b.kings().0,
+        },
+        setup.turn.is_white(),
+    )
+}
+
+#[cfg(test)]
+pub(super) fn board(fen: &str) -> EvalBoard {
+    position(fen).0
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn pawn_attacks_stay_on_board_in_both_directions() {
+        let edges = (1 << 8) | (1 << 15); // a2 and h2
+        assert_eq!(pawn_attacks(edges, true), (1 << 17) | (1 << 22));
+        assert_eq!(pawn_attacks(edges, false), (1 << 1) | (1 << 6));
+    }
+
+    #[test]
+    fn only_enemy_pawns_ahead_on_nearby_files_stop_passers() {
+        let a4 = 1 << 24;
+        assert_eq!(passed_pawns(a4, 1 << 33), 0); // b5
+        assert_eq!(passed_pawns(a4, 1 << 56), 0); // a8
+        assert_eq!(passed_pawns(a4, (1 << 17) | (1 << 39)), a4); // b3 and h5
+    }
+}

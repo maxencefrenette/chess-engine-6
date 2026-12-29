@@ -3,3 +3,7 @@ uci_elo = 2500
 
 [mae]
 limit_cp = 300
+
+[dataset]
+binpack = "data/nodes5000pv2_UHO.binpack"
+sequences = 10000

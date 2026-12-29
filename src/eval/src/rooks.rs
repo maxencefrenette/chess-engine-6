@@ -1,5 +1,8 @@
 //! One rook per side and at least one pawn.
-use crate::{EvalBoard, Evaluator, hce::passed_pawns, pawns::pawn_attacks};
+use crate::{
+    EvalBoard, Evaluator,
+    bitboard::{orient, passed_pawns, pawn_attacks},
+};
 use serde::{Deserialize, Serialize};
 use shakmaty::{Bitboard, Square, attacks};
 
@@ -56,11 +59,7 @@ impl Side {
         let rook = Square::new((own & b.rooks).trailing_zeros());
         let pawns = own & b.pawns;
         let rook_moves = attacks::rook_attacks(rook, Bitboard(b.white | b.black)).0;
-        let pawn_moves = if white {
-            pawn_attacks(pawns)
-        } else {
-            pawn_attacks(pawns.swap_bytes()).swap_bytes()
-        };
+        let pawn_moves = pawn_attacks(pawns, white);
         Self {
             king,
             rook,
@@ -73,7 +72,7 @@ impl Side {
 
 impl Rooks {
     fn side(&self, us: &Side, them: &Side, white: bool) -> i32 {
-        let relative = |bits: u64| if white { bits } else { bits.swap_bytes() };
+        let relative = orient(white);
         let pawns = relative(us.pawns);
         let passed = passed_pawns(pawns, relative(them.pawns));
         let lone = pawns.count_ones() == 1 && them.pawns == 0;
@@ -170,11 +169,7 @@ impl Evaluator for Rooks {
 
 #[cfg(test)]
 mod tests {
-    use crate::{Evaluator, ROOKS, Sample, chess_init};
-
-    fn board(fen: &str) -> crate::EvalBoard {
-        Sample::new(fen, 0).unwrap().board
-    }
+    use crate::{Evaluator, ROOKS, bitboard::board, chess_init};
 
     #[test]
     fn requires_one_rook_each_and_at_least_one_pawn() {

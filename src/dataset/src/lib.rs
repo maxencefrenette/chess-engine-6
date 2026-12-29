@@ -1,26 +1,58 @@
 use anyhow::{Context, Result, ensure};
 use chess_eval::{EvalBoard, Sample};
+use serde::Deserialize;
 use sfbinpack::{
     CompressedTrainingDataEntryReader, TrainingDataEntry,
     chess::{color::Color, piecetype::PieceType},
 };
 use std::fs::{self, File};
 use std::io::{Read, Seek};
+use std::path::PathBuf;
 
-const BINPACK: &str = "data/nodes5000pv2_UHO.binpack";
-const SEQUENCES: usize = 10_000;
+#[derive(Deserialize)]
+pub struct Config {
+    pub mae: MaeConfig,
+    dataset: Dataset,
+}
 
-pub fn limit_cp() -> Result<i32> {
-    let config = fs::read_to_string("config/eval.toml").context("reading config/eval.toml")?;
-    let config: toml::Table = toml::from_str(&config).context("invalid config/eval.toml")?;
-    let limit = config
-        .get("mae")
-        .and_then(|mae| mae.get("limit_cp"))
-        .and_then(toml::Value::as_integer)
-        .and_then(|n| i32::try_from(n).ok())
-        .filter(|&n| n > 0)
-        .context("mae.limit_cp must be a positive 32-bit integer")?;
-    Ok(limit)
+#[derive(Deserialize)]
+pub struct MaeConfig {
+    pub limit_cp: i32,
+}
+
+#[derive(Deserialize)]
+struct Dataset {
+    binpack: PathBuf,
+    sequences: usize,
+}
+
+impl Config {
+    pub fn load() -> Result<Self> {
+        let text = fs::read_to_string("config/eval.toml").context("reading config/eval.toml")?;
+        let config: Self = toml::from_str(&text).context("invalid config/eval.toml")?;
+        ensure!(config.mae.limit_cp > 0, "mae.limit_cp must be positive");
+        ensure!(
+            config.dataset.sequences > 0,
+            "dataset.sequences must be positive"
+        );
+        Ok(config)
+    }
+
+    pub fn for_each_sample(&self, visit: impl FnMut(Split, Sample)) -> Result<()> {
+        let path = &self.dataset.binpack;
+        let file = File::open(path).with_context(|| format!("opening {}", path.display()))?;
+        read_sequences(file, self.dataset.sequences, visit)
+    }
+}
+
+// Stockfish 19 UCIEngine::to_cp and win_rate_params in vendor/Stockfish/src/uci.cpp.
+fn units_per_pawn(b: &EvalBoard) -> f64 {
+    let material = b.pawns.count_ones()
+        + 3 * (b.knights | b.bishops).count_ones()
+        + 5 * b.rooks.count_ones()
+        + 9 * b.queens.count_ones();
+    let m = f64::from(material.clamp(17, 78)) / 58.0;
+    ((-142.72052667 * m + 372.35176398) * m - 340.71073572) * m + 415.23490212
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -45,12 +77,8 @@ fn sample(entry: TrainingDataEntry) -> Sample {
         board,
         pos.side_to_move() == Color::White,
         i32::from(entry.score),
+        units_per_pawn(&board),
     )
-}
-
-pub fn for_each_sample(visit: impl FnMut(Split, Sample)) -> Result<()> {
-    let file = File::open(BINPACK).with_context(|| format!("opening {BINPACK}"))?;
-    read_sequences(file, SEQUENCES, visit)
 }
 
 fn read_sequences(
