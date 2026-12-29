@@ -2,25 +2,26 @@ use crate::{Sample, hce::Hce, params::Weights};
 use anyhow::{Context, Result};
 use nalgebra::{SMatrix, SVector};
 
+// Tempo, bishop pair, then piece balances for pawn through queen.
+type Features = SVector<f64, 7>;
+
 impl Tunable for Weights {
     fn coordinates(&mut self) -> impl Iterator<Item = &mut i32> {
         use std::slice::from_mut;
         [
             from_mut(&mut self.tempo),
             from_mut(&mut self.bishop_pair),
-            self.material.as_flattened_mut(),
-            self.center.as_flattened_mut(),
-            self.pawn_rank.as_flattened_mut(),
-            &mut self.pawn_center_file,
-            &mut self.rook_seventh,
-            &mut self.king_rank,
-            &mut self.king_center_file,
+            &mut self.material,
+            &mut self.center,
+            &mut self.pawn_rank,
+            from_mut(&mut self.pawn_center_file),
+            from_mut(&mut self.rook_seventh),
+            from_mut(&mut self.king_rank),
+            from_mut(&mut self.king_center_file),
             self.mobility.as_flattened_mut(),
-            &mut self.pawn_threat,
-            self.passed_pawn.as_flattened_mut(),
+            from_mut(&mut self.pawn_threat),
+            &mut self.passed_pawn,
             &mut self.capture,
-            &mut self.phase,
-            from_mut(&mut self.max_phase),
             from_mut(&mut self.opposite_bishops_percent),
         ]
         .into_iter()
@@ -29,30 +30,20 @@ impl Tunable for Weights {
     }
 }
 
-// The first coordinates in both HCEs are tempo, bishop pair and material.
-// Blended HCEs have two columns per piece. Endgames have one.
-pub(super) fn fit<const N: usize, W: Tunable, E: crate::Evaluator>(
-    mut weights: W,
-    samples: &[Sample],
-    limit: i32,
-    build: impl Fn(W) -> Option<E>,
-    phase: impl Fn(&E, &crate::EvalBoard) -> Option<f64>,
-    bishop_scale: i32,
-) -> Result<E> {
-    let features = |model: &E, sample: &Sample| {
+impl Hce {
+    fn features(&self, sample: &Sample) -> Features {
         let b = &sample.board;
         let (us, them) = if sample.white_to_move {
             (b.white, b.black)
         } else {
             (b.black, b.white)
         };
-        let mg = phase(model, b);
-        let scale = if Hce::opposite_bishops(b) {
-            f64::from(bishop_scale) / 100.0
+        let scale = if Self::opposite_bishops(b) {
+            f64::from(self.weights.opposite_bishops_percent) / 100.0
         } else {
             1.0
         };
-        let mut x = SVector::<f64, N>::zeros();
+        let mut x = Features::zeros();
         x[0] = 1.0;
         x[1] = f64::from((b.bishops & us).count_ones() >= 2)
             - f64::from((b.bishops & them).count_ones() >= 2);
@@ -62,62 +53,68 @@ pub(super) fn fit<const N: usize, W: Tunable, E: crate::Evaluator>(
         {
             let balance =
                 f64::from((pieces & us).count_ones()) - f64::from((pieces & them).count_ones());
-            if let Some(mg) = mg {
-                x[2 + 2 * i] = balance * mg * scale;
-                x[3 + 2 * i] = balance * (1.0 - mg) * scale;
-            } else {
-                x[2 + i] = balance * scale;
-            }
+            x[2 + i] = balance * scale;
         }
         x * (100.0 / sample.units_per_pawn)
-    };
+    }
 
-    let mut model = build(weights).context("invalid initial HCE weights")?;
-    let mut best = crate::total_error(&model, samples, limit);
-    let mut offset = SVector::<f64, N>::zeros();
-    for _ in 0..8 {
-        // Ridge regression keeps unsupported weights close to their starting values.
+    // Ridge regression on the residual keeps unsupported weights close to their starting values.
+    fn correction(&self, samples: &[Sample], limit: i32, offset: Features) -> Result<Features> {
         const RIDGE: f64 = 10.0;
-        let mut gram = SMatrix::<f64, N, N>::identity() * RIDGE;
+        let mut gram = SMatrix::<f64, 7, 7>::identity() * RIDGE;
         let mut rhs = -RIDGE * offset;
         for sample in samples {
-            let x = features(&model, sample);
-            let residual = sample.residual(&model, limit);
+            let x = self.features(sample);
+            let residual = sample.residual(self, limit);
             gram += x * x.transpose();
             rhs += x * residual as f64;
         }
-        let delta = gram
+        Ok(gram
             .cholesky()
             .context("failed to solve HCE regression")?
-            .solve(&rhs);
-        let mut improved = false;
-        // Rounding and clipping make the linear model approximate. Check the actual evaluator.
-        for step in [1.0, 0.5, 0.25, 0.125] {
-            let mut w = weights;
-            let update = (delta * step).map(|v| v.round() as i32);
-            for (v, d) in w.coordinates().zip(update.iter()) {
-                *v += d;
+            .solve(&rhs))
+    }
+
+    pub(super) fn fit(&mut self, samples: &[Sample], limit: i32) -> Result<()> {
+        let mut best = crate::total_error(self, samples, limit);
+        let mut offset = Features::zeros();
+        for _ in 0..8 {
+            let delta = self.correction(samples, limit, offset)?;
+            let mut improved = false;
+            // Rounding and clipping make the linear model approximate. Check the actual evaluator.
+            for step in [1.0, 0.5, 0.25, 0.125] {
+                let mut w = self.weights;
+                let update = (delta * step).map(|v| v.round() as i32);
+                w.tempo += update[0];
+                w.bishop_pair += update[1];
+                for (v, d) in w.material.iter_mut().zip(update.iter().skip(2)) {
+                    *v += d;
+                }
+                let candidate = Self::new(w);
+                let loss = crate::total_error(&candidate, samples, limit);
+                if loss < best {
+                    offset += update.map(f64::from);
+                    *self = candidate;
+                    best = loss;
+                    improved = true;
+                    break;
+                }
             }
-            let candidate = build(w).context("invalid regression weights")?;
-            let loss = crate::total_error(&candidate, samples, limit);
-            if loss < best {
-                offset += update.map(f64::from);
-                model = candidate;
-                weights = w;
-                best = loss;
-                improved = true;
+            if !improved {
                 break;
             }
         }
-        if !improved {
-            break;
-        }
+        // Refine every weight against the actual loss, including nonlinear terms.
+        refine(&mut self.weights, &[16, 4, 1], best, |w| {
+            if w.valid() {
+                crate::total_error(&Self::new(*w), samples, limit)
+            } else {
+                u64::MAX
+            }
+        });
+        *self = Self::new(self.weights);
+        Ok(())
     }
-    // Refine every weight against the actual loss, including nonlinear terms.
-    refine(&mut weights, &[16, 4, 1], best, |w| {
-        build(*w).map_or(u64::MAX, |e| crate::total_error(&e, samples, limit))
-    });
-    build(weights).context("invalid tuned HCE weights")
 }
 
 pub(super) fn save(path: &std::path::Path, weights: &impl serde::Serialize) -> Result<()> {
@@ -218,18 +215,14 @@ mod tests {
         let serialized = toml::to_string(&weights).unwrap();
         check(&toml::from_str(&serialized).unwrap());
         let hce = crate::hce::Hce::parse(&serialized).unwrap();
-        assert_eq!(hce.squares[0][8], [0, 0]); // 37 material - 2 * 37 center + 37 rank
+        assert_eq!(hce.squares[0][8], 0); // 37 material - 2 * 37 center + 37 rank
     }
 
     #[test]
-    fn phase_and_scaling_limits_are_enforced() {
+    fn scaling_limits_are_enforced() {
         let mut w = params::init().buckets[0].weights;
-        w.max_phase = 0;
+        w.opposite_bishops_percent = -1;
         assert!(crate::hce::Hce::parse(&toml::to_string(&w).unwrap()).is_err());
-        w.max_phase = 24;
-        w.phase[0] = -1;
-        assert!(!w.valid());
-        w.phase[0] = 0;
         w.opposite_bishops_percent = 101;
         assert!(!w.valid());
     }

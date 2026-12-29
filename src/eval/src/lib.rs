@@ -1,7 +1,6 @@
 //! Static evaluation in Stockfish internal units, from the side to move.
 
 mod bitboard;
-mod endgame;
 mod hce;
 mod kpk;
 mod opening;
@@ -25,7 +24,7 @@ use std::sync::LazyLock;
 #[derive(Clone)]
 pub struct EvalState {
     buckets: [Hce; 7],
-    endgames: [endgame::Endgame; 19],
+    endgames: [Hce; 19],
     pawns: pawns::Pawns,
     rooks: rooks::Rooks,
     opening: opening::Opening,
@@ -354,7 +353,7 @@ mod tests {
         let early = &state.buckets[5].squares[5];
         let late = &state.endgames[0].squares[5];
         let (home, center) = (6, 27); // g1 and d4
-        assert!(early[home][0] > early[center][0]);
+        assert!(early[home] > early[center]);
         assert!(late[home] < late[center]);
     }
 
