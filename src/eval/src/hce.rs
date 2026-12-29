@@ -88,20 +88,6 @@ impl Hce {
         }
         score
     }
-
-    // Credit only the most valuable undefended target. Attacks ignore pins.
-    fn capture_bonus(&self, b: &EvalBoard, loose: u64) -> i32 {
-        let mut best = 0;
-        for (pieces, value) in [b.pawns, b.knights, b.bishops, b.rooks, b.queens]
-            .into_iter()
-            .zip(self.weights.capture)
-        {
-            if loose & pieces != 0 {
-                best = best.max(value);
-            }
-        }
-        best
-    }
 }
 
 impl Evaluator for Hce {
@@ -142,7 +128,7 @@ impl Evaluator for Hce {
         score
             + self.weights.bishop_pair * (has_pair(own) - has_pair(enemy))
             + self.weights.tempo
-            + self.capture_bonus(b, enemy & us.attacks & !them.attacks)
+            + self.capture_bonus(b, white_to_move, enemy & us.attacks, them.attacks)
     }
 }
 #[cfg(test)]

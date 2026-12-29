@@ -6,6 +6,7 @@ mod params;
 mod pawns;
 mod rooks;
 mod sample;
+mod see;
 #[cfg(feature = "training")]
 mod train;
 pub use sample::{Sample, total_error};
