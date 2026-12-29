@@ -2,6 +2,10 @@
 
 mod hce;
 mod params;
+mod sample;
+#[cfg(feature = "training")]
+mod train;
+pub use sample::{Sample, total_error};
 
 use hce::Hce;
 use std::sync::LazyLock;
@@ -21,11 +25,23 @@ pub struct EvalBoard {
 }
 
 /// Opaque to C++. Rust owns the evaluator instances for the process lifetime.
+#[derive(Clone)]
 pub struct EvalState {
-    pieces_25_32: Hce,
-    pieces_17_24: Hce,
-    pieces_9_16: Hce,
-    pieces_1_8: Hce,
+    buckets: [Hce; 4],
+}
+
+/// cbindgen:ignore
+pub const BUCKETS: [&str; 4] = ["01-08", "09-16", "17-24", "25-32"];
+
+impl EvalBoard {
+    pub fn bucket(&self) -> usize {
+        match (self.white | self.black).count_ones() {
+            25.. => 3,
+            17..=24 => 2,
+            9..=16 => 1,
+            0..=8 => 0,
+        }
+    }
 }
 
 #[unsafe(no_mangle)]
@@ -34,24 +50,47 @@ pub extern "C" fn chess_init() -> &'static EvalState {
     &STATE
 }
 
-trait Evaluator: Sync {
+pub trait Evaluator: Sync {
     fn eval(&self, board: &EvalBoard, white_to_move: bool) -> i32;
+
+    #[cfg(feature = "training")]
+    fn train(&mut self, _samples: &[Sample], _limit: i32) -> anyhow::Result<()> {
+        Ok(())
+    }
+
+    #[cfg(feature = "training")]
+    fn load(&mut self, _path: &std::path::Path) -> anyhow::Result<()> {
+        Ok(())
+    }
+
+    #[cfg(feature = "training")]
+    fn save(&self, _path: &std::path::Path) -> anyhow::Result<()> {
+        Ok(())
+    }
 }
 
 impl EvalState {
-    fn route(&self, board: &EvalBoard) -> &dyn Evaluator {
-        match (board.white | board.black).count_ones() {
-            25.. => &self.pieces_25_32,
-            17..=24 => &self.pieces_17_24,
-            9..=16 => &self.pieces_9_16,
-            0..=8 => &self.pieces_1_8,
-        }
+    pub fn route(&self, board: &EvalBoard) -> &dyn Evaluator {
+        &self.buckets[board.bucket()]
+    }
+
+    #[cfg(feature = "training")]
+    pub fn instances(&mut self) -> impl Iterator<Item = (&'static str, &mut dyn Evaluator)> {
+        BUCKETS
+            .into_iter()
+            .zip(self.buckets.iter_mut().map(|h| h as &mut dyn Evaluator))
+    }
+}
+
+impl Evaluator for EvalState {
+    fn eval(&self, board: &EvalBoard, white_to_move: bool) -> i32 {
+        self.route(board).eval(board, white_to_move)
     }
 }
 
 #[unsafe(no_mangle)]
 pub extern "C" fn chess_evaluate(state: &EvalState, board: &EvalBoard, white_to_move: bool) -> i32 {
-    state.route(board).eval(board, white_to_move)
+    state.eval(board, white_to_move)
 }
 
 #[cfg(test)]
@@ -79,18 +118,15 @@ mod tests {
         for (fen, expected) in [
             (
                 "rnbqkbnr/pppppppp/8/8/8/8/PPPPPPPP/RNBQKBNR",
-                &state.pieces_25_32,
+                &state.buckets[3],
             ), // 32
-            (
-                "rnbqkbnr/pppp4/8/8/8/8/PPPPP3/RNBQKBNR",
-                &state.pieces_25_32,
-            ), // 25
-            ("rnbqkbnr/pppp4/8/8/8/8/PPPP4/RNBQKBNR", &state.pieces_17_24), // 24
-            ("rnbqkbnr/8/8/8/8/8/P7/RNBQKBNR", &state.pieces_17_24),        // 17
-            ("rnbqkbnr/8/8/8/8/8/8/RNBQKBNR", &state.pieces_9_16),          // 16
-            ("r3k2r/pp6/8/8/8/8/P7/R3K2R", &state.pieces_9_16),             // 9
-            ("r3k2r/p7/8/8/8/8/P7/R3K2R", &state.pieces_1_8),               // 8
-            ("8/8/8/8/8/8/8/4K3", &state.pieces_1_8),                       // 1
+            ("rnbqkbnr/pppp4/8/8/8/8/PPPPP3/RNBQKBNR", &state.buckets[3]), // 25
+            ("rnbqkbnr/pppp4/8/8/8/8/PPPP4/RNBQKBNR", &state.buckets[2]),  // 24
+            ("rnbqkbnr/8/8/8/8/8/P7/RNBQKBNR", &state.buckets[2]),         // 17
+            ("rnbqkbnr/8/8/8/8/8/8/RNBQKBNR", &state.buckets[1]),          // 16
+            ("r3k2r/pp6/8/8/8/8/P7/R3K2R", &state.buckets[1]),             // 9
+            ("r3k2r/p7/8/8/8/8/P7/R3K2R", &state.buckets[0]),              // 8
+            ("8/8/8/8/8/8/8/4K3", &state.buckets[0]),                      // 1
         ] {
             let b = board(fen);
             assert_eq!(
@@ -109,7 +145,7 @@ mod tests {
         let before = chess_evaluate(&state, &late, true);
         let unchanged = chess_evaluate(&state, &early, true);
         let other_side = chess_evaluate(&state, &late, false);
-        state.pieces_1_8.bishop_pair += 50;
+        state.buckets[0].weights.bishop_pair += 50;
         assert_eq!(chess_evaluate(&state, &late, false), other_side - 50);
         assert_eq!(chess_evaluate(&state, &late, true), before + 50);
         assert_eq!(chess_evaluate(&state, &early, true), unchanged);
@@ -120,7 +156,7 @@ mod tests {
         let mut state = params::init();
         let both = board("rnbqkbnr/pppppppp/8/8/8/8/PPPPPPPP/RNBQKBNR");
         let before = chess_evaluate(&state, &both, true);
-        state.pieces_25_32.bishop_pair += 50;
+        state.buckets[3].weights.bishop_pair += 50;
         assert_eq!(chess_evaluate(&state, &both, true), before);
     }
 
@@ -140,8 +176,8 @@ mod tests {
     #[test]
     fn king_prefers_safety_early_and_activity_late() {
         let state = chess_init();
-        let home = state.pieces_25_32.squares[5][6];
-        let center = state.pieces_1_8.squares[5][27];
+        let home = state.buckets[3].squares[5][6];
+        let center = state.buckets[0].squares[5][27];
         assert!(home[0] > center[0]);
         assert!(home[1] < center[1]);
     }
@@ -151,7 +187,7 @@ mod tests {
         let mut state = params::init();
         let b = board("4k3/8/8/8/8/8/QQ6/4K3 w - - 0 1");
         let before = chess_evaluate(&state, &b, true);
-        for values in &mut state.pieces_1_8.squares[4] {
+        for values in &mut state.buckets[0].squares[4] {
             values[0] += 100;
             values[1] += 100;
         }
