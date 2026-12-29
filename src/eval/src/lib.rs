@@ -215,10 +215,11 @@ mod tests {
     #[test]
     fn king_prefers_safety_early_and_activity_late() {
         let state = chess_init();
-        let home = state.buckets[3].squares[5][6];
-        let center = state.buckets[0].squares[5][27];
-        assert!(home[0] > center[0]);
-        assert!(home[1] < center[1]);
+        let early = &state.buckets[3].squares[5];
+        let late = &state.buckets[0].squares[5];
+        let (home, center) = (6, 27); // g1 and d4
+        assert!(early[home][0] > early[center][0]);
+        assert!(late[home][1] < late[center][1]);
     }
 
     #[test]
