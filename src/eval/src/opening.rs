@@ -1,10 +1,9 @@
 //! Linear opening evaluation. The route guarantees a queen on each side.
 use crate::{
-    EvalBoard, Evaluator,
+    EvalBoard,
     bitboard::{orient, passed_pawns, pawn_attacks},
     see::See,
 };
-use serde::{Deserialize, Serialize};
 use shakmaty::{Bitboard, Square, attacks};
 
 pub(super) fn matches(b: &EvalBoard) -> bool {
@@ -20,32 +19,7 @@ pub(super) fn matches(b: &EvalBoard) -> bool {
 const N: usize = 48;
 const CENTER: u64 = 0x0000_0018_1800_0000;
 
-// Keep inference and training in the same column order.
-macro_rules! opening_terms {
-    ($($field:ident),+ $(,)?) => {
-        #[derive(Default, Clone, Copy, Serialize, Deserialize)]
-        #[serde(deny_unknown_fields)]
-        pub(super) struct Opening {
-            $($field: i32,)+
-            pawn_rank: [i32; 6],
-        }
-
-        impl Opening {
-            fn vector(self) -> [i32; N] {
-                let [r2, r3, r4, r5, r6, r7] = self.pawn_rank;
-                [$(self.$field,)+ r2, r3, r4, r5, r6, r7]
-            }
-
-            #[cfg(feature = "training")]
-            fn terms(&mut self) -> [&mut i32; N] {
-                let [r2, r3, r4, r5, r6, r7] = &mut self.pawn_rank;
-                [$(&mut self.$field,)+ r2, r3, r4, r5, r6, r7]
-            }
-        }
-    }
-}
-
-opening_terms! {
+crate::linear::linear_weights! { Opening, pawn_rank, N;
     tempo, pawn, knight, bishop, rook, bishop_pair,
     undeveloped, connected_rooks, early_queen,
     knight_mobility, rook_mobility, queen_mobility,
@@ -166,66 +140,5 @@ impl Opening {
         let us = us.vector();
         let them = them.vector();
         std::array::from_fn(|i| us[i] - them[i])
-    }
-
-    fn score(&self, x: [i32; N]) -> i32 {
-        self.vector().into_iter().zip(x).map(|(w, v)| w * v).sum()
-    }
-}
-
-impl Evaluator for Opening {
-    fn eval(&self, b: &EvalBoard, white: bool) -> i32 {
-        self.score(Self::features(b, white))
-    }
-
-    #[cfg(feature = "training")]
-    fn train(&mut self, samples: &[crate::Sample], limit: i32) -> anyhow::Result<()> {
-        // Cache features once. Each trial changes only one column of the score.
-        let xs: Vec<_> = samples
-            .iter()
-            .map(|s| Self::features(&s.board, s.white_to_move))
-            .collect();
-        let mut scores: Vec<_> = xs.iter().map(|&x| self.score(x)).collect();
-        let best: u64 = samples
-            .iter()
-            .zip(&scores)
-            .map(|(s, &v)| s.residual_from_score(v, limit).unsigned_abs())
-            .sum();
-        let mut terms = self.terms();
-        crate::train::descend(
-            &mut scores,
-            N,
-            crate::train::STEPS,
-            best,
-            |scores, i, delta| {
-                samples
-                    .iter()
-                    .zip(scores)
-                    .zip(&xs)
-                    .map(|((s, &v), x)| {
-                        s.residual_from_score(v + delta * x[i], limit)
-                            .unsigned_abs()
-                    })
-                    .sum()
-            },
-            |scores, i, delta| {
-                *terms[i] += delta;
-                for (v, x) in scores.iter_mut().zip(&xs) {
-                    *v += delta * x[i];
-                }
-            },
-        );
-        Ok(())
-    }
-
-    #[cfg(feature = "training")]
-    fn load(&mut self, path: &std::path::Path) -> anyhow::Result<()> {
-        *self = toml::from_str(&std::fs::read_to_string(path)?)?;
-        Ok(())
-    }
-
-    #[cfg(feature = "training")]
-    fn save(&self, path: &std::path::Path) -> anyhow::Result<()> {
-        crate::train::save(path, self)
     }
 }

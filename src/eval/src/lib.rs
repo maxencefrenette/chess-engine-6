@@ -4,6 +4,8 @@ mod bitboard;
 mod draw;
 mod hce;
 mod kpk;
+mod linear;
+mod minor;
 mod opening;
 mod params;
 mod pawns;
@@ -29,10 +31,11 @@ pub struct EvalState {
     pawns: pawns::Pawns,
     rooks: rooks::Rooks,
     opening: opening::Opening,
+    minors: [minor::Minor; 4],
 }
 
 /// cbindgen:ignore
-pub const BUCKETS: [&str; 29] = [
+pub const BUCKETS: [&str; 33] = [
     "hce/09-16-gap0-1",
     "hce/09-16-gap2plus",
     "hce/17-24-gap0-1",
@@ -62,11 +65,16 @@ pub const BUCKETS: [&str; 29] = [
     "endgame/equal-gap4plus-no-minor-2pluspq",
     "endgame/equal-gap4plus-minor-0-1pq",
     "endgame/equal-gap4plus-minor-2pluspq",
+    "bvb-same",
+    "bvb-opposite",
+    "bvn",
+    "nvn",
 ];
 const PAWNS: usize = 7;
 const ROOKS: usize = 8;
 const OPENING: usize = 9;
 const ENDGAME: usize = 10;
+const MINOR: usize = 29;
 
 impl EvalBoard {
     // Keep routing independent of the weights being trained.
@@ -118,18 +126,33 @@ impl EvalBoard {
         if count >= 25 && opening::matches(self) {
             return Some(OPENING);
         }
-        if self.queens | self.knights | self.bishops == 0
+        if self.queens == 0
             && self.pawns != 0
             && self.pawns & 0xff00_0000_0000_00ff == 0
             && (self.white & self.kings).count_ones() == 1
             && (self.black & self.kings).count_ones() == 1
         {
-            if (self.white & self.rooks).count_ones() == 1
+            let minors = self.bishops | self.knights;
+            if self.rooks == 0
+                && (minors & self.white).count_ones() == 1
+                && (minors & self.black).count_ones() == 1
+            {
+                return Some(
+                    MINOR
+                        + match self.bishops.count_ones() {
+                            0 => 3,
+                            1 => 2,
+                            _ => usize::from(Hce::opposite_bishops(self)),
+                        },
+                );
+            }
+            if minors == 0
+                && (self.white & self.rooks).count_ones() == 1
                 && (self.black & self.rooks).count_ones() == 1
             {
                 return Some(ROOKS);
             }
-            if self.rooks == 0 {
+            if self.rooks | minors == 0 {
                 // A lone pawn goes to the exact, non-trainable KPvK bitbase.
                 return (count > 3).then_some(PAWNS);
             }
@@ -179,6 +202,7 @@ impl EvalState {
             Some(OPENING) => &self.opening,
             Some(PAWNS) => &self.pawns,
             Some(ROOKS) => &self.rooks,
+            Some(i) if i >= MINOR => &self.minors[i - MINOR],
             Some(i) if i >= ENDGAME => &self.endgames[i - ENDGAME],
             Some(i) => &self.buckets[i],
             None if board.pawns == 0 => &draw::Draw,
@@ -197,7 +221,8 @@ impl EvalState {
                     &mut self.rooks,
                     &mut self.opening,
                 ])
-                .chain(self.endgames.iter_mut().map(|h| h as &mut dyn Evaluator)),
+                .chain(self.endgames.iter_mut().map(|h| h as &mut dyn Evaluator))
+                .chain(self.minors.iter_mut().map(|h| h as &mut dyn Evaluator)),
         )
     }
 }

@@ -60,6 +60,13 @@ pub(super) fn init() -> EvalState {
             include_str!("../../../config/endgame/equal-gap4plus-minor-2pluspq.toml"),
         ]
         .map(|s| Hce::parse(s).expect("invalid endgame weights")),
+        minors: [
+            include_str!("../../../config/bvb-same.toml"),
+            include_str!("../../../config/bvb-opposite.toml"),
+            include_str!("../../../config/bvn.toml"),
+            include_str!("../../../config/nvn.toml"),
+        ]
+        .map(|s| toml::from_str(s).expect("invalid minor piece weights")),
         opening: toml::from_str(include_str!("../../../config/opening.toml"))
             .expect("invalid opening weights"),
         rooks: toml::from_str(include_str!("../../../config/rooks.toml"))
