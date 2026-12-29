@@ -1,5 +1,5 @@
 //! Static exchange evaluation for the best immediate capture.
-use crate::{EvalBoard, hce::Hce};
+use crate::EvalBoard;
 use shakmaty::{Bitboard, Color, Role, Square, attacks};
 
 impl EvalBoard {
@@ -33,7 +33,9 @@ impl EvalBoard {
     }
 }
 
-impl Hce {
+pub(super) struct See(pub [i32; 5]);
+
+impl See {
     fn exchange(
         &self,
         b: &EvalBoard,
@@ -53,7 +55,7 @@ impl Hce {
                 0
             };
         }
-        let value = |role: Role| self.weights.capture[role as usize - 1];
+        let value = |role: Role| self.0[role as usize - 1];
         let promotes = piece == Role::Pawn && matches!(target.rank() as u32, 0 | 7);
         let next = if promotes {
             value(Role::Queen)
@@ -78,7 +80,7 @@ impl Hce {
         let mut best = 0;
         for (pieces, value) in [b.pawns, b.knights, b.bishops, b.rooks, b.queens]
             .into_iter()
-            .zip(self.weights.capture)
+            .zip(self.0)
         {
             for target in Bitboard(pieces & targets) {
                 // On the back ranks even a loose target can yield a promotion.
@@ -102,13 +104,16 @@ impl Hce {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::{Sample, chess_init};
+    use crate::Sample;
 
     fn bonus(fen: &str, targets: u64, defended: u64) -> i32 {
         let sample = Sample::new(fen, 0).unwrap();
-        let mut hce = chess_init().buckets[0];
-        hce.weights.capture = [100, 300, 300, 500, 900];
-        hce.capture_bonus(&sample.board, sample.white_to_move, targets, defended)
+        See([100, 300, 300, 500, 900]).capture_bonus(
+            &sample.board,
+            sample.white_to_move,
+            targets,
+            defended,
+        )
     }
 
     #[test]

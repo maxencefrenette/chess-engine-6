@@ -145,7 +145,12 @@ impl Evaluator for Hce {
             + opening
             + self.weights.bishop_pair * (has_pair(own) - has_pair(enemy))
             + self.weights.tempo
-            + self.capture_bonus(b, white_to_move, enemy & us.attacks, them.attacks)
+            + crate::see::See(self.weights.capture).capture_bonus(
+                b,
+                white_to_move,
+                enemy & us.attacks,
+                them.attacks,
+            )
     }
 }
 #[cfg(test)]

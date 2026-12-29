@@ -2,6 +2,7 @@
 
 mod hce;
 mod kpk;
+mod opening;
 mod params;
 mod pawns;
 mod rooks;
@@ -34,10 +35,11 @@ pub struct EvalState {
     buckets: [Hce; 11],
     pawns: pawns::Pawns,
     rooks: rooks::Rooks,
+    opening: opening::Opening,
 }
 
 /// cbindgen:ignore
-pub const BUCKETS: [&str; 13] = [
+pub const BUCKETS: [&str; 14] = [
     "hce/01-08-unequal-count-gap2plus",
     "hce/01-08-unequal-count-gap0-1",
     "hce/01-08-equal-count-gap0-3",
@@ -51,9 +53,11 @@ pub const BUCKETS: [&str; 13] = [
     "hce/17-24-gap0-1-flanks",
     "pawns",
     "rooks",
+    "opening",
 ];
 const PAWNS: usize = 11;
 const ROOKS: usize = 12;
+const OPENING: usize = 13;
 
 impl EvalBoard {
     // Keep routing independent of the weights being trained.
@@ -75,6 +79,9 @@ impl EvalBoard {
 
     pub fn training_bucket(&self) -> Option<usize> {
         let count = (self.white | self.black).count_ones();
+        if count >= 25 && opening::matches(self) {
+            return Some(OPENING);
+        }
         if self.queens | self.knights | self.bishops == 0
             && self.pawns != 0
             && self.pawns & 0xff00_0000_0000_00ff == 0
@@ -141,6 +148,7 @@ pub trait Evaluator: Sync {
 impl EvalState {
     pub fn route(&self, board: &EvalBoard) -> &dyn Evaluator {
         match board.training_bucket() {
+            Some(OPENING) => &self.opening,
             Some(PAWNS) => &self.pawns,
             Some(ROOKS) => &self.rooks,
             Some(i) => &self.buckets[i],
@@ -154,7 +162,11 @@ impl EvalState {
             self.buckets
                 .iter_mut()
                 .map(|h| h as &mut dyn Evaluator)
-                .chain([&mut self.pawns as &mut dyn Evaluator, &mut self.rooks]),
+                .chain([
+                    &mut self.pawns as &mut dyn Evaluator,
+                    &mut self.rooks,
+                    &mut self.opening,
+                ]),
         )
     }
 }
@@ -190,11 +202,37 @@ mod tests {
     }
 
     #[test]
+    fn routes_openings_and_preserves_color_symmetry() {
+        let state = chess_init();
+        for fen in [
+            "rnbqkbnr/pppppppp/8/8/8/8/PPPPPPPP/RNBQKBNR",
+            "rnbqkb1r/ppppp3/8/8/8/8/PPPPPP2/RNBQKB1R", // 25 pieces, three minors each
+        ] {
+            let b = board(fen);
+            assert_eq!(b.training_bucket(), Some(OPENING));
+            assert_eq!(state.eval(&b, true), state.opening.eval(&b, true));
+        }
+        let a = board("rnbqkbnr/pppppppp/8/8/4P3/5N2/PPPP1PPP/RNBQKB1R");
+        let b = board("rnbqkb1r/pppp1ppp/5n2/4p3/8/8/PPPPPPPP/RNBQKBNR");
+        assert_eq!(state.eval(&a, false), state.eval(&b, true));
+    }
+
+    #[cfg(feature = "training")]
+    #[test]
+    fn opening_training_reduces_clipped_error() {
+        let mut opening = opening::Opening::default();
+        let samples = [Sample::new("rnbqkbnr/pppppppp/8/8/4P3/8/PPPP1PPP/RNBQKBNR b", 50).unwrap()];
+        let before = total_error(&opening, &samples, 300);
+        opening.train(&samples, 300).unwrap();
+        assert!(total_error(&opening, &samples, 300) < before);
+    }
+
+    #[test]
     fn routes_hce_by_count_and_material() {
         let state = chess_init();
         for (fen, expected) in [
-            ("rnbqkbnr/pppppppp/8/8/8/8/PPPPPPPP/RNBQKBNR", 9), // 32
-            ("rnbqkbnr/pppp4/8/8/8/8/PPPPP3/RNBQKBNR", 8),      // 25
+            ("rnb1kbnr/pppppppp/8/8/8/8/PPPPPPPP/RNB1KBNR", 9), // 30
+            ("r1bqkb1r/ppppp3/8/8/8/8/PPPPPP2/RNBQKBNR", 8),    // 25
             ("rnbqkbnr/pppp4/8/8/8/8/PPPP4/RNBQKBNR", 6),       // 24
             ("rnbqkbnr/ppppp3/8/8/8/8/PPP5/RNBQKBNR", 7),
             ("2kr3r/pppppppp/8/8/8/8/PPPPPPPP/R4RK1", 10),
@@ -238,7 +276,7 @@ mod tests {
     #[test]
     fn bishop_pairs_cancel() {
         let mut state = params::init();
-        let both = board("rnbqkbnr/pppppppp/8/8/8/8/PPPPPPPP/RNBQKBNR");
+        let both = board("rnb1kbnr/pppppppp/8/8/8/8/PPPPPPPP/RNB1KBNR");
         let before = chess_evaluate(&state, &both, true);
         state.buckets[9].weights.bishop_pair += 50;
         assert_eq!(chess_evaluate(&state, &both, true), before);

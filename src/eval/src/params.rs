@@ -43,6 +43,8 @@ pub(super) fn init() -> EvalState {
         include_str!("../../../config/hce/17-24-gap0-1-flanks.toml"),
     ];
     EvalState {
+        opening: toml::from_str(include_str!("../../../config/opening.toml"))
+            .expect("invalid opening weights"),
         rooks: toml::from_str(include_str!("../../../config/rooks.toml"))
             .expect("invalid rook weights"),
         pawns: toml::from_str(include_str!("../../../config/pawns.toml"))
@@ -69,6 +71,18 @@ impl Hce {
     }
 }
 
+pub(super) const CENTER: [i32; 64] = {
+    let mut table = [0; 64];
+    let mut i = 0;
+    while i < 64 {
+        let x = (i % 8) as i32;
+        let y = (i / 8) as i32;
+        table[i] = (if x < 4 { x } else { 7 - x }) + (if y < 4 { y } else { 7 - y }) - 3;
+        i += 1;
+    }
+    table
+};
+
 impl Weights {
     pub(super) fn valid(&self) -> bool {
         self.max_phase > 0
@@ -83,7 +97,7 @@ impl Weights {
                 let rank = sq / 8;
                 let file = sq % 8;
                 let x = file.min(7 - file) as i32;
-                let center = x + rank.min(7 - rank) as i32 - 3;
+                let center = CENTER[sq];
                 std::array::from_fn(|phase| {
                     use shakmaty::Role;
                     let extra = match Role::ALL[piece] {

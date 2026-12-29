@@ -43,7 +43,10 @@ impl Sample {
     }
 
     pub fn residual(&self, evaluator: &dyn Evaluator, limit: i32) -> i64 {
-        let score = evaluator.eval(&self.board, self.white_to_move);
+        self.residual_from_score(evaluator.eval(&self.board, self.white_to_move), limit)
+    }
+
+    pub(super) fn residual_from_score(&self, score: i32, limit: i32) -> i64 {
         let cp = to_cp(score, self.units_per_pawn);
         i64::from(self.search_cp.clamp(-limit, limit)) - i64::from(cp.clamp(-limit, limit))
     }
