@@ -1,2 +1,5 @@
 [stockfish]
 uci_elo = 2500
+
+[mae]
+limit_cp = 300

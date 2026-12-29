@@ -62,3 +62,7 @@ run = [
   "git submodule update --init --checkout -- vendor/books",
   "cargo run --quiet --release --locked -p chess-datagen --",
 ]
+
+[tasks.mae]
+description = "Measure clipped MAE against Stockfish search on data/positions"
+run = "cargo run --quiet --release --locked -p chess-mae"

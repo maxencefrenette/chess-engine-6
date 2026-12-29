@@ -1,0 +1,16 @@
+[package]
+name = "chess-mae"
+version = "0.1.0"
+edition.workspace = true
+publish = false
+
+[dependencies]
+anyhow = "1"
+arrow-array = "58.4.2"
+chess-eval = { path = "../eval" }
+parquet = { version = "58.4.2", default-features = false, features = ["arrow", "zstd"] }
+shakmaty = "0.30"
+toml = { version = "0.9", default-features = false, features = ["parse", "serde"] }
+
+[lints]
+workspace = true

@@ -64,8 +64,8 @@ fn main() -> Result<()> {
             "only PAIRS can be set, remove {key}"
         );
     }
-    let config = fs::read_to_string("config/evals.toml").context("reading config/evals.toml")?;
-    let Evals { stockfish } = toml::from_str(&config).context("invalid config/evals.toml")?;
+    let config = fs::read_to_string("config/eval.toml").context("reading config/eval.toml")?;
+    let Evals { stockfish } = toml::from_str(&config).context("invalid config/eval.toml")?;
     ensure!(
         (1320..=3190).contains(&stockfish.uci_elo),
         "stockfish.uci_elo must be between 1320 and 3190"
