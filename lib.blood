@@ -1,0 +1,21 @@
+namespace chess_eval
+
+// Counts are side to move minus opponent. Weights match Stockfish 19's
+// PieceValue table in src/types.h, in internal search units.
+@export("chess_evaluate")
+pub fn evaluate(pawns: i32, knights: i32, bishops: i32, rooks: i32, queens: i32) -> i32 {
+    pawns * 208 + knights * 781 + bishops * 825 + rooks * 1276 + queens * 2538
+}
+
+test "balanced material" {
+    assert evaluate(0, 0, 0, 0, 0) == 0
+}
+
+test "an exchange and two pawns" {
+    assert evaluate(2, 0, -1, 1, 0) == 867
+    assert evaluate(-2, 0, 1, -1, 0) == -867
+}
+
+test "promoted queens against a knight" {
+    assert evaluate(0, -1, 0, 0, 2) == 4295
+}

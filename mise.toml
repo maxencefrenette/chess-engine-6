@@ -1,0 +1,19 @@
+[tools]
+"github:anomalyco/blood" = { version = "0.0.26", asset_pattern = "blood-*-linux-x86_64.tar.gz" }
+"conda:clang" = { version = "21.1.8", channel = "conda-forge" }
+
+[tasks.build]
+description = "Build Stockfish with the Blood evaluator"
+sources = ["*.blood", "stockfish.patch", "scripts/build.sh", "mise.toml"]
+outputs = ["build/stockfish-blood"]
+run = "bash scripts/build.sh"
+
+[tasks.test]
+description = "Check the Blood library and test the patched engine"
+depends = ["build"]
+run = ["blood check", "blood test", "bash scripts/test.sh"]
+
+[tasks.uci]
+description = "Launch the patched UCI engine"
+depends = ["build"]
+run = "exec build/stockfish-blood"
