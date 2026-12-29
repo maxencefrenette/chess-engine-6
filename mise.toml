@@ -68,5 +68,5 @@ description = "Measure clipped MAE against Stockfish search on data/positions"
 run = "cargo run --quiet --release --locked -p chess-mae"
 
 [tasks.train]
-description = "Fit HCE weights on data/positions and save improvements to config/hce"
+description = "Fit evaluator weights on data/positions and save improvements to config"
 run = "cargo run --quiet --release --locked -p chess-train"

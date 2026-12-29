@@ -7,7 +7,7 @@ pub(super) struct Hce {
     pub squares: [[[i32; 2]; 64]; 6],
 }
 
-fn passed_pawns(pawns: u64, enemy: u64) -> u64 {
+pub(super) fn passed_pawns(pawns: u64, enemy: u64) -> u64 {
     // Both masks face north. Fill behind enemy pawns and on adjacent files.
     let west = (enemy & !0x0101_0101_0101_0101) >> 1;
     let east = (enemy & !0x8080_8080_8080_8080) << 1;

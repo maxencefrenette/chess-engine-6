@@ -10,13 +10,6 @@ pub(super) struct Kpk([[[u64; 64]; 2]; 24]);
 const ATTACK: usize = 0;
 const DEFEND: usize = 1;
 
-pub(super) fn matches(b: &EvalBoard) -> bool {
-    b.pawns.count_ones() == 1
-        && b.pawns & 0xff00_0000_0000_00ff == 0
-        && (b.white & b.kings).count_ones() == 1
-        && (b.black & b.kings).count_ones() == 1
-}
-
 fn adjacent_files(squares: u64) -> u64 {
     ((squares & !0x0101_0101_0101_0101) >> 1) | ((squares & !0x8080_8080_8080_8080) << 1)
 }
@@ -28,6 +21,15 @@ fn neighbors(squares: u64) -> u64 {
 }
 
 impl Kpk {
+    // All squares are relative to the pawn's color (pushing north).
+    pub(super) fn wins(&self, pawn: u32, king: u32, defender: u32, attacking: bool) -> bool {
+        let flip = if pawn & 4 == 0 { 0 } else { 7 };
+        let pawn = (pawn ^ flip) as usize;
+        let index = (pawn / 8 - 1) * 4 + pawn % 8;
+        let turn = if attacking { ATTACK } else { DEFEND };
+        self.0[index][turn][(king ^ flip) as usize] & (1 << (defender ^ flip)) != 0
+    }
+
     fn solve() -> Self {
         let mut wins = [[[0; 64]; 2]; 24];
         // Solve from the seventh rank back so every pawn push has a known result.
@@ -91,15 +93,12 @@ impl Evaluator for Kpk {
         } else {
             (b.black, b.white)
         };
-        let pawn = b.pawns.trailing_zeros();
-        let flip = (if white_pawn { 0 } else { 56 }) ^ (if pawn & 4 != 0 { 7 } else { 0 });
-        let pawn = (pawn ^ flip) as usize;
-        let index = (pawn / 8 - 1) * 4 + pawn % 8;
-        let king = ((us & b.kings).trailing_zeros() ^ flip) as usize;
+        let flip = if white_pawn { 0 } else { 56 };
+        let pawn = b.pawns.trailing_zeros() ^ flip;
+        let king = (us & b.kings).trailing_zeros() ^ flip;
         let defender = them.trailing_zeros() ^ flip;
         let attacking = white_pawn == white_to_move;
-        let turn = if attacking { ATTACK } else { DEFEND };
-        if self.0[index][turn][king] & (1 << defender) == 0 {
+        if !self.wins(pawn, king, defender, attacking) {
             return 0;
         }
         // A decisive static score below promotion value, with a push incentive.
@@ -115,7 +114,7 @@ mod tests {
 
     fn score(fen: &str) -> i32 {
         let s = Sample::new(fen, 0).unwrap();
-        assert_eq!(s.board.hce_bucket(), None);
+        assert_eq!(s.board.training_bucket(), None);
         chess_evaluate(chess_init(), &s.board, s.white_to_move)
     }
 

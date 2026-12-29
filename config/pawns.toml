@@ -1,0 +1,11 @@
+tempo = 1
+pawn = 316
+advance = 15
+passed = [354, 165, 186, 202, 509, 947]
+protected = 53
+king_support = 1
+king_activity = 15
+capture = 295
+race = 2
+both_racing = 203
+wins_alone = 445

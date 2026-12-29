@@ -3,6 +3,7 @@
 mod hce;
 mod kpk;
 mod params;
+mod pawns;
 mod sample;
 #[cfg(feature = "training")]
 mod train;
@@ -29,16 +30,24 @@ pub struct EvalBoard {
 #[derive(Clone)]
 pub struct EvalState {
     buckets: [Hce; 4],
+    pawns: pawns::Pawns,
 }
 
 /// cbindgen:ignore
-pub const BUCKETS: [&str; 4] = ["01-08", "09-16", "17-24", "25-32"];
+pub const BUCKETS: [&str; 5] = ["hce/01-08", "hce/09-16", "hce/17-24", "hce/25-32", "pawns"];
+const PAWNS: usize = 4;
 
 impl EvalBoard {
-    pub fn hce_bucket(&self) -> Option<usize> {
+    pub fn training_bucket(&self) -> Option<usize> {
         let count = (self.white | self.black).count_ones();
-        if count == 3 && kpk::matches(self) {
-            return None;
+        if self.pawns | self.kings == self.white | self.black
+            && self.pawns != 0
+            && self.pawns & 0xff00_0000_0000_00ff == 0
+            && (self.white & self.kings).count_ones() == 1
+            && (self.black & self.kings).count_ones() == 1
+        {
+            // A lone pawn goes to the exact, non-trainable KPvK bitbase.
+            return (count > 3).then_some(PAWNS);
         }
         Some(match count {
             25.. => 3,
@@ -76,7 +85,8 @@ pub trait Evaluator: Sync {
 
 impl EvalState {
     pub fn route(&self, board: &EvalBoard) -> &dyn Evaluator {
-        match board.hce_bucket() {
+        match board.training_bucket() {
+            Some(PAWNS) => &self.pawns,
             Some(i) => &self.buckets[i],
             None => &*kpk::KPK,
         }
@@ -84,9 +94,12 @@ impl EvalState {
 
     #[cfg(feature = "training")]
     pub fn instances(&mut self) -> impl Iterator<Item = (&'static str, &mut dyn Evaluator)> {
-        BUCKETS
-            .into_iter()
-            .zip(self.buckets.iter_mut().map(|h| h as &mut dyn Evaluator))
+        BUCKETS.into_iter().zip(
+            self.buckets
+                .iter_mut()
+                .map(|h| h as &mut dyn Evaluator)
+                .chain(std::iter::once(&mut self.pawns as &mut dyn Evaluator)),
+        )
     }
 }
 

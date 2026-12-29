@@ -7,7 +7,7 @@ fn main() -> Result<()> {
     let mut state = chess_init().clone();
     let mut buckets: [Vec<Sample>; BUCKETS.len()] = std::array::from_fn(|_| Vec::new());
     let mut fixed_loss = 0;
-    let count = chess_mae::for_each_sample(|sample| match sample.board.hce_bucket() {
+    let count = chess_mae::for_each_sample(|sample| match sample.board.training_bucket() {
         Some(i) => buckets[i].push(sample),
         None => fixed_loss += sample.residual(&state, limit).unsigned_abs(),
     })?;
@@ -18,7 +18,7 @@ fn main() -> Result<()> {
         if samples.is_empty() {
             continue;
         }
-        let path = Path::new("config/hce").join(format!("{name}.toml"));
+        let path = Path::new("config").join(format!("{name}.toml"));
         evaluator
             .load(&path)
             .with_context(|| format!("reading {}", path.display()))?;
@@ -32,7 +32,7 @@ fn main() -> Result<()> {
         }
         let n = samples.len();
         println!(
-            "{name} pieces ({n} positions): {:.3} -> {:.3} cp  {}",
+            "{name} ({n} positions): {:.3} -> {:.3} cp  {}",
             before as f64 / n as f64,
             after as f64 / n as f64,
             if after < before { "saved" } else { "unchanged" }

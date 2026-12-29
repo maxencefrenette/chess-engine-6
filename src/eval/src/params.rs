@@ -34,6 +34,8 @@ pub(super) fn init() -> EvalState {
         include_str!("../../../config/hce/25-32.toml"),
     ];
     EvalState {
+        pawns: toml::from_str(include_str!("../../../config/pawns.toml"))
+            .expect("invalid pawn weights"),
         buckets: inputs.map(|s| Hce::parse(s).expect("invalid HCE weights")),
     }
 }
