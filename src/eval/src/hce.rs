@@ -1,4 +1,4 @@
-use crate::{EvalBoard, Evaluator, bishop_pair};
+use crate::{EvalBoard, Evaluator};
 use shakmaty::{Bitboard, Color, Role, attacks};
 
 #[derive(Clone, Copy)]
@@ -12,7 +12,7 @@ pub(super) struct Hce {
     pub phase: [i32; 6],
     pub max_phase: i32,
     pub opposite_bishops_percent: i32,
-    pub bishop_pair: bishop_pair::Bonuses,
+    pub bishop_pair: i32,
 }
 
 fn passed_pawns(pawns: u64, enemy: u64) -> u64 {
@@ -120,8 +120,9 @@ impl Evaluator for Hce {
         } else {
             score
         };
+        let has_pair = |side: u64| i32::from((b.bishops & side).count_ones() >= 2);
         score
-            + self.bishop_pair.evaluate(b, own, enemy)
+            + self.bishop_pair * (has_pair(own) - has_pair(enemy))
             + self.tempo
             + self.capture_bonus(b, enemy & us.attacks & !them.attacks)
     }

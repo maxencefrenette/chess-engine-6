@@ -1,6 +1,5 @@
 //! Static evaluation in Stockfish internal units, from the side to move.
 
-mod bishop_pair;
 mod hce;
 mod params;
 
@@ -109,31 +108,20 @@ mod tests {
         let late = board("4k3/8/8/8/8/8/8/2B1KB2");
         let before = chess_evaluate(&state, &late, true);
         let unchanged = chess_evaluate(&state, &early, true);
-        state.pieces_1_8.bishop_pair.few_pawns += 50;
-        state.pieces_1_8.bishop_pair.equal_pawns[3] += 50;
+        let other_side = chess_evaluate(&state, &late, false);
+        state.pieces_1_8.bishop_pair += 50;
+        assert_eq!(chess_evaluate(&state, &late, false), other_side - 50);
         assert_eq!(chess_evaluate(&state, &late, true), before + 50);
         assert_eq!(chess_evaluate(&state, &early, true), unchanged);
     }
 
     #[test]
-    fn bishop_pair_depends_on_material_and_perspective() {
-        let b = board("rnbqk1nr/pppppppp/8/8/8/8/PPPPPPPP/RNBQKB1R w - - 0 1");
-        let pair = |b: &EvalBoard| bishop_pair::DEFAULTS.evaluate(b, b.white, b.black);
-        assert_eq!(pair(&b), 120);
-        assert_eq!(bishop_pair::DEFAULTS.evaluate(&b, b.black, b.white), -120);
-
-        // Removing a pawn from each side leaves the old phase unchanged.
-        let b = board("rnbqk1nr/1ppppppp/8/8/8/8/1PPPPPPP/RNBQKB1R w - - 0 1");
-        assert_eq!(pair(&b), 150);
-
-        let both = board("rnbqkbnr/pppppppp/8/8/8/8/PPPPPPPP/RNBQKBNR w - - 0 1");
-        assert_eq!(pair(&both), 0);
-    }
-
-    #[test]
-    fn extra_queens_do_not_overflow_the_material_table() {
-        let b = board("4k3/8/8/8/8/8/QQ6/R1B1KB2 w - - 0 1");
-        assert_eq!(bishop_pair::DEFAULTS.evaluate(&b, b.white, b.black), 20);
+    fn bishop_pairs_cancel() {
+        let mut state = params::init();
+        let both = board("rnbqkbnr/pppppppp/8/8/8/8/PPPPPPPP/RNBQKBNR");
+        let before = chess_evaluate(&state, &both, true);
+        state.pieces_25_32.bishop_pair += 50;
+        assert_eq!(chess_evaluate(&state, &both, true), before);
     }
 
     #[test]

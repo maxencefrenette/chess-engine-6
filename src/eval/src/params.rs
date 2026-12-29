@@ -54,20 +54,23 @@ pub(super) fn init() -> EvalState {
         phase: [0, 1, 1, 2, 4, 0],
         max_phase: 24,
         opposite_bishops_percent: 50,
-        bishop_pair: crate::bishop_pair::DEFAULTS,
+        bishop_pair: 1,
     };
 
     EvalState {
         pieces_25_32: Hce {
             tempo: 40,
+            bishop_pair: 113,
             ..defaults
         },
         pieces_17_24: Hce {
             tempo: 25,
+            bishop_pair: 144,
             ..defaults
         },
         pieces_9_16: Hce {
             tempo: 15,
+            bishop_pair: 153,
             ..defaults
         },
         pieces_1_8: defaults,
