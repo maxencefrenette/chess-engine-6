@@ -1,5 +1,5 @@
 use anyhow::Result;
-use chess_dataset::{Position, parquet::schema, read_binpack};
+use chess_dataset::{Position, read_binpack};
 use parquet::{
     basic::{Compression, Encoding, ZstdLevel},
     data_type::{BoolType, Int32Type, Int64Type},
@@ -7,6 +7,7 @@ use parquet::{
         properties::{EnabledStatistics, WriterProperties},
         writer::SerializedFileWriter,
     },
+    schema::{parser::parse_message_type, types::TypePtr},
 };
 use rayon::prelude::*;
 use std::{
@@ -65,7 +66,7 @@ pub fn write(shards: Vec<Shard>, offset: usize, root: &Path) -> Result<(usize, u
     for shard in shards {
         for (key, group) in shard.groups {
             families
-                .entry(chess_dataset::parquet::family(key.0, key.1))
+                .entry(chess_dataset::family(key.0, key.1))
                 .or_default()
                 .entry(key)
                 .or_default()
@@ -144,4 +145,24 @@ fn write_family(sink: impl Write + Send, groups: Groups) -> Result<()> {
     }
     writer.close()?;
     Ok(())
+}
+
+fn schema() -> Result<TypePtr> {
+    Ok(parse_message_type(
+        "message positions {
+        REQUIRED INT64 material;
+        REQUIRED INT32 piece_count;
+        REQUIRED INT64 sequence_id;
+        REQUIRED INT32 score (INT_16);
+        REQUIRED BOOLEAN white_to_move;
+        REQUIRED INT64 white (UINT_64);
+        REQUIRED INT64 pawns (UINT_64);
+        REQUIRED INT64 knights (UINT_64);
+        REQUIRED INT64 bishops (UINT_64);
+        REQUIRED INT64 rooks (UINT_64);
+        REQUIRED INT64 queens (UINT_64);
+        REQUIRED INT64 kings (UINT_64);
+    }",
+    )?
+    .into())
 }

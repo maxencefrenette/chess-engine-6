@@ -5,5 +5,6 @@ uci_elo = 2500
 limit_cp = 300
 
 [dataset]
+parquet = "data/positions"
 binpack = "data/nodes5000pv2_UHO.binpack"
 sequences = 10000

@@ -146,19 +146,23 @@ fn resume(path: &Path, stamp: &str) -> Result<(usize, usize)> {
 fn main() -> Result<()> {
     const USAGE: &str = "usage: chess-convert [input.binpack [output-directory]]";
     let mut args = std::env::args_os().skip(1).map(PathBuf::from);
-    let input = match args.next() {
+    let (input, output) = match args.next() {
         Some(path) if path.as_os_str() == "-h" || path.as_os_str() == "--help" => {
             println!(
-                "{USAGE}\nConverts the complete input. Defaults to dataset.binpack in config/eval.toml and data/positions."
+                "{USAGE}\nConverts the complete input. Defaults to dataset.binpack and dataset.parquet in config/eval.toml."
             );
             return Ok(());
         }
-        Some(path) => path,
-        None => chess_dataset::Config::load()?.binpack().to_owned(),
+        Some(path) => (
+            path,
+            args.next()
+                .unwrap_or_else(|| PathBuf::from("data/positions")),
+        ),
+        None => {
+            let config = chess_dataset::Config::load()?;
+            (config.binpack().to_owned(), config.parquet().to_owned())
+        }
     };
-    let output = args
-        .next()
-        .unwrap_or_else(|| PathBuf::from("data/positions"));
     ensure!(args.next().is_none(), "{USAGE}");
     convert(&input, &output)
         .with_context(|| format!("converting {} to {}", input.display(), output.display()))

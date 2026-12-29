@@ -1,9 +1,12 @@
 use anyhow::{Context, Result};
-use chess_dataset::{Config, Mae, Split};
+use chess_dataset::{Config, Mae, Split, Targets};
 use chess_eval::{BUCKETS, Sample, chess_init, total_error};
 use std::path::Path;
 
 fn main() -> Result<()> {
+    let Some(targets) = Targets::from_args("train")? else {
+        return Ok(());
+    };
     let config = Config::load()?;
     let limit = config.mae.limit_cp;
     let mut state = chess_init().clone();
@@ -11,7 +14,7 @@ fn main() -> Result<()> {
     let mut validation = Vec::new();
     let mut training = Mae::default();
     let mut final_loss = 0;
-    config.for_each_sample(|split, sample| match split {
+    config.for_each_sample(&targets, |split, sample| match split {
         Split::Validation => validation.push(sample),
         Split::Training => match sample.board.training_bucket() {
             Some(i) => buckets[i].push(sample),

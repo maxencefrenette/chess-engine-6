@@ -1,9 +1,25 @@
 # Evaluation positions
 
 Run `mise run convert` from the workspace root to convert the **entire** binpack
-from `config/eval.toml` into `data/positions/`. The input stays in place.
-The sequence limit applies to training and MAE only. Both tasks still read
-the original binpack by default.
+from `config/eval.toml` into `dataset.parquet` (default `data/positions/`).
+The input stays in place. Training and MAE read the first `dataset.sequences`
+complete sequences from Parquet. The limit applies before evaluator selection.
+
+Both tasks accept one or more evaluator names. With no arguments they use
+all positions. Use `--list` to see the available names. The exact evaluators
+`draw` and `kpk` are available for MAE only.
+
+```sh
+mise run mae -- --list
+mise run mae bvb-same bvb-opposite
+mise run train bvn
+mise run train hce/09-10-gap0-1
+```
+
+Targeted runs read candidate partitions once and use the engine's router to
+select matching rows. For example, both bishop-versus-bishop evaluators use
+the same partition. Metrics cover the combined selection. Only the selected
+trainable evaluators can save weights.
 
 For another dataset, give it a separate output directory.
 
@@ -46,8 +62,10 @@ a sequence, castling rights, en passant, game results and other game state.
 
 ## Selective reads
 
-With the `parquet` feature on `chess-dataset`, the reader prunes blocks,
-families and row groups before checking individual rows.
+Enable the `polars` feature of `chess-dataset` to use the reader. The index
+selects blocks by sequence ID. A Rust Polars lazy scan pushes the family
+predicate into Hive partition pruning and uses Parquet statistics for row
+groups. It streams batches of just the evaluator columns.
 
 ```rust
 use chess_dataset::{Split, parquet::Filter};

@@ -5,12 +5,16 @@ use sfbinpack::{
     CompressedTrainingDataEntryReader, TrainingDataEntry,
     chess::{color::Color, piecetype::PieceType},
 };
-use std::fs::{self, File};
+use std::fs;
 use std::io::{Read, Seek};
 use std::path::{Path, PathBuf};
 
-#[cfg(feature = "parquet")]
+#[cfg(feature = "polars")]
 pub mod parquet;
+#[cfg(feature = "polars")]
+mod targets;
+#[cfg(feature = "polars")]
+pub use targets::Targets;
 
 #[derive(Deserialize)]
 pub struct Config {
@@ -26,6 +30,7 @@ pub struct MaeConfig {
 #[derive(Deserialize)]
 struct Dataset {
     binpack: PathBuf,
+    parquet: PathBuf,
     sequences: usize,
 }
 
@@ -45,10 +50,35 @@ impl Config {
         &self.dataset.binpack
     }
 
-    pub fn for_each_sample(&self, visit: impl FnMut(Split, Sample)) -> Result<()> {
-        let path = &self.dataset.binpack;
-        let file = File::open(path).with_context(|| format!("opening {}", path.display()))?;
-        read_sequences(file, self.dataset.sequences, visit)
+    pub fn parquet(&self) -> &Path {
+        &self.dataset.parquet
+    }
+
+    #[cfg(feature = "polars")]
+    pub fn for_each_sample(
+        &self,
+        targets: &Targets,
+        mut visit: impl FnMut(Split, Sample),
+    ) -> Result<()> {
+        let filter = parquet::Filter {
+            sequences: 1..=self.dataset.sequences,
+            ..Default::default()
+        };
+        let available = filter.read_matching(
+            self.parquet(),
+            |family, n| targets.candidate(family, n),
+            |id, pos| {
+                if targets.matches(&pos.board) {
+                    visit(Split::for_sequence(id), pos.sample());
+                }
+            },
+        )?;
+        ensure!(
+            available >= self.dataset.sequences,
+            "expected {} sequences, found {available}",
+            self.dataset.sequences
+        );
+        Ok(())
     }
 }
 
@@ -129,17 +159,6 @@ impl From<TrainingDataEntry> for Position {
     }
 }
 
-fn read_sequences(
-    file: impl Read + Seek,
-    limit: usize,
-    mut visit: impl FnMut(Split, Sample),
-) -> Result<()> {
-    read_binpack(file, Some(limit), |id, pos| {
-        visit(Split::for_sequence(id), pos.sample())
-    })?;
-    Ok(())
-}
-
 pub fn read_binpack(
     file: impl Read + Seek,
     limit: Option<usize>,
@@ -192,6 +211,37 @@ impl Mae {
     }
 }
 
+/// The keys encode QRBN counts per side, larger numeric key first.
+pub fn family(material: u32, pieces: u32) -> &'static str {
+    match material {
+        0 => "pawns",
+        0x0001_0001 => "nvn",
+        0x0010_0001 => "bvn",
+        0x0010_0010 => "bvb",
+        0x0100_0100 => "rvr",
+        0x1000_1000 => "qvq",
+        _ => other_family(pieces),
+    }
+}
+
+fn other_family(pieces: u32) -> &'static str {
+    match pieces {
+        0..=8 => "other02-08",
+        9..=10 => "other09-10",
+        11..=12 => "other11-12",
+        13..=14 => "other13-14",
+        15..=16 => "other15-16",
+        17..=18 => "other17-18",
+        19..=20 => "other19-20",
+        21..=22 => "other21-22",
+        23..=24 => "other23-24",
+        25..=26 => "other25-26",
+        27..=28 => "other27-28",
+        29..=30 => "other29-30",
+        _ => "other31-32",
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -239,7 +289,10 @@ mod tests {
             }
         }
         let mut rows = Vec::new();
-        read_sequences(Cursor::new(bytes), 10, |split, s| rows.push((split, s))).unwrap();
+        read_binpack(Cursor::new(bytes), Some(10), |id, pos| {
+            rows.push((Split::for_sequence(id), pos.sample()))
+        })
+        .unwrap();
         assert_eq!(rows.len(), 20);
         for (i, pair) in rows.chunks_exact(2).enumerate() {
             let split = if i == 9 {

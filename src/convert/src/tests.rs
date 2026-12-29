@@ -101,6 +101,18 @@ fn resume_checks_source_and_completeness() -> Result<()> {
     fs::remove_dir_all(output.join("block=00000/family=bvn"))?;
     assert!(convert(&input, &output).is_err());
     assert!(Filter::default().read(&output, |_, _| {}).is_err());
+    // The missing BvN file is first in the index. Even schema inference
+    // must leave it alone when the scan only needs the BvK positions.
+    let mut replies = 0;
+    Filter {
+        material: Some(0x0010_0000),
+        ..Default::default()
+    }
+    .read(&output, |_, p| {
+        assert_eq!(p.score, 456);
+        replies += 1;
+    })?;
+    assert_eq!(replies, 11);
     bytes.pop();
     fs::write(&another, &bytes)?;
     assert!(convert(&another, &tmp.path().join("bad")).is_err());

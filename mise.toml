@@ -57,12 +57,12 @@ run = [
 ]
 
 [tasks.mae]
-description = "Measure clipped MAE on the Stockfish binpack"
-run = "cargo run --quiet --release --locked -p chess-mae"
+description = "Measure Parquet MAE [evaluators...]"
+run = "cargo run --quiet --release --locked -p chess-mae --"
 
 [tasks.train]
-description = "Fit evaluator weights on the Stockfish binpack and save improvements to config"
-run = "cargo run --quiet --release --locked -p chess-train"
+description = "Train on Parquet and save improved weights [evaluators...]"
+run = "cargo run --quiet --release --locked -p chess-train --"
 
 [tasks.convert]
 description = "Convert a binpack to Parquet [input.binpack [output-directory]]"

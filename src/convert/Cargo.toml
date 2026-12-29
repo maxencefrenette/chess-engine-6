@@ -6,12 +6,13 @@ publish = false
 
 [dependencies]
 anyhow = "1"
-chess-dataset = { path = "../dataset", features = ["parquet"] }
+chess-dataset = { path = "../dataset" }
 parquet.workspace = true
 rayon = "1"
 tempfile = "3"
 
 [dev-dependencies]
+chess-dataset = { path = "../dataset", features = ["polars"] }
 sfbinpack = "0.6.5"
 
 [lints]
