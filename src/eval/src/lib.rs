@@ -1,6 +1,7 @@
 //! Static evaluation in Stockfish internal units, from the side to move.
 
 mod hce;
+mod kpk;
 mod params;
 mod sample;
 #[cfg(feature = "training")]
@@ -34,13 +35,17 @@ pub struct EvalState {
 pub const BUCKETS: [&str; 4] = ["01-08", "09-16", "17-24", "25-32"];
 
 impl EvalBoard {
-    pub fn bucket(&self) -> usize {
-        match (self.white | self.black).count_ones() {
+    pub fn hce_bucket(&self) -> Option<usize> {
+        let count = (self.white | self.black).count_ones();
+        if count == 3 && kpk::matches(self) {
+            return None;
+        }
+        Some(match count {
             25.. => 3,
             17..=24 => 2,
             9..=16 => 1,
             0..=8 => 0,
-        }
+        })
     }
 }
 
@@ -71,7 +76,10 @@ pub trait Evaluator: Sync {
 
 impl EvalState {
     pub fn route(&self, board: &EvalBoard) -> &dyn Evaluator {
-        &self.buckets[board.bucket()]
+        match board.hce_bucket() {
+            Some(i) => &self.buckets[i],
+            None => &*kpk::KPK,
+        }
     }
 
     #[cfg(feature = "training")]

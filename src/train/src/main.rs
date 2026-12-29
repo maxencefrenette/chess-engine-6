@@ -6,12 +6,14 @@ fn main() -> Result<()> {
     let limit = chess_mae::limit_cp()?;
     let mut state = chess_init().clone();
     let mut buckets: [Vec<Sample>; BUCKETS.len()] = std::array::from_fn(|_| Vec::new());
-    let count = chess_mae::for_each_sample(|sample| {
-        buckets[sample.board.bucket()].push(sample);
+    let mut fixed_loss = 0;
+    let count = chess_mae::for_each_sample(|sample| match sample.board.hce_bucket() {
+        Some(i) => buckets[i].push(sample),
+        None => fixed_loss += sample.residual(&state, limit).unsigned_abs(),
     })?;
 
-    let mut initial = 0;
-    let mut final_loss = 0;
+    let mut initial = fixed_loss;
+    let mut final_loss = fixed_loss;
     for ((name, evaluator), samples) in state.instances().zip(buckets) {
         if samples.is_empty() {
             continue;
