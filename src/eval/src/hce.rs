@@ -118,10 +118,7 @@ impl Evaluator for Hce {
 
     #[cfg(feature = "training")]
     fn save(&self, path: &std::path::Path) -> anyhow::Result<()> {
-        let temp = path.with_extension("toml.tmp");
-        std::fs::write(&temp, toml::to_string(&self.weights)?)?;
-        std::fs::rename(temp, path)?;
-        Ok(())
+        crate::train::save(path, &self.weights)
     }
 
     fn eval(&self, b: &EvalBoard, white_to_move: bool) -> i32 {

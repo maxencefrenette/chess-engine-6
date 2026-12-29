@@ -4,6 +4,7 @@ mod hce;
 mod kpk;
 mod params;
 mod pawns;
+mod rooks;
 mod sample;
 #[cfg(feature = "training")]
 mod train;
@@ -31,23 +32,39 @@ pub struct EvalBoard {
 pub struct EvalState {
     buckets: [Hce; 4],
     pawns: pawns::Pawns,
+    rooks: rooks::Rooks,
 }
 
 /// cbindgen:ignore
-pub const BUCKETS: [&str; 5] = ["hce/01-08", "hce/09-16", "hce/17-24", "hce/25-32", "pawns"];
+pub const BUCKETS: [&str; 6] = [
+    "hce/01-08",
+    "hce/09-16",
+    "hce/17-24",
+    "hce/25-32",
+    "pawns",
+    "rooks",
+];
 const PAWNS: usize = 4;
+const ROOKS: usize = 5;
 
 impl EvalBoard {
     pub fn training_bucket(&self) -> Option<usize> {
         let count = (self.white | self.black).count_ones();
-        if self.pawns | self.kings == self.white | self.black
+        if self.queens | self.knights | self.bishops == 0
             && self.pawns != 0
             && self.pawns & 0xff00_0000_0000_00ff == 0
             && (self.white & self.kings).count_ones() == 1
             && (self.black & self.kings).count_ones() == 1
         {
-            // A lone pawn goes to the exact, non-trainable KPvK bitbase.
-            return (count > 3).then_some(PAWNS);
+            if (self.white & self.rooks).count_ones() == 1
+                && (self.black & self.rooks).count_ones() == 1
+            {
+                return Some(ROOKS);
+            }
+            if self.rooks == 0 {
+                // A lone pawn goes to the exact, non-trainable KPvK bitbase.
+                return (count > 3).then_some(PAWNS);
+            }
         }
         Some(match count {
             25.. => 3,
@@ -87,6 +104,7 @@ impl EvalState {
     pub fn route(&self, board: &EvalBoard) -> &dyn Evaluator {
         match board.training_bucket() {
             Some(PAWNS) => &self.pawns,
+            Some(ROOKS) => &self.rooks,
             Some(i) => &self.buckets[i],
             None => &*kpk::KPK,
         }
@@ -98,7 +116,7 @@ impl EvalState {
             self.buckets
                 .iter_mut()
                 .map(|h| h as &mut dyn Evaluator)
-                .chain(std::iter::once(&mut self.pawns as &mut dyn Evaluator)),
+                .chain([&mut self.pawns as &mut dyn Evaluator, &mut self.rooks]),
         )
     }
 }

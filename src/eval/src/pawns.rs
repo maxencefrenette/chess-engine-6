@@ -19,7 +19,7 @@ pub(super) struct Pawns {
     wins_alone: i32,
 }
 
-fn pawn_attacks(pawns: u64) -> u64 {
+pub(super) fn pawn_attacks(pawns: u64) -> u64 {
     ((pawns & !0x0101_0101_0101_0101) << 7) | ((pawns & !0x8080_8080_8080_8080) << 9)
 }
 
@@ -28,8 +28,8 @@ struct Side {
     promotion: u32,
 }
 
-impl Pawns {
-    #[cfg(feature = "training")]
+#[cfg(feature = "training")]
+impl crate::train::Tunable for Pawns {
     fn coordinates(&mut self) -> impl Iterator<Item = &mut i32> {
         [
             &mut self.tempo,
@@ -46,6 +46,9 @@ impl Pawns {
         .into_iter()
         .chain(&mut self.passed)
     }
+}
+
+impl Pawns {
     fn side(&self, b: &EvalBoard, white: bool, to_move: bool) -> Side {
         let relative = |mask: u64| if white { mask } else { mask.swap_bytes() };
         let own = if white { b.white } else { b.black };
@@ -113,21 +116,7 @@ impl Evaluator for Pawns {
 
     #[cfg(feature = "training")]
     fn train(&mut self, samples: &[crate::Sample], limit: i32) -> anyhow::Result<()> {
-        let mut best = crate::total_error(self, samples, limit);
-        for step in [128, 64, 32, 16, 8, 4, 2, 1] {
-            for i in 0..self.coordinates().count() {
-                let start = *self;
-                for delta in [-step, step] {
-                    let mut candidate = start;
-                    *candidate.coordinates().nth(i).unwrap() += delta;
-                    let loss = crate::total_error(&candidate, samples, limit);
-                    if loss < best {
-                        best = loss;
-                        *self = candidate;
-                    }
-                }
-            }
-        }
+        crate::train::tune(self, samples, limit);
         Ok(())
     }
 
@@ -139,10 +128,7 @@ impl Evaluator for Pawns {
 
     #[cfg(feature = "training")]
     fn save(&self, path: &std::path::Path) -> anyhow::Result<()> {
-        let temp = path.with_extension("toml.tmp");
-        std::fs::write(&temp, toml::to_string(self)?)?;
-        std::fs::rename(temp, path)?;
-        Ok(())
+        crate::train::save(path, self)
     }
 }
 

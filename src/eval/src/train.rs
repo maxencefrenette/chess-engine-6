@@ -130,6 +130,36 @@ impl Hce {
     }
 }
 
+pub(super) fn save(path: &std::path::Path, weights: &impl serde::Serialize) -> Result<()> {
+    let temp = path.with_extension("toml.tmp");
+    std::fs::write(&temp, toml::to_string(weights)?)?;
+    std::fs::rename(temp, path)?;
+    Ok(())
+}
+
+pub(super) trait Tunable: crate::Evaluator + Copy {
+    fn coordinates(&mut self) -> impl Iterator<Item = &mut i32>;
+}
+
+// Coordinate descent directly on clipped MAE for the small endgame models.
+pub(super) fn tune(weights: &mut impl Tunable, samples: &[Sample], limit: i32) {
+    let mut best = crate::total_error(weights, samples, limit);
+    for step in [128, 64, 32, 16, 8, 4, 2, 1] {
+        for i in 0..weights.coordinates().count() {
+            let start = *weights;
+            for delta in [-step, step] {
+                let mut candidate = start;
+                *candidate.coordinates().nth(i).unwrap() += delta;
+                let loss = crate::total_error(&candidate, samples, limit);
+                if loss < best {
+                    best = loss;
+                    *weights = candidate;
+                }
+            }
+        }
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use crate::{Evaluator, Sample, params, total_error};

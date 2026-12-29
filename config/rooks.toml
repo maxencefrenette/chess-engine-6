@@ -1,0 +1,12 @@
+tempo = 10
+pawn = 415
+lone_pawn = [20, 16, 39, 38, 36, 1016]
+mobility = 9
+seventh = -26
+king_activity = 14
+passed = [-42, 64, 114, 292, 426, 635]
+support = -64
+rear_attack = 171
+blocked = 181
+capture_pawn = 221
+capture_rook = 1046
