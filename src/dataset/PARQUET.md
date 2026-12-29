@@ -68,16 +68,13 @@ predicate into Hive partition pruning and uses Parquet statistics for row
 groups. It streams batches of just the evaluator columns.
 
 ```rust
-use chess_dataset::{Split, parquet::Filter};
+use chess_dataset::{Split, parquet};
+use polars::prelude::{col, lit};
 use std::path::Path;
 
-let filter = Filter {
-    material: Some(0x0010_0001),
-    sequences: 1..=1_000_000,
-    ..Filter::default()
-};
+let bvn = col("family").eq(lit("bvn")).and(col("piece_count").gt_eq(lit(5)));
 let mut validation = 0;
-filter.read(Path::new("data/positions"), |id, _position| {
+parquet::read(Path::new("data/positions"), 1_000_000, bvn, |id, _position| {
     if Split::for_sequence(id) == Split::Validation {
         validation += 1;
     }

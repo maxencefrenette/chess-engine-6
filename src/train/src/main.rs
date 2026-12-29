@@ -1,61 +1,77 @@
 use anyhow::{Context, Result};
-use chess_dataset::{Config, Mae, Split, Targets};
-use chess_eval::{BUCKETS, Sample, chess_init, total_error};
-use std::path::Path;
+use chess_dataset::{Config, Mae, Split, Targets, Task};
+use chess_eval::{EvaluatorId, Sample, chess_init, total_error};
+use std::{collections::HashMap, path::Path};
+
+#[derive(Default)]
+struct Samples {
+    training: Vec<Sample>,
+    validation: Vec<Sample>,
+}
 
 fn main() -> Result<()> {
-    let Some(targets) = Targets::from_args("train")? else {
+    let Some(targets) = Targets::from_args(Task::Train)? else {
         return Ok(());
     };
     let config = Config::load()?;
     let limit = config.mae.limit_cp;
     let mut state = chess_init().clone();
-    let mut buckets: [Vec<Sample>; BUCKETS.len()] = std::array::from_fn(|_| Vec::new());
-    let mut validation = Vec::new();
+    let mut buckets = HashMap::<EvaluatorId, Samples>::new();
     let mut training = Mae::default();
-    let mut final_loss = 0;
-    config.for_each_sample(&targets, |split, sample| match split {
-        Split::Validation => validation.push(sample),
-        Split::Training => match sample.board.training_bucket() {
-            Some(i) => buckets[i].push(sample),
-            None => {
-                let error = sample.residual(&state, limit).unsigned_abs();
-                training.add(1, error);
-                final_loss += error;
+    let mut validation = Mae::default();
+    config.for_each_sample(&targets, |id, split, sample| {
+        if matches!(id, EvaluatorId::Draw | EvaluatorId::Kpk) {
+            let error = sample.residual(state.evaluator(id), limit).unsigned_abs();
+            match split {
+                Split::Training => training.add(1, error, Some(error)),
+                Split::Validation => validation.add(1, error, Some(error)),
             }
-        },
-    })?;
-
-    let mut held_out = Mae::default();
-    held_out.add(validation.len(), total_error(&state, &validation, limit));
-    for ((name, evaluator), samples) in state.instances().zip(buckets) {
-        if samples.is_empty() {
-            continue;
+            return;
         }
+        let samples = buckets.entry(id).or_default();
+        match split {
+            Split::Training => samples.training.push(sample),
+            Split::Validation => samples.validation.push(sample),
+        }
+    })?;
+    for (id, evaluator) in state.instances() {
+        let Some(samples) = buckets.remove(&id) else {
+            continue;
+        };
+        let name = id.name();
         let path = Path::new("config").join(format!("{name}.toml"));
         evaluator
             .load(&path)
             .with_context(|| format!("reading {}", path.display()))?;
-        let before = total_error(evaluator, &samples, limit);
-        evaluator.train(&samples, limit)?;
-        let after = total_error(evaluator, &samples, limit);
-        if after < before {
+        let held_out = total_error(evaluator, &samples.validation, limit);
+        let mut final_validation = held_out;
+        let n = samples.training.len();
+        if n == 0 {
+            validation.add(samples.validation.len(), held_out, Some(held_out));
+            continue;
+        }
+        let loss = evaluator.train(&samples.training, limit)?;
+        training.add(n, loss.before, Some(loss.after));
+        if loss.after < loss.before {
             evaluator
                 .save(&path)
                 .with_context(|| format!("saving {}", path.display()))?;
+            final_validation = total_error(evaluator, &samples.validation, limit);
         }
-        let n = samples.len();
+        validation.add(samples.validation.len(), held_out, Some(final_validation));
         println!(
             "{name} ({n} positions): {:.3} -> {:.3} cp  {}",
-            before as f64 / n as f64,
-            after as f64 / n as f64,
-            if after < before { "saved" } else { "unchanged" }
+            loss.before as f64 / n as f64,
+            loss.after as f64 / n as f64,
+            if loss.after < loss.before {
+                "saved"
+            } else {
+                "unchanged"
+            }
         );
-        training.add(n, before);
-        final_loss += after;
     }
     println!("MAE (±{limit} cp)");
-    training.report("Training", Some(final_loss));
-    held_out.report("Validation", Some(total_error(&state, &validation, limit)));
+    training.report("Training");
+    validation.report("Validation");
     Ok(())
 }

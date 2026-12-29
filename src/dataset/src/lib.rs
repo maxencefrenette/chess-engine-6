@@ -1,86 +1,14 @@
-use anyhow::{Context, Result, ensure};
 use chess_eval::{EvalBoard, Sample};
-use serde::Deserialize;
-use sfbinpack::{
-    CompressedTrainingDataEntryReader, TrainingDataEntry,
-    chess::{color::Color, piecetype::PieceType},
-};
-use std::fs;
-use std::io::{Read, Seek};
-use std::path::{Path, PathBuf};
 
 #[cfg(feature = "polars")]
 pub mod parquet;
 #[cfg(feature = "polars")]
 mod targets;
 #[cfg(feature = "polars")]
-pub use targets::Targets;
+pub use targets::{Targets, Task};
 
-#[derive(Deserialize)]
-pub struct Config {
-    pub mae: MaeConfig,
-    dataset: Dataset,
-}
-
-#[derive(Deserialize)]
-pub struct MaeConfig {
-    pub limit_cp: i32,
-}
-
-#[derive(Deserialize)]
-struct Dataset {
-    binpack: PathBuf,
-    parquet: PathBuf,
-    sequences: usize,
-}
-
-impl Config {
-    pub fn load() -> Result<Self> {
-        let text = fs::read_to_string("config/eval.toml").context("reading config/eval.toml")?;
-        let config: Self = toml::from_str(&text).context("invalid config/eval.toml")?;
-        ensure!(config.mae.limit_cp > 0, "mae.limit_cp must be positive");
-        ensure!(
-            config.dataset.sequences > 0,
-            "dataset.sequences must be positive"
-        );
-        Ok(config)
-    }
-
-    pub fn binpack(&self) -> &Path {
-        &self.dataset.binpack
-    }
-
-    pub fn parquet(&self) -> &Path {
-        &self.dataset.parquet
-    }
-
-    #[cfg(feature = "polars")]
-    pub fn for_each_sample(
-        &self,
-        targets: &Targets,
-        mut visit: impl FnMut(Split, Sample),
-    ) -> Result<()> {
-        let filter = parquet::Filter {
-            sequences: 1..=self.dataset.sequences,
-            ..Default::default()
-        };
-        let available = filter.read_matching(
-            self.parquet(),
-            |family, n| targets.candidate(family, n),
-            |id, pos| {
-                if targets.matches(&pos.board) {
-                    visit(Split::for_sequence(id), pos.sample());
-                }
-            },
-        )?;
-        ensure!(
-            available >= self.dataset.sequences,
-            "expected {} sequences, found {available}",
-            self.dataset.sequences
-        );
-        Ok(())
-    }
-}
+#[cfg(feature = "polars")]
+pub use parquet::Config;
 
 // Stockfish 19 UCIEngine::to_cp and win_rate_params in vendor/Stockfish/src/uci.cpp.
 fn units_per_pawn(b: &EvalBoard) -> f64 {
@@ -138,73 +66,34 @@ impl Position {
     }
 }
 
-impl From<TrainingDataEntry> for Position {
-    fn from(entry: TrainingDataEntry) -> Self {
-        let pos = entry.pos;
-        let board = EvalBoard {
-            white: pos.pieces_bb(Color::White).bits(),
-            black: pos.pieces_bb(Color::Black).bits(),
-            pawns: pos.pieces_bb_type(PieceType::Pawn).bits(),
-            knights: pos.pieces_bb_type(PieceType::Knight).bits(),
-            bishops: pos.pieces_bb_type(PieceType::Bishop).bits(),
-            rooks: pos.pieces_bb_type(PieceType::Rook).bits(),
-            queens: pos.pieces_bb_type(PieceType::Queen).bits(),
-            kings: pos.pieces_bb_type(PieceType::King).bits(),
-        };
-        Self {
-            board,
-            white_to_move: pos.side_to_move() == Color::White,
-            score: entry.score,
-        }
-    }
-}
-
-pub fn read_binpack(
-    file: impl Read + Seek,
-    limit: Option<usize>,
-    mut visit: impl FnMut(usize, Position),
-) -> Result<usize> {
-    let mut reader = CompressedTrainingDataEntryReader::new(file)?;
-    let mut sequence = 0usize;
-    // Binpacks have no game IDs. Keep each stem and all its continuations together.
-    while reader.has_next() {
-        if !reader.is_next_entry_continuation() {
-            if Some(sequence) == limit {
-                break;
-            }
-            sequence += 1;
-        }
-        visit(sequence, reader.next().into());
-    }
-    if let Some(limit) = limit {
-        ensure!(
-            sequence == limit,
-            "expected {limit} sequences, found {sequence}"
-        );
-    }
-    Ok(sequence)
-}
-
 #[derive(Default)]
 pub struct Mae {
     count: usize,
-    error: u64,
+    before: u64,
+    after: Option<u64>,
 }
 
 impl Mae {
-    pub fn add(&mut self, count: usize, error: u64) {
+    pub fn add(&mut self, count: usize, before: u64, after: Option<u64>) {
         self.count += count;
-        self.error += error;
+        self.before += before;
+        if let Some(after) = after {
+            *self.after.get_or_insert(0) += after;
+        }
     }
 
-    pub fn report(&self, name: &str, after: Option<u64>) {
+    pub fn report(&self, name: &str) {
         if self.count == 0 {
             println!("{name} (0 positions): n/a");
             return;
         }
         let mean = |error: u64| error as f64 / self.count as f64;
-        print!("{name} ({} positions): {:.3}", self.count, mean(self.error));
-        if let Some(error) = after {
+        print!(
+            "{name} ({} positions): {:.3}",
+            self.count,
+            mean(self.before)
+        );
+        if let Some(error) = self.after {
             print!(" -> {:.3}", mean(error));
         }
         println!(" cp");
@@ -239,76 +128,5 @@ fn other_family(pieces: u32) -> &'static str {
         27..=28 => "other27-28",
         29..=30 => "other29-30",
         _ => "other31-32",
-    }
-}
-
-#[cfg(test)]
-mod tests {
-    use super::*;
-    use sfbinpack::{
-        CompressedTrainingDataEntryWriter,
-        chess::{
-            coords::Square,
-            r#move::{Move, MoveType},
-            piece::Piece,
-            position::Position,
-        },
-    };
-    use std::io::Cursor;
-
-    #[test]
-    fn split_and_limit_use_complete_sequences() {
-        let normal = |from, to| {
-            Move::new(
-                Square::from_string(from).unwrap(),
-                Square::from_string(to).unwrap(),
-                MoveType::Normal,
-                Piece::NONE,
-            )
-        };
-        let first = TrainingDataEntry {
-            pos: Position::new(),
-            mv: normal("e2", "e4"),
-            score: 300,
-            ply: 0,
-            result: 0,
-        };
-        let reply = TrainingDataEntry {
-            pos: first.pos.after_move(first.mv),
-            mv: normal("e7", "e5"),
-            score: -300,
-            ply: 1,
-            result: 0,
-        };
-        let mut bytes = Vec::new();
-        {
-            let mut writer = CompressedTrainingDataEntryWriter::new(&mut bytes).unwrap();
-            for _ in 0..11 {
-                writer.write_entry(&first).unwrap();
-                writer.write_entry(&reply).unwrap();
-            }
-        }
-        let mut rows = Vec::new();
-        read_binpack(Cursor::new(bytes), Some(10), |id, pos| {
-            rows.push((Split::for_sequence(id), pos.sample()))
-        })
-        .unwrap();
-        assert_eq!(rows.len(), 20);
-        for (i, pair) in rows.chunks_exact(2).enumerate() {
-            let split = if i == 9 {
-                Split::Validation
-            } else {
-                Split::Training
-            };
-            let [(a, white), (b, black)] = pair else {
-                unreachable!()
-            };
-            assert_eq!((*a, *b), (split, split));
-            assert!(white.white_to_move && !black.white_to_move);
-            assert_eq!(white.board.white, 0xffff);
-            assert_eq!(black.board.pawns, 0x00ff_0000_1000_ef00);
-            assert!(white.search_cp > 0);
-            assert_eq!(black.search_cp, -white.search_cp);
-        }
     }
 }

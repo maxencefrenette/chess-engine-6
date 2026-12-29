@@ -380,10 +380,14 @@ version = "0.1.0"
 dependencies = [
  "anyhow",
  "chess-dataset",
+ "chess-eval",
  "parquet",
+ "polars",
  "rayon",
+ "serde",
  "sfbinpack",
  "tempfile",
+ "toml",
 ]
 
 [[package]]
@@ -394,7 +398,6 @@ dependencies = [
  "chess-eval",
  "polars",
  "serde",
- "sfbinpack",
  "toml",
 ]
 

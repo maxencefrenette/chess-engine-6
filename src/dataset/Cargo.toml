@@ -8,7 +8,6 @@ publish = false
 polars = { optional = true, version = "0.55.2", default-features = false, features = ["lazy", "parquet", "dtype-i16", "async"] }
 anyhow = "1"
 chess-eval = { path = "../eval", features = ["scoring"] }
-sfbinpack = "0.6.5"
 serde = { version = "1", features = ["derive"] }
 toml = { version = "0.9", default-features = false, features = ["parse", "serde"] }
 

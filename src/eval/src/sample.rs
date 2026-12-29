@@ -33,7 +33,7 @@ impl Sample {
         }
     }
 
-    pub fn residual(&self, evaluator: &dyn Evaluator, limit: i32) -> i64 {
+    pub fn residual(&self, evaluator: &(impl Evaluator + ?Sized), limit: i32) -> i64 {
         self.residual_from_score(evaluator.eval(&self.board, self.white_to_move), limit)
     }
 
@@ -47,7 +47,7 @@ fn to_cp(score: i32, units_per_pawn: f64) -> i32 {
     (100.0 * f64::from(score) / units_per_pawn).round() as i32
 }
 
-pub fn total_error(evaluator: &dyn Evaluator, samples: &[Sample], limit: i32) -> u64 {
+pub fn total_error(evaluator: &(impl Evaluator + ?Sized), samples: &[Sample], limit: i32) -> u64 {
     samples
         .iter()
         .map(|s| s.residual(evaluator, limit).unsigned_abs())

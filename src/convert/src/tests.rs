@@ -1,5 +1,6 @@
 use super::*;
-use chess_dataset::{Split, parquet::Filter};
+use chess_dataset::{Split, parquet::read};
+use polars::prelude::{col, lit};
 use sfbinpack::{
     CompressedTrainingDataEntryWriter, TrainingDataEntry,
     chess::{
@@ -52,7 +53,7 @@ fn capture_crosses_families_without_changing_sequence_or_split() -> Result<()> {
     convert(&input, &output)?;
     assert_eq!(fs::read(&input)?, bytes);
     let mut occurrences = [0; 11];
-    Filter::default().read(&output, |id, p| {
+    read(&output, 11, lit(true), |id, p| {
         let b = p.board;
         assert_eq!(b.kings, 1 << 63 | 1);
         assert_eq!(b.pawns, 1 << 16);
@@ -66,15 +67,26 @@ fn capture_crosses_families_without_changing_sequence_or_split() -> Result<()> {
         occurrences[id - 1] += 1;
     })?;
     assert_eq!(occurrences, [2; 11]);
-    let mut matches = vec![];
-    Filter {
-        material: Some(0x0010_0001),
-        pieces: 5..=5,
-        sequences: 9..=10,
-    }
-    .read(&output, |id, p| {
-        matches.push((id, Split::for_sequence(id), p.score));
+    let mut rows = 0;
+    read(&output, 10, lit(true), |id, p| {
+        assert!(id <= 10);
+        let sample = p.sample();
+        assert_eq!(sample.search_cp > 0, !sample.white_to_move);
+        rows += 1;
     })?;
+    assert_eq!(rows, 20);
+    assert!(read(&output, 12, lit(true), |_, _| {}).is_err());
+    let mut matches = vec![];
+    read(
+        &output,
+        10,
+        col("family")
+            .eq(lit("bvn"))
+            .and(col("sequence_id").gt_eq(lit(9i64))),
+        |id, p| {
+            matches.push((id, Split::for_sequence(id), p.score));
+        },
+    )?;
     assert_eq!(
         matches,
         [(9, Split::Training, -123), (10, Split::Validation, -123)]
@@ -100,15 +112,11 @@ fn resume_checks_source_and_completeness() -> Result<()> {
     assert!(convert(&another, &output).is_err());
     fs::remove_dir_all(output.join("block=00000/family=bvn"))?;
     assert!(convert(&input, &output).is_err());
-    assert!(Filter::default().read(&output, |_, _| {}).is_err());
+    assert!(read(&output, 11, lit(true), |_, _| {}).is_err());
     // The missing BvN file is first in the index. Even schema inference
     // must leave it alone when the scan only needs the BvK positions.
     let mut replies = 0;
-    Filter {
-        material: Some(0x0010_0000),
-        ..Default::default()
-    }
-    .read(&output, |_, p| {
+    read(&output, 11, col("family").eq(lit("other02-08")), |_, p| {
         assert_eq!(p.score, 456);
         replies += 1;
     })?;

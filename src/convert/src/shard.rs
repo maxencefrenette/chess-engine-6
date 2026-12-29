@@ -1,5 +1,11 @@
 use anyhow::Result;
-use chess_dataset::{Position, read_binpack};
+use chess_dataset::Position;
+use chess_eval::EvalBoard;
+use sfbinpack::{
+    CompressedTrainingDataEntryReader, TrainingDataEntry,
+    chess::{color::Color, piecetype::PieceType},
+};
+
 use parquet::{
     basic::{Compression, Encoding, ZstdLevel},
     data_type::{BoolType, Int32Type, Int64Type},
@@ -32,23 +38,49 @@ pub struct Shard {
     rows: usize,
 }
 
+fn position(entry: TrainingDataEntry) -> Position {
+    let pos = entry.pos;
+    let board = EvalBoard {
+        white: pos.pieces_bb(Color::White).bits(),
+        black: pos.pieces_bb(Color::Black).bits(),
+        pawns: pos.pieces_bb_type(PieceType::Pawn).bits(),
+        knights: pos.pieces_bb_type(PieceType::Knight).bits(),
+        bishops: pos.pieces_bb_type(PieceType::Bishop).bits(),
+        rooks: pos.pieces_bb_type(PieceType::Rook).bits(),
+        queens: pos.pieces_bb_type(PieceType::Queen).bits(),
+        kings: pos.pieces_bb_type(PieceType::King).bits(),
+    };
+    Position {
+        board,
+        white_to_move: pos.side_to_move() == Color::White,
+        score: entry.score,
+    }
+}
+
 impl Shard {
     pub fn decode(bytes: Vec<u8>) -> Result<Self> {
         let mut groups = BTreeMap::new();
 
         let mut rows = 0;
-        let sequences = read_binpack(Cursor::new(bytes), None, |sequence, position| {
+        let mut reader = CompressedTrainingDataEntryReader::new(Cursor::new(bytes))?;
+        let mut sequences = 0;
+        // Count whole stems. All continuations retain their stem's ID.
+        while reader.has_next() {
+            if !reader.is_next_entry_continuation() {
+                sequences += 1;
+            }
+            let position = position(reader.next());
             let material = position.material();
             let pieces = (position.board.white | position.board.black).count_ones();
             let key = (material, pieces);
             groups.entry(key).or_insert_with(Vec::new).push(Row {
                 position,
-                sequence,
+                sequence: sequences,
                 material,
                 pieces,
             });
             rows += 1;
-        })?;
+        }
         Ok(Self {
             groups,
             sequences,

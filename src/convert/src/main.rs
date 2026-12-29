@@ -143,6 +143,16 @@ fn resume(path: &Path, stamp: &str) -> Result<(usize, usize)> {
     Ok((n, count))
 }
 
+#[derive(serde::Deserialize)]
+struct Config {
+    dataset: Paths,
+}
+#[derive(serde::Deserialize)]
+struct Paths {
+    binpack: PathBuf,
+    parquet: PathBuf,
+}
+
 fn main() -> Result<()> {
     const USAGE: &str = "usage: chess-convert [input.binpack [output-directory]]";
     let mut args = std::env::args_os().skip(1).map(PathBuf::from);
@@ -159,8 +169,8 @@ fn main() -> Result<()> {
                 .unwrap_or_else(|| PathBuf::from("data/positions")),
         ),
         None => {
-            let config = chess_dataset::Config::load()?;
-            (config.binpack().to_owned(), config.parquet().to_owned())
+            let config: Config = toml::from_str(&fs::read_to_string("config/eval.toml")?)?;
+            (config.dataset.binpack, config.dataset.parquet)
         }
     };
     ensure!(args.next().is_none(), "{USAGE}");

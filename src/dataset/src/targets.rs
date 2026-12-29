@@ -1,157 +1,140 @@
-use anyhow::{Result, ensure};
-use chess_eval::{BUCKETS, EvalBoard};
+use anyhow::{Context, Result};
+use chess_eval::EvaluatorId;
+use polars::prelude::{Expr, col, lit};
 
-/// Empty selects every evaluator, including the exact endgames.
+pub enum Task {
+    Train,
+    Mae,
+}
+
 #[derive(Default)]
-pub struct Targets(Vec<String>);
+pub struct Targets(Vec<EvaluatorId>);
 
 impl Targets {
-    pub fn from_args(task: &str) -> Result<Option<Self>> {
-        let names: Vec<_> = std::env::args().skip(1).collect();
-        let exact = if task == "mae" {
-            &["draw", "kpk"][..]
-        } else {
-            &[]
-        };
-        if names == ["--list"] || names == ["--help"] || names == ["-h"] {
-            println!("mise run {task} [evaluators...]");
-            for name in BUCKETS.iter().chain(exact) {
-                println!("{name}");
-            }
-            return Ok(None);
+    pub fn from_args(task: Task) -> Result<Option<Self>> {
+        let mut available: Vec<_> = EvaluatorId::trainable().collect();
+        if matches!(task, Task::Mae) {
+            available.extend([EvaluatorId::Draw, EvaluatorId::Kpk]);
         }
-        for name in &names {
-            ensure!(
-                BUCKETS.contains(&name.as_str()) || exact.contains(&name.as_str()),
-                "Unknown {task} evaluator '{name}'. Run mise run {task} -- --list"
+        let mut selected = Vec::new();
+        for name in std::env::args().skip(1) {
+            if matches!(name.as_str(), "--list" | "--help" | "-h") {
+                for id in available {
+                    println!("{}", id.name());
+                }
+                return Ok(None);
+            }
+            let id = available
+                .iter()
+                .find(|id| id.name() == name)
+                .with_context(|| {
+                    format!("Unknown evaluator '{name}'. Use --list to see available evaluators")
+                })?;
+            if !selected.contains(id) {
+                selected.push(*id);
+            }
+        }
+        if !selected.is_empty() {
+            println!(
+                "Evaluators: {}",
+                selected
+                    .iter()
+                    .map(|id| id.name())
+                    .collect::<Vec<_>>()
+                    .join(", ")
             );
         }
-        if !names.is_empty() {
-            println!("Evaluators: {}", names.join(", "));
-        }
-        Ok(Some(Self(names)))
+        Ok(Some(Self(selected)))
     }
 
-    pub(super) fn matches(&self, board: &EvalBoard) -> bool {
-        if self.0.is_empty() {
-            return true;
-        }
-        let name = match board.training_bucket() {
-            Some(i) => BUCKETS[i],
-            None if board.pawns == 0 => "draw",
-            None => "kpk",
-        };
-        self.0.iter().any(|target| target == name)
+    pub(super) fn matches(&self, id: EvaluatorId) -> bool {
+        self.0.is_empty() || self.0.contains(&id)
     }
 
-    pub(super) fn candidate(&self, family: &str, n: u32) -> bool {
-        self.0.is_empty() || self.0.iter().any(|target| candidate(target, family, n))
+    pub(super) fn predicate(&self) -> Expr {
+        self.0
+            .iter()
+            .copied()
+            .map(candidate)
+            .reduce(Expr::or)
+            .unwrap_or_else(|| lit(true))
     }
 }
 
-// Conservative file and row-group pruning. The engine still routes each row.
-// In particular the dedicated material files can also contain pawnless endings.
-fn candidate(name: &str, family: &str, n: u32) -> bool {
-    let other = family.starts_with("other");
-    match name {
-        "kpk" => family == "pawns" && n == 3,
-        "draw" => match family {
-            "pawns" => n == 2,
-            "bvb" => n == 4,
-            _ => other && (3..=20).contains(&n),
-        },
-        "pawns" => family == "pawns" && n >= 4,
-        "rooks" => family == "rvr" && n >= 5,
-        "bvb-same" | "bvb-opposite" => family == "bvb" && n >= 5,
-        "bvn" | "nvn" => family == name && n >= 5,
-        "opening" => other && n >= 25,
-        name if name.starts_with("endgame/") => {
-            n <= 8
-                && (other
-                    || match family {
-                        "bvb" | "bvn" | "nvn" | "rvr" => {
-                            n == 4 && name == "endgame/equal-gap0-3-0p"
-                        }
-                        "qvq" => match name {
-                            "endgame/equal-gap0-3-0p" => n == 4,
-                            "endgame/equal-gap0-3-2p" => n == 6,
-                            "endgame/equal-gap0-3-3pplus" => n == 8,
-                            "endgame/unequal-gap0-1-3pluspq" => n == 5 || n == 7,
-                            "endgame/unequal-gap2plus-rookless-2p" => n == 6,
-                            "endgame/unequal-gap2plus-rookless-3pplus" => n >= 7,
-                            _ => false,
-                        },
-                        _ => false,
-                    })
-        }
-        _ => {
-            (other || (family == "qvq" && n <= 20))
-                && match name {
-                    "hce/09-10-gap0-1" => (9..=10).contains(&n),
-                    "hce/11-12-gap0-1" => (11..=12).contains(&n),
-                    "hce/13-14-gap0-1" => (13..=14).contains(&n),
-                    "hce/15-16-gap0-1" => (15..=16).contains(&n),
-                    "hce/09-16-gap2plus-even" => (9..=16).contains(&n) && n.is_multiple_of(2),
-                    "hce/09-16-gap2plus-odd" => (9..=16).contains(&n) && !n.is_multiple_of(2),
-                    "hce/17-18-gap0-1" => (17..=18).contains(&n),
-                    "hce/19-20-gap0-1" => (19..=20).contains(&n),
-                    "hce/21-22-gap0-1" => (21..=22).contains(&n),
-                    "hce/23-24-gap0-1" => (23..=24).contains(&n),
-                    "hce/17-20-gap2plus" => (17..=20).contains(&n),
-                    "hce/21-24-gap2plus" => (21..=24).contains(&n),
-                    "hce/17-24-gap0-1-flanks" => (17..=24).contains(&n),
-                    "hce/25-32-unequal-material" | "hce/25-32-equal-material" => n >= 25,
-                    _ => true,
-                }
-        }
-    }
+// Only prune impossible partitions. The orchestrator decides which rows belong
+// to each evaluator, including pawnless endings in the dedicated families.
+fn candidate(id: EvaluatorId) -> Expr {
+    use EvaluatorId::*;
+    let (lo, hi) = id.piece_range();
+    let family = |label: &'static str| col("family").eq(lit(label));
+    // The zero-padded otherNN-NN labels sort in piece-count order.
+    let other = || {
+        col("family")
+            .gt_eq(lit(super::other_family(lo)))
+            .and(col("family").lt_eq(lit(super::other_family(hi))))
+    };
+    let files = match id {
+        Pawns | Kpk => family("pawns"),
+        Rooks => family("rvr"),
+        BvbSame | BvbOpposite => family("bvb"),
+        Bvn => family("bvn"),
+        Nvn => family("nvn"),
+        Opening => other(),
+        Hce(_) if lo <= 20 => other().or(family("qvq")),
+        Hce(_) => other(),
+        Endgame(_) => other()
+            .or(family("qvq"))
+            .or(family("bvb"))
+            .or(family("nvn"))
+            .or(family("bvn"))
+            .or(family("rvr")),
+        Draw => other().or(family("pawns")).or(family("bvb")),
+    };
+    files
+        .and(col("piece_count").gt_eq(lit(lo as i32)))
+        .and(col("piece_count").lt_eq(lit(hi as i32)))
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::family;
+    use polars::prelude::*;
 
     #[test]
-    fn every_trainable_evaluator_has_candidate_files() {
-        for name in BUCKETS {
-            assert!(
-                (2..=32).any(|n| [
-                    0,
-                    0x0001_0001,
-                    0x0010_0001,
-                    0x0010_0010,
-                    0x0100_0100,
-                    0x1000_1000,
-                    0x1222_1222
-                ]
-                .into_iter()
-                .any(|key| candidate(name, family(key, n), n))),
-                "{name}"
-            );
-        }
+    fn shared_partition_still_selects_exact_evaluator() {
+        let targets = Targets(vec![EvaluatorId::BvbSame]);
+        assert!(targets.matches(EvaluatorId::BvbSame));
+        assert!(!targets.matches(EvaluatorId::BvbOpposite));
+        let rows = df!("family"=>["bvb","bvb","bvn"],"piece_count"=>[4,5,5]).unwrap();
+        let selected = rows.lazy().filter(targets.predicate()).collect().unwrap();
+        assert_eq!(selected.height(), 1);
+        assert_eq!(
+            selected
+                .column("piece_count")
+                .unwrap()
+                .i32()
+                .unwrap()
+                .get(0),
+            Some(5)
+        );
     }
 
     #[test]
-    fn shared_files_require_exact_routing() {
-        let targets = Targets(vec!["bvb-same".into()]);
-        let mut board = EvalBoard {
-            white: 1 | 1 << 8 | 1 << 2,
-            black: 1 << 63 | 1 << 61,
-            kings: 1 | 1 << 63,
-            pawns: 1 << 8,
-            bishops: 1 << 2 | 1 << 61,
-            knights: 0,
-            rooks: 0,
-            queens: 0,
-        };
-        assert!(targets.candidate("bvb", 5));
-        assert!(!targets.candidate("bvn", 5));
-        assert!(targets.matches(&board));
-        board.bishops ^= 1 << 61 | 1 << 60;
-        board.black ^= 1 << 61 | 1 << 60;
-        assert!(!targets.matches(&board));
-        assert!(!targets.candidate("bvb", 4));
-        assert!(candidate("endgame/equal-gap0-3-0p", "bvb", 4));
+    fn mixed_selection_retains_pawnless_endgames_and_openings() {
+        let targets = Targets(vec![EvaluatorId::Endgame(11), EvaluatorId::Opening]);
+        let rows =
+            df!("family"=>["rvr","other31-32","other13-14","pawns"],"piece_count"=>[4,32,14,3])
+                .unwrap();
+        let selected = rows.lazy().filter(targets.predicate()).collect().unwrap();
+        assert_eq!(
+            selected
+                .column("piece_count")
+                .unwrap()
+                .i32()
+                .unwrap()
+                .cont_slice()
+                .unwrap(),
+            &[4, 32]
+        );
     }
 }

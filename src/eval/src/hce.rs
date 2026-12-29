@@ -64,7 +64,11 @@ impl Hce {
 
 impl Evaluator for Hce {
     #[cfg(feature = "training")]
-    fn train(&mut self, samples: &[crate::Sample], limit: i32) -> anyhow::Result<()> {
+    fn train(
+        &mut self,
+        samples: &[crate::Sample],
+        limit: i32,
+    ) -> anyhow::Result<crate::TrainingLoss> {
         self.fit(samples, limit)
     }
 

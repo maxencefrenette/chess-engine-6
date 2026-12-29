@@ -36,7 +36,7 @@ mod tests {
             "5b1k/8/8/8/3K4/8/8/2B1B3",
         ] {
             let b = board(fen);
-            assert_eq!(b.training_bucket(), None, "{fen}");
+            assert_eq!(b.evaluator_id(), crate::EvaluatorId::Draw, "{fen}");
             for white in [true, false] {
                 assert_eq!(chess_evaluate(chess_init(), &b, white), 0, "{fen}");
             }
@@ -54,7 +54,7 @@ mod tests {
             "7k/8/8/8/3K4/8/8/R7",
             "7k/8/8/8/3K4/8/8/Q7",
         ] {
-            assert!(board(fen).training_bucket().is_some(), "{fen}");
+            assert_ne!(board(fen).evaluator_id(), crate::EvaluatorId::Draw, "{fen}");
         }
     }
 }

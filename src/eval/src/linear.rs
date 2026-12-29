@@ -28,9 +28,8 @@ macro_rules! linear_weights {
             }
 
             #[cfg(feature = "training")]
-            fn train(&mut self, samples: &[$crate::Sample], limit: i32) -> anyhow::Result<()> {
-                $crate::linear::fit(self.terms(), samples, limit, Self::features);
-                Ok(())
+            fn train(&mut self, samples: &[$crate::Sample], limit: i32) -> anyhow::Result<$crate::TrainingLoss> {
+                Ok($crate::linear::fit(self.terms(), samples, limit, Self::features))
             }
 
             #[cfg(feature = "training")]
@@ -55,7 +54,7 @@ pub(super) fn fit<const N: usize>(
     samples: &[crate::Sample],
     limit: i32,
     features: fn(&crate::EvalBoard, bool) -> [i32; N],
-) {
+) -> crate::TrainingLoss {
     // Cache features once. Each trial changes only one column of the score.
     let xs: Vec<_> = samples
         .iter()
@@ -70,7 +69,7 @@ pub(super) fn fit<const N: usize>(
         .zip(&scores)
         .map(|(s, &v)| s.residual_from_score(v, limit).unsigned_abs())
         .sum();
-    crate::train::descend(
+    let after = crate::train::descend(
         &mut scores,
         N,
         crate::train::STEPS,
@@ -93,4 +92,8 @@ pub(super) fn fit<const N: usize>(
             }
         },
     );
+    crate::TrainingLoss {
+        before: best,
+        after,
+    }
 }

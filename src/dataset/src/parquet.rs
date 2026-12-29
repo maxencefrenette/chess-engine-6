@@ -1,95 +1,112 @@
 //! Lazy scans over the Hive partitions produced by chess-convert.
-use super::{Position, family, other_family};
+use super::{Position, Split, Targets};
 use anyhow::{Context, Result, ensure};
-use chess_eval::EvalBoard;
+use chess_eval::{EvalBoard, Sample};
 use polars::prelude::*;
-use std::{collections::BTreeSet, fs, ops::RangeInclusive, path::Path};
+use serde::Deserialize;
+use std::{
+    fs,
+    path::{Path, PathBuf},
+};
 
-pub struct Filter {
-    pub material: Option<u32>,
-    pub pieces: RangeInclusive<u32>,
-    pub sequences: RangeInclusive<usize>,
+#[derive(Deserialize)]
+pub struct Config {
+    pub mae: MaeConfig,
+    dataset: Dataset,
 }
 
-impl Default for Filter {
-    fn default() -> Self {
-        Self {
-            material: None,
-            pieces: 2..=32,
-            sequences: 1..=usize::MAX,
-        }
-    }
+#[derive(Deserialize)]
+pub struct MaeConfig {
+    pub limit_cp: i32,
 }
 
-impl Filter {
-    /// Stream global sequence IDs and raw positions in partition order.
-    /// Complete sequences stay together in the train/validation split even
-    /// when captures move them to another file.
-    pub fn read(&self, root: &Path, visit: impl FnMut(usize, Position)) -> Result<()> {
-        self.read_matching(root, |_, _| true, visit)?;
-        Ok(())
+#[derive(Deserialize)]
+struct Dataset {
+    parquet: PathBuf,
+    sequences: usize,
+}
+
+impl Config {
+    pub fn load() -> Result<Self> {
+        let text = fs::read_to_string("config/eval.toml").context("reading config/eval.toml")?;
+        let config: Self = toml::from_str(&text).context("invalid config/eval.toml")?;
+        ensure!(config.mae.limit_cp > 0, "mae.limit_cp must be positive");
+        ensure!(
+            config.dataset.sequences > 0,
+            "dataset.sequences must be positive"
+        );
+        Ok(config)
     }
 
-    pub(super) fn read_matching(
+    pub fn for_each_sample(
         &self,
-        root: &Path,
-        candidate: impl Fn(&str, u32) -> bool,
-        mut visit: impl FnMut(usize, Position),
-    ) -> Result<usize> {
-        // The index maps sequence boundaries to blocks. A capture can put
-        // positions from one sequence into several material partitions.
-        let index = fs::read_to_string(root.join("_index")).with_context(|| {
-            format!("missing index in {}, run mise run convert", root.display())
-        })?;
-        let mut paths = Vec::new();
-        let mut labels = BTreeSet::new();
-        let mut offset = 0;
-        for (block, line) in index.lines().enumerate() {
-            if offset >= *self.sequences.end() {
-                break;
-            }
-            let mut fields = line.split_whitespace();
-            let end = fields
-                .next()
-                .context("missing sequence boundary")?
-                .parse::<usize>()?;
-            ensure!(end > offset, "invalid block boundary");
-            offset = end;
-            if end < *self.sequences.start() {
-                continue;
-            }
-            for label in fields {
-                ensure!(
-                    label
-                        .bytes()
-                        .all(|b| b.is_ascii_alphanumeric() || b == b'-'),
-                    "invalid family"
-                );
-                let path = root.join(format!("block={block:05}/family={label}/positions.parquet"));
-                paths.push(PlRefPath::try_from_pathbuf(path)?);
-                labels.insert(label);
-            }
-        }
-        ensure!(offset > 0, "empty index");
+        targets: &Targets,
+        mut visit: impl FnMut(chess_eval::EvaluatorId, Split, Sample),
+    ) -> Result<()> {
+        read(
+            &self.dataset.parquet,
+            self.dataset.sequences,
+            targets.predicate(),
+            |sequence, position| {
+                let id = position.board.evaluator_id();
+                if targets.matches(id) {
+                    visit(id, Split::for_sequence(sequence), position.sample());
+                }
+            },
+        )
+    }
+}
 
-        let Some(predicate) = self.predicate(labels, candidate) else {
-            return Ok(offset);
-        };
-        let mut args = ScanArgsParquet {
-            glob: false,
-            // Avoid opening an unrelated first file for schema inference.
-            schema: Some(schema().into()),
-            ..Default::default()
-        };
-        args.hive_options.try_parse_dates = false;
-        let mut query = LazyFrame::scan_parquet_files(paths.into_iter().collect(), args)?
-            .filter(predicate)
-            .filter(col("sequence_id").gt_eq(lit(*self.sequences.start() as i64)))
-            .filter(col("sequence_id").lt_eq(lit(offset.min(*self.sequences.end()) as i64)));
-        if let Some(material) = self.material {
-            query = query.filter(col("material").eq(lit(i64::from(material))));
+/// Scan the first complete sequences and push the candidate predicate into Polars.
+pub fn read(
+    root: &Path,
+    sequences: usize,
+    predicate: Expr,
+    mut visit: impl FnMut(usize, Position),
+) -> Result<()> {
+    // The index maps sequence boundaries to blocks. A capture can put
+    // positions from one sequence into several material partitions.
+    let index = fs::read_to_string(root.join("_index"))
+        .with_context(|| format!("missing index in {}, run mise run convert", root.display()))?;
+    let mut paths = Vec::new();
+    let mut offset = 0;
+    for (block, line) in index.lines().enumerate() {
+        if offset >= sequences {
+            break;
         }
-        let query = query.select(
+        let mut fields = line.split_whitespace();
+        let end = fields
+            .next()
+            .context("missing sequence boundary")?
+            .parse::<usize>()?;
+        ensure!(end > offset, "invalid block boundary");
+        offset = end;
+        for label in fields {
+            ensure!(
+                label
+                    .bytes()
+                    .all(|b| b.is_ascii_alphanumeric() || b == b'-'),
+                "invalid family"
+            );
+            let path = root.join(format!("block={block:05}/family={label}/positions.parquet"));
+            paths.push(PlRefPath::try_from_pathbuf(path)?);
+        }
+    }
+    ensure!(
+        offset >= sequences && sequences > 0,
+        "expected {sequences} sequences, found {offset}"
+    );
+    let mut args = ScanArgsParquet {
+        glob: false,
+        // Avoid opening an unrelated first file for schema inference.
+        schema: Some(schema().into()),
+        ..Default::default()
+    };
+    args.hive_options.try_parse_dates = false;
+    let query = LazyFrame::scan_parquet_files(paths.into_iter().collect(), args)?
+        .filter(predicate)
+        .filter(col("sequence_id").lt_eq(lit(sequences as i64)))
+        .select(
             [
                 "sequence_id",
                 "score",
@@ -104,45 +121,10 @@ impl Filter {
             ]
             .map(col),
         );
-        for batch in query.collect_batches(Engine::Streaming, true, None, false)? {
-            visit_batch(batch?, &mut visit)?;
-        }
-        Ok(offset)
+    for batch in query.collect_batches(Engine::Streaming, true, None, false)? {
+        visit_batch(batch?, &mut visit)?;
     }
-
-    fn predicate(
-        &self,
-        labels: BTreeSet<&str>,
-        candidate: impl Fn(&str, u32) -> bool,
-    ) -> Option<Expr> {
-        let mut counts = vec![];
-        let mut families = vec![];
-        for label in labels {
-            let before = counts.len();
-            counts.extend((2..=32).filter(|&n| {
-                self.pieces.contains(&n) && self.matches_family(label, n) && candidate(label, n)
-            }));
-            if counts.len() > before {
-                families.push(col("family").eq(lit(label.to_owned())));
-            }
-        }
-        let families = families.into_iter().reduce(Expr::or)?;
-        let min = *counts.iter().min()? as i32;
-        let max = *counts.iter().max()? as i32;
-        Some(
-            families
-                .and(col("piece_count").gt_eq(lit(min)))
-                .and(col("piece_count").lt_eq(lit(max))),
-        )
-    }
-
-    fn matches_family(&self, label: &str, n: u32) -> bool {
-        if let Some(mat) = self.material {
-            family(mat, n) == label
-        } else {
-            !label.starts_with("other") || other_family(n) == label
-        }
-    }
+    Ok(())
 }
 
 fn schema() -> Schema {

@@ -1,4 +1,4 @@
-use crate::{Sample, hce::Hce, params::Weights};
+use crate::{Sample, TrainingLoss, hce::Hce, params::Weights};
 use anyhow::{Context, Result};
 use nalgebra::{SMatrix, SVector};
 
@@ -75,8 +75,9 @@ impl Hce {
             .solve(&rhs))
     }
 
-    pub(super) fn fit(&mut self, samples: &[Sample], limit: i32) -> Result<()> {
-        let mut best = crate::total_error(self, samples, limit);
+    pub(super) fn fit(&mut self, samples: &[Sample], limit: i32) -> Result<TrainingLoss> {
+        let before = crate::total_error(self, samples, limit);
+        let mut best = before;
         let mut offset = Features::zeros();
         for _ in 0..8 {
             let delta = self.correction(samples, limit, offset)?;
@@ -105,7 +106,7 @@ impl Hce {
             }
         }
         // Refine every weight against the actual loss, including nonlinear terms.
-        refine(&mut self.weights, &[16, 4, 1], best, |w| {
+        let after = refine(&mut self.weights, &[16, 4, 1], best, |w| {
             if w.valid() {
                 crate::total_error(&Self::new(*w), samples, limit)
             } else {
@@ -113,7 +114,7 @@ impl Hce {
             }
         });
         *self = Self::new(self.weights);
-        Ok(())
+        Ok(TrainingLoss { before, after })
     }
 }
 
@@ -130,12 +131,18 @@ pub(super) trait Tunable: Copy {
 
 pub(super) const STEPS: &[i32] = &[128, 64, 32, 16, 8, 4, 2, 1];
 
-pub(super) fn tune<W: Tunable + crate::Evaluator>(weights: &mut W, samples: &[Sample], limit: i32) {
+pub(super) fn tune<W: Tunable + crate::Evaluator>(
+    weights: &mut W,
+    samples: &[Sample],
+    limit: i32,
+) -> TrainingLoss {
     let loss = |w: &W| crate::total_error(w, samples, limit);
-    refine(weights, STEPS, loss(weights), loss);
+    let before = loss(weights);
+    let after = refine(weights, STEPS, before, loss);
+    TrainingLoss { before, after }
 }
 
-fn refine<W: Tunable>(weights: &mut W, steps: &[i32], best: u64, loss: impl Fn(&W) -> u64) {
+fn refine<W: Tunable>(weights: &mut W, steps: &[i32], best: u64, loss: impl Fn(&W) -> u64) -> u64 {
     let count = weights.coordinates().count();
     descend(
         weights,
@@ -148,7 +155,7 @@ fn refine<W: Tunable>(weights: &mut W, steps: &[i32], best: u64, loss: impl Fn(&
             loss(&candidate)
         },
         |w, i, delta| *w.coordinates().nth(i).unwrap() += delta,
-    );
+    )
 }
 
 // Evaluate both directions from the same state. On a tie keep the first improvement.
@@ -159,7 +166,7 @@ pub(super) fn descend<S>(
     mut best: u64,
     loss: impl Fn(&S, usize, i32) -> u64,
     mut apply: impl FnMut(&mut S, usize, i32),
-) {
+) -> u64 {
     for &step in steps {
         for i in 0..count {
             let mut change = 0;
@@ -175,6 +182,7 @@ pub(super) fn descend<S>(
             }
         }
     }
+    best
 }
 
 #[cfg(test)]
@@ -234,8 +242,10 @@ mod tests {
         let before = hce.weights;
         let samples: Vec<_> = (0..200).map(|_| Sample::test(FEN, 50)).collect();
         let initial = total_error(&hce, &samples, 300);
-        hce.train(&samples, 300).unwrap();
-        assert!(total_error(&hce, &samples, 300) < initial);
+        let loss = hce.train(&samples, 300).unwrap();
+        assert_eq!(loss.before, initial);
+        assert_eq!(loss.after, total_error(&hce, &samples, 300));
+        assert!(loss.after < initial);
         assert_eq!(hce.weights.material, before.material);
         assert_eq!(hce.weights.bishop_pair, before.bishop_pair);
     }

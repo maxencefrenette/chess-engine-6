@@ -152,7 +152,7 @@ impl Minor {
 
 #[cfg(test)]
 mod tests {
-    use crate::{BUCKETS, Evaluator, bitboard::board, chess_init};
+    use crate::{Evaluator, EvaluatorId, bitboard::board, chess_init};
 
     #[test]
     fn selects_one_minor_per_side_with_pawns() {
@@ -164,7 +164,7 @@ mod tests {
             ("1n5k/8/8/8/8/8/P7/1N2K3", "nvn"),
         ] {
             let b = board(fen);
-            assert_eq!(BUCKETS[b.training_bucket().unwrap()], name);
+            assert_eq!(b.evaluator_id().name(), name);
         }
         for fen in [
             "2b4k/8/8/8/8/8/8/4KB2",
@@ -174,7 +174,13 @@ mod tests {
             "1n5k/8/8/8/8/8/P7/1NB1K3",
         ] {
             assert!(
-                !matches!(board(fen).training_bucket(), Some(crate::MINOR..)),
+                !matches!(
+                    board(fen).evaluator_id(),
+                    EvaluatorId::Bvn
+                        | EvaluatorId::Nvn
+                        | EvaluatorId::BvbSame
+                        | EvaluatorId::BvbOpposite
+                ),
                 "{fen}"
             );
         }
@@ -197,7 +203,9 @@ mod tests {
         let mut minor = super::Minor::default();
         let samples = [Sample::test("1n5k/8/8/8/8/8/PP6/1N2K3 w", 150)];
         let initial = total_error(&minor, &samples, 300);
-        minor.train(&samples, 300).unwrap();
-        assert!(total_error(&minor, &samples, 300) < initial);
+        let loss = minor.train(&samples, 300).unwrap();
+        assert_eq!(loss.before, initial);
+        assert_eq!(loss.after, total_error(&minor, &samples, 300));
+        assert!(loss.after < initial);
     }
 }

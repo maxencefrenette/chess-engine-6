@@ -113,9 +113,12 @@ impl Evaluator for Pawns {
     }
 
     #[cfg(feature = "training")]
-    fn train(&mut self, samples: &[crate::Sample], limit: i32) -> anyhow::Result<()> {
-        crate::train::tune(self, samples, limit);
-        Ok(())
+    fn train(
+        &mut self,
+        samples: &[crate::Sample],
+        limit: i32,
+    ) -> anyhow::Result<crate::TrainingLoss> {
+        Ok(crate::train::tune(self, samples, limit))
     }
 
     #[cfg(feature = "training")]
@@ -132,17 +135,17 @@ impl Evaluator for Pawns {
 
 #[cfg(test)]
 mod tests {
-    use crate::{Evaluator, PAWNS, bitboard::board, chess_init};
+    use crate::{Evaluator, EvaluatorId, bitboard::board, chess_init};
 
     #[test]
     fn routes_only_multi_pawn_endings() {
         for (fen, expected) in [
-            ("7k/8/8/8/8/8/PP6/K7", Some(PAWNS)),
-            ("7k/pppppppp/8/8/8/8/PPPPPPPP/K7", Some(PAWNS)),
-            ("7k/8/8/8/8/8/P7/K7", None),
-            ("7k/8/8/8/8/8/PP6/KN6", Some(crate::ENDGAME + 2)),
+            ("7k/8/8/8/8/8/PP6/K7", EvaluatorId::Pawns),
+            ("7k/pppppppp/8/8/8/8/PPPPPPPP/K7", EvaluatorId::Pawns),
+            ("7k/8/8/8/8/8/P7/K7", EvaluatorId::Kpk),
+            ("7k/8/8/8/8/8/PP6/KN6", EvaluatorId::Endgame(2)),
         ] {
-            assert_eq!(board(fen).training_bucket(), expected);
+            assert_eq!(board(fen).evaluator_id(), expected);
         }
     }
 

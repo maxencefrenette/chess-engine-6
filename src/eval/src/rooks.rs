@@ -150,9 +150,12 @@ impl Evaluator for Rooks {
     }
 
     #[cfg(feature = "training")]
-    fn train(&mut self, samples: &[crate::Sample], limit: i32) -> anyhow::Result<()> {
-        crate::train::tune(self, samples, limit);
-        Ok(())
+    fn train(
+        &mut self,
+        samples: &[crate::Sample],
+        limit: i32,
+    ) -> anyhow::Result<crate::TrainingLoss> {
+        Ok(crate::train::tune(self, samples, limit))
     }
 
     #[cfg(feature = "training")]
@@ -169,18 +172,18 @@ impl Evaluator for Rooks {
 
 #[cfg(test)]
 mod tests {
-    use crate::{Evaluator, ROOKS, bitboard::board, chess_init};
+    use crate::{Evaluator, EvaluatorId, bitboard::board, chess_init};
 
     #[test]
     fn requires_one_rook_each_and_at_least_one_pawn() {
         for (fen, expected) in [
-            ("4k2r/8/8/8/8/8/P7/R3K3", Some(ROOKS)),
-            ("4k2r/pppppppp/8/8/8/8/PPPPPPPP/R3K3", Some(ROOKS)),
-            ("4k2r/8/8/8/8/8/8/R3K3", Some(crate::ENDGAME + 11)),
-            ("4k3/8/8/8/8/8/P7/R3K2R", Some(crate::ENDGAME + 5)),
-            ("4k2r/8/8/8/8/8/P7/RN2K3", Some(crate::ENDGAME + 5)),
+            ("4k2r/8/8/8/8/8/P7/R3K3", EvaluatorId::Rooks),
+            ("4k2r/pppppppp/8/8/8/8/PPPPPPPP/R3K3", EvaluatorId::Rooks),
+            ("4k2r/8/8/8/8/8/8/R3K3", EvaluatorId::Endgame(11)),
+            ("4k3/8/8/8/8/8/P7/R3K2R", EvaluatorId::Endgame(5)),
+            ("4k2r/8/8/8/8/8/P7/RN2K3", EvaluatorId::Endgame(5)),
         ] {
-            assert_eq!(board(fen).training_bucket(), expected);
+            assert_eq!(board(fen).evaluator_id(), expected);
         }
     }
 
