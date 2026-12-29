@@ -1,196 +1,141 @@
-use anyhow::{Context, Result, ensure};
-use experiment::Experiment;
-use resources::{BOOK, book, cores, stockfish_path};
-use std::{
-    env,
-    fs::{self, File},
-    io::{self, BufRead, BufReader},
-    path::{Path, PathBuf},
-    process::Command,
-};
+use anyhow::{Result, ensure};
+use chess_dataset::{Config, Mae, Split, Targets, Task};
+use chess_eval::{EvalBoard, EvalState, chess_evaluate, chess_init};
+use chess_match::Calibration;
+use serde::{Deserialize, Serialize};
+use std::{fs, hint::black_box, path::PathBuf, time::Instant};
 
-mod experiment;
-mod fastchess;
-mod fit;
-#[cfg(feature = "calibration")]
-mod measure;
-mod resources;
-mod results;
+const BASELINE: &str = "results/benchmark/baseline.toml";
 
-const RESULTS: &str = "bench/results";
-const CLOCK: &str = "3+0.03";
-
-#[derive(serde::Deserialize)]
-struct Evals {
-    stockfish: Stockfish,
+#[derive(Serialize, Deserialize)]
+struct Baseline {
+    parquet: PathBuf,
+    sequences: usize,
+    limit_cp: i32,
+    validation_positions: usize,
+    mae_cp: f64,
+    eval_ns: f64,
 }
 
-#[derive(serde::Deserialize)]
-struct Stockfish {
-    uci_elo: u16,
-}
-
-impl Stockfish {
-    fn name(&self) -> String {
-        format!("SF19-Elo{}", self.uci_elo)
+impl Baseline {
+    fn changes(&self, old: &Self) -> Result<(f64, f64)> {
+        ensure!(
+            self.parquet == old.parquet
+                && self.sequences == old.sequences
+                && self.limit_cp == old.limit_cp
+                && self.validation_positions == old.validation_positions,
+            "baseline uses a different validation sample or MAE limit"
+        );
+        Ok((self.mae_cp - old.mae_cp, self.eval_ns - old.eval_ns))
     }
 }
 
-fn output(cmd: &mut Command) -> Result<String> {
-    let out = cmd.output().with_context(|| format!("starting {cmd:?}"))?;
-    ensure!(
-        out.status.success(),
-        "{cmd:?}: {}",
-        String::from_utf8_lossy(&out.stderr)
-    );
-    Ok(String::from_utf8(out.stdout)?.trim_end().to_owned())
-}
-
-fn openings(pairs: usize, offset: usize) -> Result<Vec<String>> {
-    let mut zip = book()?;
-    let lines = BufReader::new(zip.by_name(BOOK)?)
-        .lines()
-        .skip(offset)
-        .take(pairs)
-        .collect::<io::Result<Vec<_>>>()?;
-    ensure!(lines.len() == pairs, "PAIRS exceeds the opening book");
-    Ok(lines)
+// Time the production entry point, including routing, outside the Parquet scan.
+// Repeat small selections so clock reads don't dominate the measurement.
+fn latency(state: &EvalState, positions: &[(EvalBoard, bool)]) -> f64 {
+    let repeats = 10_000usize.div_ceil(positions.len());
+    let mut times = [0.; 5];
+    for time in &mut times {
+        let start = Instant::now();
+        for _ in 0..repeats {
+            for (board, white) in positions {
+                black_box(chess_evaluate(state, black_box(board), *white));
+            }
+        }
+        *time = start.elapsed().as_nanos() as f64 / (repeats * positions.len()) as f64;
+    }
+    times.sort_by(f64::total_cmp);
+    times[2]
 }
 
 fn main() -> Result<()> {
-    let args: Vec<_> = env::args().skip(1).collect();
-    let experiments = match args.as_slice() {
-        [name] if name == "history" => return results::history(),
-        [name, changes @ ..] if name == "estimate" => return chess_benchmark::estimate(changes),
-        [name, dirs @ ..] if name == "fit" => return fit::report(dirs),
-        [name, values @ ..] if matches!(name.as_str(), "noise" | "latency") => {
-            ensure!(
-                cfg!(feature = "calibration"),
-                "run mise run bench-{name} or enable the calibration feature"
-            );
-            Experiment::levels(name, values)?
-                .into_iter()
-                .map(Some)
-                .collect()
-        }
-        [] => vec![None],
-        _ => anyhow::bail!(
-            "usage: chess-benchmark [history | noise [units ...] | latency [ns ...] | fit <match directories ...> | estimate [delta_mae_cp delta_ns]]"
-        ),
-    };
-    let offset = env::var("PAIR_OFFSET")
-        .unwrap_or_else(|_| "0".into())
-        .parse()
-        .context("invalid PAIR_OFFSET")?;
-    let engine = if experiments[0].is_some() {
-        "build/stockfish-experiment"
+    let mut args = std::env::args().skip(1);
+    let first = args.next();
+    let save = first.as_deref() == Some("--save-baseline");
+    let targets = if save {
+        ensure!(args.next().is_none(), "--save-baseline takes no arguments");
+        Targets::default()
     } else {
-        "build/stockfish-rust"
+        let Some(targets) = Targets::from_args(Task::Benchmark)? else {
+            return Ok(());
+        };
+        targets
     };
-    for key in ["CONCURRENCY", "NODES", "SF_NODES", "TC", "SF_ELO"] {
-        ensure!(
-            env::var_os(key).is_none(),
-            "remove {key} to use the standard benchmark settings"
-        );
-    }
-    let config = fs::read_to_string("config/eval.toml").context("reading config/eval.toml")?;
-    let Evals { stockfish } = toml::from_str(&config).context("invalid config/eval.toml")?;
-    ensure!(
-        (1320..=3190).contains(&stockfish.uci_elo),
-        "uci_elo must be between 1320 and 3190"
-    );
-    let pairs: usize = env::var("PAIRS")
-        .unwrap_or_else(|_| "100".into())
-        .parse()
-        .context("invalid PAIRS")?;
-    ensure!(pairs > 0, "PAIRS must be positive");
-    ensure!(
-        Path::new(engine).is_file(),
-        "missing {engine}, run the corresponding mise benchmark task"
-    );
-    fs::create_dir_all(RESULTS)?;
-    let lock = File::create(format!("{RESULTS}/match.lock"))?;
-    lock.try_lock().context("a benchmark is already running")?;
 
-    let cpus = cores()?;
-    let baseline = stockfish_path()?;
-    let fens = openings(pairs, offset)?;
-    let mut dirs = Vec::new();
-    let compare = experiments.len() > 1 && experiments.contains(&Some(Experiment::Control));
-    for experiment in experiments {
-        if let Some(trial) = experiment {
-            println!("Experiment {trial:?}");
+    let config = Config::load()?;
+    let limit = config.mae.limit_cp;
+    let state = chess_init();
+    let mut training = Mae::default();
+    let mut validation = Mae::default();
+    let mut positions = Vec::new();
+    config.for_each_sample(&targets, |id, split, sample| {
+        let error = sample.residual(state.evaluator(id), limit).unsigned_abs();
+        match split {
+            Split::Training => training.add(1, error, None),
+            Split::Validation => {
+                validation.add(1, error, None);
+                positions.push((sample.board, sample.white_to_move));
+            }
         }
-        let dir = prepare(
-            &baseline, &fens, &cpus, &stockfish, engine, offset, experiment,
-        )?;
-        let summary = fastchess::play(&dir, &baseline, &stockfish, &cpus, pairs, experiment)?;
-        results::verify(
-            &fs::read_to_string(dir.join("games.pgn"))?,
-            &fens,
-            &stockfish.name(),
-        )?;
-        fs::write(dir.join("summary.txt"), summary)?;
-        println!("Verified {pairs} pairs in {}", dir.display());
-        dirs.push(dir.display().to_string());
-    }
-    if compare {
-        fit::report(&dirs)?;
+    })?;
+    println!("MAE (±{limit} cp)");
+    training.report("Training");
+    validation.report("Validation");
+    let Some(mae_cp) = validation.mean_cp() else {
+        ensure!(
+            !save && first.is_some(),
+            "no validation positions to compare"
+        );
+        println!("Evaluation latency: n/a");
+        return Ok(());
+    };
+    let current = Baseline {
+        parquet: config.dataset.parquet,
+        sequences: config.dataset.sequences,
+        limit_cp: limit,
+        validation_positions: positions.len(),
+        mae_cp,
+        eval_ns: latency(state, &positions),
+    };
+    println!(
+        "Evaluation latency: {:.1} ns/eval (validation, median of 5 passes)",
+        current.eval_ns
+    );
+    if save {
+        fs::create_dir_all("results/benchmark")?;
+        fs::write(BASELINE, toml::to_string(&current)?)?;
+        println!("Saved {BASELINE}");
+    } else if first.is_none() && fs::exists(BASELINE)? {
+        let old = toml::from_str(&fs::read_to_string(BASELINE)?)?;
+        let (cp, ns) = current.changes(&old)?;
+        println!("Change vs baseline: {cp:+.3} cp, {ns:+.1} ns/eval");
+        Calibration::load()?.report(cp, ns)?;
     }
     Ok(())
 }
 
-fn prepare(
-    baseline: &Path,
-    fens: &[String],
-    cpus: &[String],
-    stockfish: &Stockfish,
-    engine: &str,
-    offset: usize,
-    experiment: Option<Experiment>,
-) -> Result<PathBuf> {
-    let opponent = stockfish.name();
-    let elo = stockfish.uci_elo;
-    let revision = output(Command::new("git").args(["rev-parse", "HEAD"]))?;
-    let status = output(Command::new("git").args(["status", "--short"]))?;
-    let dirty = if status.is_empty() { "" } else { "-dirty" };
-    let date = output(Command::new("date").args(["-u", "+%Y%m%dT%H%M%SZ"]))?;
-    let prefix = if experiment.is_some() {
-        "experiment-"
-    } else {
-        ""
-    };
-    let dir =
-        PathBuf::from(RESULTS).join(format!("{prefix}{date}-{}{dirty}-elo{elo}", &revision[..7]));
-    fs::create_dir(&dir)?;
-    let pairs = fens.len();
-    println!("Match files: {}", dir.display());
-    fs::write(dir.join("openings.epd"), fens.join("\n") + "\n")?;
-    fs::copy(engine, dir.join("Rust"))?;
-    #[cfg(feature = "calibration")]
-    if let Some(trial) = experiment {
-        let (noise, delay) = trial.values();
-        let inputs = measure::inputs(trial)?;
-        let text = format!(
-            "noise = {noise}\ndelay_ns = {delay}\noffset = {offset}\npairs = {pairs}\nuci_elo = {elo}\n{inputs}"
-        );
-        fs::write(dir.join("experiment.toml"), text)?;
-    }
-    let version = output(Command::new("fastchess").arg("-version"))?;
-    let hashes = output(
-        Command::new("sha256sum")
-            .current_dir(&dir)
-            .arg("Rust")
-            .arg(baseline)
-            .arg("openings.epd"),
-    )?;
-    let list = cpus.join(",");
-    fs::write(
-        dir.join("manifest.txt"),
-        format!(
-            "{revision}\n{status}\n{version}\nCPUs {list}, TC {CLOCK}, opponent {opponent}\nBook: {BOOK}, {pairs} positions at offset {offset}\n{hashes}\n"
-        ),
-    )?;
+#[cfg(test)]
+mod tests {
+    use super::*;
 
-    Ok(dir)
+    #[test]
+    fn compare_matching_samples_new_minus_old() {
+        let old = Baseline {
+            parquet: "data/positions".into(),
+            sequences: 100,
+            limit_cp: 300,
+            validation_positions: 42,
+            mae_cp: 54.,
+            eval_ns: 800.,
+        };
+        let mut new: Baseline = toml::from_str(&toml::to_string(&old).unwrap()).unwrap();
+        new.mae_cp -= 1.;
+        new.eval_ns += 100.;
+        assert_eq!(new.changes(&old).unwrap(), (-1., 100.));
+        new.sequences += 1;
+        assert!(new.changes(&old).is_err());
+        new.sequences = old.sequences;
+        new.limit_cp -= 1;
+        assert!(new.changes(&old).is_err());
+    }
 }

@@ -4,7 +4,7 @@ use polars::prelude::{Expr, col, lit};
 
 pub enum Task {
     Train,
-    Mae,
+    Benchmark,
 }
 
 #[derive(Default)]
@@ -13,7 +13,7 @@ pub struct Targets(Vec<EvaluatorId>);
 impl Targets {
     pub fn from_args(task: Task) -> Result<Option<Self>> {
         let mut available: Vec<_> = EvaluatorId::trainable().collect();
-        if matches!(task, Task::Mae) {
+        if matches!(task, Task::Benchmark) {
             available.extend([EvaluatorId::Draw, EvaluatorId::Kpk]);
         }
         let mut selected = Vec::new();

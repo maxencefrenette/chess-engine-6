@@ -371,9 +371,9 @@ dependencies = [
  "anyhow",
  "chess-dataset",
  "chess-eval",
+ "chess-match",
  "serde",
  "toml",
- "zip",
 ]
 
 [[package]]
@@ -415,15 +415,15 @@ dependencies = [
 ]
 
 [[package]]
-name = "chess-mae"
+name = "chess-match"
 version = "0.1.0"
 dependencies = [
  "anyhow",
- "chess-benchmark",
  "chess-dataset",
  "chess-eval",
  "serde",
  "toml",
+ "zip",
 ]
 
 [[package]]

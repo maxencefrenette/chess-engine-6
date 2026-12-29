@@ -47,7 +47,7 @@ impl Hce {
             }
         }
         // Only accept changes that improve the same clipped and rounded loss
-        // reported by chess-mae, including the effect of the calibration table.
+        // reported by chess-benchmark, including the effect of the calibration table.
         for table in [identity, Calibration::fit(&xs, samples, &fitted, limit)] {
             let error = loss(&fitted, &table);
             if error < best {

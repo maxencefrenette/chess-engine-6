@@ -1,4 +1,4 @@
-//! The offline benchmark and bench-estimate use the same calibrated slopes.
+//! The offline benchmark and match-estimate use the same calibrated slopes.
 use anyhow::{Context, Result, ensure};
 
 #[derive(serde::Deserialize)]

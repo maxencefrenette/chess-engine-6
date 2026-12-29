@@ -1,6 +1,6 @@
 [workspace]
-members = ["src/eval", "src/benchmark", "src/dataset", "src/mae", "src/train", "src/convert"]
-default-members = ["src/eval", "src/benchmark"]
+members = ["src/eval", "src/match", "src/dataset", "src/benchmark", "src/train", "src/convert"]
+default-members = ["src/eval", "src/match"]
 resolver = "3"
 
 [workspace.dependencies]

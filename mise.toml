@@ -54,12 +54,12 @@ description = "Launch the patched UCI engine"
 depends = ["build-stockfish"]
 run = "exec build/stockfish-rust"
 
-[tasks.bench]
+[tasks.match]
 description = "Play timed pairs against Stockfish 19, one game per core"
 depends = ["build-stockfish"]
 run = [
   "git submodule update --init --checkout -- vendor/books",
-  "cargo run --quiet --locked -p chess-benchmark",
+  "cargo run --quiet --locked -p chess-match",
 ]
 
 [tasks.build-experiment]
@@ -69,27 +69,27 @@ run = [
   "git submodule update --init --checkout -- vendor/books",
 ]
 
-[tasks.bench-noise]
+[tasks.match-noise]
 description = "Measure Elo vs MAE with uniform evaluation noise [amplitudes in engine units]"
 depends = ["build-experiment"]
-run = "cargo run --quiet --release --locked -p chess-benchmark --features calibration -- noise"
+run = "cargo run --quiet --release --locked -p chess-match --features calibration -- noise"
 
-[tasks.bench-latency]
+[tasks.match-latency]
 description = "Measure Elo vs evaluation latency [delays in ns]"
 depends = ["build-experiment"]
-run = "cargo run --quiet --release --locked -p chess-benchmark --features calibration -- latency"
+run = "cargo run --quiet --release --locked -p chess-match --features calibration -- latency"
 
-[tasks.bench-fit]
+[tasks.match-fit]
 description = "Fit Elo slopes from matching experiment directories"
-run = "cargo run --quiet --locked -p chess-benchmark -- fit"
+run = "cargo run --quiet --locked -p chess-match -- fit"
 
-[tasks.bench-estimate]
+[tasks.match-estimate]
 description = "Show Elo slopes or estimate a change [delta MAE in cp, delta ns/eval]"
-run = "cargo run --quiet --locked -p chess-benchmark -- estimate"
+run = "cargo run --quiet --locked -p chess-match -- estimate"
 
 [tasks.benchmark]
 description = "Measure MAE and evaluation latency [evaluators... | --save-baseline]"
-run = 'RUSTFLAGS="-C target-cpu=native" cargo run --quiet --release --locked -p chess-mae --'
+run = 'RUSTFLAGS="-C target-cpu=native" cargo run --quiet --release --locked -p chess-benchmark --'
 
 [tasks.train]
 description = "Train on Parquet and save improved weights [evaluators...]"

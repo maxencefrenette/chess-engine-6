@@ -178,7 +178,7 @@ fn coefficient(control: &[f64], arms: &[Arm], unit: &str) -> Result<()> {
 pub fn report(dirs: &[String]) -> Result<()> {
     ensure!(
         !dirs.is_empty(),
-        "usage: chess-benchmark fit <experiment directories ...>"
+        "usage: chess-match fit <experiment directories ...>"
     );
     let groups = read(dirs)?;
     let baseline = groups
