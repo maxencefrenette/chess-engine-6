@@ -1,5 +1,5 @@
 diff --git a/src/Makefile b/src/Makefile
-index e5c94df..0d80fab 100644
+index e5c94df37323255c94b750bcd1f2ff6b4a6a1b6a..0d80fabb48e9126b09088839efc99db9493b1cb3 100644
 --- a/src/Makefile
 +++ b/src/Makefile
 @@ -498,7 +498,7 @@ ifeq ($(MAKELEVEL),0)
@@ -23,7 +23,7 @@ index e5c94df..0d80fab 100644
  %.o: %.cpp
  	$(strip $(CXX) $(CPPFLAGS) $(CXXFLAGS)) -c -o $@ $<
 diff --git a/src/engine.cpp b/src/engine.cpp
-index 3179efa..90aef44 100644
+index 3179efa4a6c5119bf0d07f42afe92e5b0a124ca1..90aef446c140e63f6bd938e63471be880ca9669e 100644
 --- a/src/engine.cpp
 +++ b/src/engine.cpp
 @@ -132,12 +132,6 @@ Engine::Engine(std::optional<std::filesystem::path> path) :
@@ -91,7 +91,7 @@ index 3179efa..90aef44 100644
  
  void Engine::load_network(const std::filesystem::path& file) {
 diff --git a/src/evaluate.cpp b/src/evaluate.cpp
-index 7ec314f..a3878a9 100644
+index 7ec314fb898c017b132b099f8c344e8feeaf73f4..a3878a972592709b78a1ab95f50b28e52754ddef 100644
 --- a/src/evaluate.cpp
 +++ b/src/evaluate.cpp
 @@ -20,85 +20,46 @@
@@ -204,7 +204,7 @@ index 7ec314f..a3878a9 100644
  }
  
 diff --git a/src/misc.cpp b/src/misc.cpp
-index b05e8e8..3bc9650 100644
+index b05e8e8cf648b00ffe672a26ae3a2966e8d4bfab..3bc9650139a1925e2bfdb6f485b6ff7df982f4d9 100644
 --- a/src/misc.cpp
 +++ b/src/misc.cpp
 @@ -140,7 +140,7 @@ class Logger {
@@ -217,7 +217,7 @@ index b05e8e8..3bc9650 100644
      if constexpr (version == "dev")
      {
 diff --git a/src/uci.cpp b/src/uci.cpp
-index 5dd2d03..7f7a978 100644
+index 5dd2d038871bba4da1fa29909e05f5f4ff78d620..7f7a978fd1f0459e0b5a553b6c3be7dc4960f45f 100644
 --- a/src/uci.cpp
 +++ b/src/uci.cpp
 @@ -162,16 +162,6 @@ void UCIEngine::loop() {

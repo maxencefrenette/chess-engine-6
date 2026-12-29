@@ -15,8 +15,10 @@ mise run test
 mise run uci
 ```
 
-The first build fetches the pinned Stockfish source and applies
-[stockfish.patch](stockfish.patch). It skips the NNUE download and statically
+The build initializes the [Stockfish submodule](vendor/Stockfish) at the
+pinned Stockfish 19 release (`sf_19`). It applies [stockfish.patch](stockfish.patch)
+in a separate Git worktree at `build/stockfish-patched/`, keeping the submodule
+clean. It skips the NNUE download and statically
 links the Blood library into `build/stockfish-blood`. The executable targets
 the build machine's CPU. Set `JOBS=4` to limit make parallelism.
 
@@ -41,7 +43,7 @@ Wait for `bestmove`, then enter `quit`.
   reserves the tablebase and mate ranges and skips NNUE scaling, optimism and
   rule-50 damping. Stockfish still maintains its NNUE data structures.
 - To pass more position features, change the Blood export and the adapter
-  in `build/Stockfish/src/evaluate.cpp`. Save your C++ edits with
-  `git -C build/Stockfish diff HEAD > stockfish.patch` before rebuilding.
+  in `build/stockfish-patched/src/evaluate.cpp`. Save your C++ edits with
+  `git -C build/stockfish-patched diff --full-index HEAD > stockfish.patch` before rebuilding.
   The build checks that the checkout matches the patch. For a clean rebuild,
   move the generated `build/` directory aside and run `mise run build`.
