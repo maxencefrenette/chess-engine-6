@@ -1,5 +1,5 @@
 [stockfish]
-uci_elo = 2500
+uci_elo = 3000
 
 [mae]
 limit_cp = 300
@@ -8,3 +8,31 @@ limit_cp = 300
 parquet = "data/positions"
 binpack = "data/nodes5000pv2_UHO.binpack"
 sequences = 100000
+
+# Separate slopes against Stockfish 19, 2026-12-29, Ryzen 7 3800X.
+# 3+0.03, one thread, 16 MiB hash per engine. Both colors on each opening.
+# ΔElo ≈ elo_per_mae_cp * Δvalidation_mae_cp + elo_per_eval_ns * Δns_per_eval
+# Use new minus old. Positive predicted Elo favors the change.
+[calibration]
+uci_elo = 3000
+opening_pairs = 162
+games_per_level = 324
+validation_positions = 354829
+control_mae_cp = 53.9001
+control_elo_vs_stockfish = -8.58
+
+# Paired standard errors use one opening as the sampling unit.
+elo_per_mae_cp = -6.12073
+elo_per_mae_cp_se = 2.54199
+elo_per_eval_ns = -0.05362
+elo_per_eval_ns_se = 0.01238
+
+noise = [
+    { amplitude_units = 80, mae_cp = 55.9591, elo_vs_stockfish = -11.80 },
+    { amplitude_units = 160, mae_cp = 60.0328, elo_vs_stockfish = -44.20 },
+    { amplitude_units = 225, mae_cp = 64.2860, elo_vs_stockfish = -75.14 },
+]
+latency = [
+    { requested_ns = 800, extra_ns = 863.0, elo_vs_stockfish = -69.54 },
+    { requested_ns = 2000, extra_ns = 2065.9, elo_vs_stockfish = -113.22 },
+]

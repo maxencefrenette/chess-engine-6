@@ -3,6 +3,8 @@
 mod bitboard;
 mod calibration;
 mod draw;
+#[cfg(feature = "experiment")]
+pub mod experiment;
 mod features;
 mod hce;
 mod kpk;
@@ -273,7 +275,10 @@ impl Evaluator for EvalState {
 
 #[unsafe(no_mangle)]
 pub extern "C" fn chess_evaluate(state: &EvalState, board: &EvalBoard, white_to_move: bool) -> i32 {
-    state.eval(board, white_to_move)
+    let score = state.eval(board, white_to_move);
+    #[cfg(feature = "experiment")]
+    let score = experiment::perturb(board, white_to_move, score);
+    score
 }
 
 #[cfg(test)]

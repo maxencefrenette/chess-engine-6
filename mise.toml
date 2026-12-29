@@ -22,25 +22,31 @@ description = "Build Stockfish with the Rust evaluator"
 depends = ["patch-stockfish"]
 run = '''
 set -eu
-RUSTFLAGS="-C target-cpu=native" cargo build --release --locked -p chess-eval --target-dir target
+features=""
+engine=stockfish-rust
+if [ "${HCE_EXPERIMENT:-0}" = 1 ]; then
+    features=experiment
+    engine=stockfish-experiment
+fi
+RUSTFLAGS="-C target-cpu=native" cargo build --release --locked -p chess-eval --target-dir target --features "$features"
 cbindgen --crate chess-eval --output build/chess_eval.h
 lib="$PWD/target/release/libchess_eval.a"
 make -s -C build/stockfish-src/src -j"${JOBS:-$(nproc)}" all \
     DEPENDFLAGS="-std=c++17 -I$PWD/build" \
     EXTRACXXFLAGS="-DNNUE_EMBEDDING_OFF -I$PWD/build" \
-    EXTRALDFLAGS="$lib" --eval="stockfish: $lib"
-cp build/stockfish-src/src/stockfish build/stockfish-rust
+    EXTRALDFLAGS="$lib" EXE="$engine" --eval="$engine: $lib"
+cp "build/stockfish-src/src/$engine" "build/$engine"
 '''
 
 [tasks.test]
 description = "Run workspace unit tests"
-run = "cargo test --workspace --locked"
+run = "cargo test --workspace --all-features --locked"
 
 [tasks.lint]
 description = "Check Rust formatting and Clippy lints"
 run = [
   "cargo fmt --all --check",
-  "cargo clippy --workspace --all-targets --locked -- -D warnings",
+  "cargo clippy --workspace --all-features --all-targets --locked -- -D warnings",
 ]
 
 [tasks.uci]
@@ -55,6 +61,31 @@ run = [
   "git submodule update --init --checkout -- vendor/books",
   "cargo run --quiet --locked -p chess-benchmark",
 ]
+
+[tasks.build-experiment]
+hide = true
+run = [
+  "HCE_EXPERIMENT=1 mise run build-stockfish",
+  "git submodule update --init --checkout -- vendor/books",
+]
+
+[tasks.bench-noise]
+description = "Measure Elo vs MAE with uniform evaluation noise [amplitudes in engine units]"
+depends = ["build-experiment"]
+run = "cargo run --quiet --release --locked -p chess-benchmark --features calibration -- noise"
+
+[tasks.bench-latency]
+description = "Measure Elo vs evaluation latency [delays in ns]"
+depends = ["build-experiment"]
+run = "cargo run --quiet --release --locked -p chess-benchmark --features calibration -- latency"
+
+[tasks.bench-fit]
+description = "Fit Elo slopes from matching experiment directories"
+run = "cargo run --quiet --locked -p chess-benchmark -- fit"
+
+[tasks.bench-estimate]
+description = "Show Elo slopes or estimate a change [delta MAE in cp, delta ns/eval]"
+run = "cargo run --quiet --locked -p chess-benchmark -- estimate"
 
 [tasks.mae]
 description = "Measure Parquet MAE [evaluators...]"

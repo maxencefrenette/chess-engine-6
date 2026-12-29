@@ -13,10 +13,14 @@ pub fn play(
     stockfish: &Stockfish,
     cpus: &[String],
     pairs: usize,
+    experiment: Option<crate::Experiment>,
 ) -> Result<String> {
     let mut log = File::create(dir.join("match.log"))?;
     let (reader, writer) = io::pipe()?;
+    let (noise, delay) = experiment.map_or((0, 0), crate::Experiment::values);
     let mut child = Command::new("fastchess")
+        .env("HCE_NOISE", noise.to_string())
+        .env("HCE_DELAY_NS", delay.to_string())
         .current_dir(dir)
         .args(["-engine", "cmd=./Rust", "name=Rust"])
         .arg("-engine")

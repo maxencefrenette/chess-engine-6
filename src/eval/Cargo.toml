@@ -5,6 +5,7 @@ edition.workspace = true
 
 [features]
 scoring = []
+experiment = []
 training = ["scoring", "dep:nalgebra", "toml/display"]
 
 [dependencies]

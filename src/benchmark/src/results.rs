@@ -7,7 +7,9 @@ use std::{
 };
 
 // Fastchess writes games in completion order. Match by round and color.
-pub fn verify(pgn: &str, fens: &[String], opponent: &str) -> Result<()> {
+// Return one score per opening in book order, averaged over both colors.
+pub fn verify(pgn: &str, fens: &[String], opponent: &str) -> Result<Vec<f64>> {
+    let mut points = vec![0.0; fens.len()];
     let mut seen = HashSet::new();
     for game in pgn.split("[Event ").skip(1) {
         let tags: HashMap<_, _> = game
@@ -36,13 +38,21 @@ pub fn verify(pgn: &str, fens: &[String], opponent: &str) -> Result<()> {
             seen.insert((round, white)),
             "duplicate game in round {round}"
         );
+        let score = match tag("Result")? {
+            "1/2-1/2" => 0.5,
+            "1-0" if white == "Rust" => 1.0,
+            "0-1" if black == "Rust" => 1.0,
+            "1-0" | "0-1" => 0.0,
+            result => anyhow::bail!("invalid result {result} in round {round}"),
+        };
+        points[round - 1] += score / 2.0;
         ensure!(
             tag("TimeControl")? == CLOCK && tag("Termination")? == "normal",
             "invalid game in round {round}"
         );
     }
     ensure!(seen.len() == 2 * fens.len(), "incomplete pairs");
-    Ok(())
+    Ok(points)
 }
 
 pub fn history() -> Result<()> {
@@ -53,7 +63,10 @@ pub fn history() -> Result<()> {
     for entry in fs::read_dir(RESULTS)? {
         let entry = entry?;
         let report = entry.path().join("summary.txt");
-        if entry.file_name().to_string_lossy().contains("-elo") && report.is_file() {
+        if !entry.path().join("experiment.toml").exists()
+            && entry.file_name().to_string_lossy().contains("-elo")
+            && report.is_file()
+        {
             reports.push(report);
         }
     }
@@ -78,7 +91,7 @@ mod tests {
 
     fn game(white: &str, black: &str) -> String {
         format!(
-            "[Event \"Fastchess Tournament\"]\n[Round \"1\"]\n[White \"{white}\"]\n[Black \"{black}\"]\n[FEN \"opening\"]\n[Termination \"normal\"]\n[TimeControl \"{CLOCK}\"]\n\n"
+            "[Event \"Fastchess Tournament\"]\n[Round \"1\"]\n[White \"{white}\"]\n[Black \"{black}\"]\n[Result \"1-0\"]\n[FEN \"opening\"]\n[Termination \"normal\"]\n[TimeControl \"{CLOCK}\"]\n\n"
         )
     }
 
@@ -87,7 +100,24 @@ mod tests {
         let fens = ["opening".to_string()];
         let first = game("Rust", "SF");
         let second = game("SF", "Rust");
-        assert!(verify(&format!("{second}{first}"), &fens, "SF").is_ok());
+        assert_eq!(
+            verify(&format!("{second}{first}"), &fens, "SF").unwrap(),
+            [0.5]
+        );
+        let black_win = second.replace("1-0", "0-1");
+        let draw = first.replace("1-0", "1/2-1/2");
+        assert_eq!(
+            verify(&format!("{black_win}{draw}"), &fens, "SF").unwrap(),
+            [0.75]
+        );
+        assert!(
+            verify(
+                &format!("{second}{first}").replacen("1-0", "*", 1),
+                &fens,
+                "SF"
+            )
+            .is_err()
+        );
         assert!(verify(&first, &fens, "SF").is_err());
         assert!(verify(&first.repeat(2), &fens, "SF").is_err());
     }

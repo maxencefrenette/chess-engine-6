@@ -1,4 +1,5 @@
 use anyhow::{Context, Result, ensure};
+use experiment::Experiment;
 use resources::{BOOK, book, cores, stockfish_path};
 use std::{
     env,
@@ -8,7 +9,11 @@ use std::{
     process::Command,
 };
 
+mod experiment;
 mod fastchess;
+mod fit;
+#[cfg(feature = "calibration")]
+mod measure;
 mod resources;
 mod results;
 
@@ -41,10 +46,11 @@ fn output(cmd: &mut Command) -> Result<String> {
     Ok(String::from_utf8(out.stdout)?.trim_end().to_owned())
 }
 
-fn openings(pairs: usize) -> Result<Vec<String>> {
+fn openings(pairs: usize, offset: usize) -> Result<Vec<String>> {
     let mut zip = book()?;
     let lines = BufReader::new(zip.by_name(BOOK)?)
         .lines()
+        .skip(offset)
         .take(pairs)
         .collect::<io::Result<Vec<_>>>()?;
     ensure!(lines.len() == pairs, "PAIRS exceeds the opening book");
@@ -52,24 +58,46 @@ fn openings(pairs: usize) -> Result<Vec<String>> {
 }
 
 fn main() -> Result<()> {
-    let mut args = env::args().skip(1);
-    match (args.next().as_deref(), args.next()) {
-        (Some("history"), None) => return results::history(),
-        (None, None) => {}
-        _ => anyhow::bail!("usage: chess-benchmark [history]"),
-    }
-
+    let args: Vec<_> = env::args().skip(1).collect();
+    let experiments = match args.as_slice() {
+        [name] if name == "history" => return results::history(),
+        [name, changes @ ..] if name == "estimate" => return experiment::estimate(changes),
+        [name, dirs @ ..] if name == "fit" => return fit::report(dirs),
+        [name, values @ ..] if matches!(name.as_str(), "noise" | "latency") => {
+            ensure!(
+                cfg!(feature = "calibration"),
+                "run mise run bench-{name} or enable the calibration feature"
+            );
+            Experiment::levels(name, values)?
+                .into_iter()
+                .map(Some)
+                .collect()
+        }
+        [] => vec![None],
+        _ => anyhow::bail!(
+            "usage: chess-benchmark [history | noise [units ...] | latency [ns ...] | fit <match directories ...> | estimate [delta_mae_cp delta_ns]]"
+        ),
+    };
+    let offset = env::var("PAIR_OFFSET")
+        .unwrap_or_else(|_| "0".into())
+        .parse()
+        .context("invalid PAIR_OFFSET")?;
+    let engine = if experiments[0].is_some() {
+        "build/stockfish-experiment"
+    } else {
+        "build/stockfish-rust"
+    };
     for key in ["CONCURRENCY", "NODES", "SF_NODES", "TC", "SF_ELO"] {
         ensure!(
             env::var_os(key).is_none(),
-            "only PAIRS can be set, remove {key}"
+            "remove {key} to use the standard benchmark settings"
         );
     }
     let config = fs::read_to_string("config/eval.toml").context("reading config/eval.toml")?;
     let Evals { stockfish } = toml::from_str(&config).context("invalid config/eval.toml")?;
     ensure!(
         (1320..=3190).contains(&stockfish.uci_elo),
-        "stockfish.uci_elo must be between 1320 and 3190"
+        "uci_elo must be between 1320 and 3190"
     );
     let pairs: usize = env::var("PAIRS")
         .unwrap_or_else(|_| "100".into())
@@ -77,8 +105,8 @@ fn main() -> Result<()> {
         .context("invalid PAIRS")?;
     ensure!(pairs > 0, "PAIRS must be positive");
     ensure!(
-        Path::new("build/stockfish-rust").is_file(),
-        "missing engine, run mise run build-stockfish first"
+        Path::new(engine).is_file(),
+        "missing {engine}, run the corresponding mise benchmark task"
     );
     fs::create_dir_all(RESULTS)?;
     let lock = File::create(format!("{RESULTS}/match.lock"))?;
@@ -86,16 +114,29 @@ fn main() -> Result<()> {
 
     let cpus = cores()?;
     let baseline = stockfish_path()?;
-    let fens = openings(pairs)?;
-    let dir = prepare(&baseline, &fens, &cpus, &stockfish)?;
-    let summary = fastchess::play(&dir, &baseline, &stockfish, &cpus, pairs)?;
-    results::verify(
-        &fs::read_to_string(dir.join("games.pgn"))?,
-        &fens,
-        &stockfish.name(),
-    )?;
-    fs::write(dir.join("summary.txt"), summary)?;
-    println!("Verified {pairs} pairs in {}", dir.display());
+    let fens = openings(pairs, offset)?;
+    let mut dirs = Vec::new();
+    let compare = experiments.len() > 1 && experiments.contains(&Some(Experiment::Control));
+    for experiment in experiments {
+        if let Some(trial) = experiment {
+            println!("Experiment {trial:?}");
+        }
+        let dir = prepare(
+            &baseline, &fens, &cpus, &stockfish, engine, offset, experiment,
+        )?;
+        let summary = fastchess::play(&dir, &baseline, &stockfish, &cpus, pairs, experiment)?;
+        results::verify(
+            &fs::read_to_string(dir.join("games.pgn"))?,
+            &fens,
+            &stockfish.name(),
+        )?;
+        fs::write(dir.join("summary.txt"), summary)?;
+        println!("Verified {pairs} pairs in {}", dir.display());
+        dirs.push(dir.display().to_string());
+    }
+    if compare {
+        fit::report(&dirs)?;
+    }
     Ok(())
 }
 
@@ -104,6 +145,9 @@ fn prepare(
     fens: &[String],
     cpus: &[String],
     stockfish: &Stockfish,
+    engine: &str,
+    offset: usize,
+    experiment: Option<Experiment>,
 ) -> Result<PathBuf> {
     let opponent = stockfish.name();
     let elo = stockfish.uci_elo;
@@ -111,12 +155,27 @@ fn prepare(
     let status = output(Command::new("git").args(["status", "--short"]))?;
     let dirty = if status.is_empty() { "" } else { "-dirty" };
     let date = output(Command::new("date").args(["-u", "+%Y%m%dT%H%M%SZ"]))?;
-    let dir = PathBuf::from(RESULTS).join(format!("{date}-{}{dirty}-elo{elo}", &revision[..7]));
+    let prefix = if experiment.is_some() {
+        "experiment-"
+    } else {
+        ""
+    };
+    let dir =
+        PathBuf::from(RESULTS).join(format!("{prefix}{date}-{}{dirty}-elo{elo}", &revision[..7]));
     fs::create_dir(&dir)?;
     let pairs = fens.len();
     println!("Match files: {}", dir.display());
     fs::write(dir.join("openings.epd"), fens.join("\n") + "\n")?;
-    fs::copy("build/stockfish-rust", dir.join("Rust"))?;
+    fs::copy(engine, dir.join("Rust"))?;
+    #[cfg(feature = "calibration")]
+    if let Some(trial) = experiment {
+        let (noise, delay) = trial.values();
+        let inputs = measure::inputs(trial)?;
+        let text = format!(
+            "noise = {noise}\ndelay_ns = {delay}\noffset = {offset}\npairs = {pairs}\nuci_elo = {elo}\n{inputs}"
+        );
+        fs::write(dir.join("experiment.toml"), text)?;
+    }
     let version = output(Command::new("fastchess").arg("-version"))?;
     let hashes = output(
         Command::new("sha256sum")
@@ -129,7 +188,7 @@ fn prepare(
     fs::write(
         dir.join("manifest.txt"),
         format!(
-            "{revision}\n{status}\n{version}\nCPUs {list}, TC {CLOCK}, opponent {opponent}\nBook: {BOOK}, first {pairs} positions\n{hashes}\n"
+            "{revision}\n{status}\n{version}\nCPUs {list}, TC {CLOCK}, opponent {opponent}\nBook: {BOOK}, {pairs} positions at offset {offset}\n{hashes}\n"
         ),
     )?;
 

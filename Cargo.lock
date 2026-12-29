@@ -369,6 +369,8 @@ name = "chess-benchmark"
 version = "0.1.0"
 dependencies = [
  "anyhow",
+ "chess-dataset",
+ "chess-eval",
  "serde",
  "toml",
  "zip",
