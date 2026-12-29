@@ -1,0 +1,136 @@
+use crate::{EvalBoard, EvalState, Evaluator, bishop_pair};
+use shakmaty::{Bitboard, Color, Role, attacks};
+
+pub(super) struct Hce {
+    pub tempo: i32,
+}
+
+fn passed_pawns(pawns: u64, enemy: u64) -> u64 {
+    // Both masks face north. Fill behind enemy pawns and on adjacent files.
+    let west = (enemy & !0x0101_0101_0101_0101) >> 1;
+    let east = (enemy & !0x8080_8080_8080_8080) << 1;
+    let mut blocked = (enemy | west | east) >> 8;
+    blocked |= blocked >> 8;
+    blocked |= blocked >> 16;
+    blocked |= blocked >> 32;
+    pawns & !blocked
+}
+
+#[derive(Default)]
+struct Side {
+    mg: i32,
+    eg: i32,
+    attacks: u64,
+}
+
+fn evaluate_side(state: &EvalState, b: &EvalBoard, color: Color) -> Side {
+    let mut score = Side::default();
+    let own = if color.is_white() { b.white } else { b.black };
+    let occupied = Bitboard(b.white | b.black);
+    let pieces = [b.pawns, b.knights, b.bishops, b.rooks, b.queens, b.kings];
+    for ((role, mask), table) in Role::ALL.into_iter().zip(pieces).zip(&state.squares) {
+        // Reference mobility and bonus per extra reachable square in each phase.
+        let (base, mg, eg) = match role {
+            Role::Knight => (4, 14, 12),
+            Role::Bishop => (6, 12, 10),
+            Role::Rook => (7, 7, 9),
+            Role::Queen => (12, 4, 6),
+            _ => (0, 0, 0),
+        };
+        let mut role_attacks = 0;
+        for sq in Bitboard(mask & own) {
+            let moves = attacks::attacks(sq, role.of(color), occupied).0;
+            role_attacks |= moves;
+            let mobility = (moves & !own).count_ones() as i32 - base;
+            let relative = if color.is_white() {
+                sq
+            } else {
+                sq.flip_vertical()
+            };
+            let [middle, end] = table[relative as usize];
+            score.mg += middle + mobility * mg;
+            score.eg += end + mobility * eg;
+        }
+        score.attacks |= role_attacks;
+        if role == Role::Pawn {
+            let targets = (b.knights | b.bishops | b.rooks | b.queens) & !own;
+            let threats = (targets & role_attacks).count_ones() as i32;
+            score.mg += 160 * threats;
+            score.eg += 190 * threats;
+        }
+    }
+    let relative = |bits: u64| {
+        if color.is_white() {
+            bits
+        } else {
+            bits.swap_bytes()
+        }
+    };
+    let passed = passed_pawns(relative(b.pawns & own), relative(b.pawns & !own));
+    for sq in Bitboard(passed) {
+        let bonus = [0, 5, 10, 20, 50, 110, 200, 0][sq.rank() as usize];
+        score.mg += bonus;
+        score.eg += 2 * bonus;
+    }
+    score
+}
+
+// Credit only the most valuable undefended target. Attacks ignore pins.
+fn capture_bonus(b: &EvalBoard, loose: u64) -> i32 {
+    if loose & b.queens != 0 {
+        2200
+    } else if loose & b.rooks != 0 {
+        1160
+    } else if loose & (b.knights | b.bishops) != 0 {
+        720
+    } else if loose & b.pawns != 0 {
+        180
+    } else {
+        0
+    }
+}
+
+impl Evaluator for Hce {
+    fn eval(&self, state: &EvalState, b: &EvalBoard, white_to_move: bool) -> i32 {
+        let white = evaluate_side(state, b, Color::White);
+        let black = evaluate_side(state, b, Color::Black);
+        let (us, them, own, enemy) = if white_to_move {
+            (white, black, b.white, b.black)
+        } else {
+            (black, white, b.black, b.white)
+        };
+        // Starting material has 24 phase points. Promotions can push it above 24.
+        let phase = (b.knights.count_ones()
+            + b.bishops.count_ones()
+            + 2 * b.rooks.count_ones()
+            + 4 * b.queens.count_ones())
+        .min(24) as i32;
+        let score = ((us.mg - them.mg) * phase + (us.eg - them.eg) * (24 - phase)) / 24;
+        // Opposite-colored bishops with no other pieces except pawns and kings.
+        let score = if b.knights | b.rooks | b.queens == 0
+            && (b.bishops & b.white).count_ones() == 1
+            && (b.bishops & b.black).count_ones() == 1
+            && (b.bishops & 0x55aa_55aa_55aa_55aa).count_ones() == 1
+        {
+            score / 2
+        } else {
+            score
+        };
+        score
+            + bishop_pair::evaluate(b, own, enemy)
+            + self.tempo
+            + capture_bonus(b, enemy & us.attacks & !them.attacks)
+    }
+}
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn only_enemy_pawns_ahead_on_nearby_files_stop_passers() {
+        let a4 = 1 << 24;
+        assert_eq!(passed_pawns(a4, 1 << 33), 0); // b5
+        assert_eq!(passed_pawns(a4, 1 << 56), 0); // a8
+        assert_eq!(passed_pawns(a4, (1 << 17) | (1 << 39)), a4); // b3 and h5
+    }
+}
