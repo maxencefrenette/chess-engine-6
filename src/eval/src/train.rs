@@ -2,9 +2,6 @@ use crate::{Sample, hce::Hce, params::Weights};
 use anyhow::{Context, Result};
 use nalgebra::{SMatrix, SVector};
 
-// Tempo, bishop pair, then middlegame/endgame balances for pawn through queen.
-type Features = SVector<f64, 12>;
-
 impl Tunable for Weights {
     fn coordinates(&mut self) -> impl Iterator<Item = &mut i32> {
         use std::slice::from_mut;
@@ -32,21 +29,30 @@ impl Tunable for Weights {
     }
 }
 
-impl Hce {
-    fn features(&self, sample: &Sample) -> Features {
+// The first coordinates in both HCEs are tempo, bishop pair and material.
+// Blended HCEs have two columns per piece. Endgames have one.
+pub(super) fn fit<const N: usize, W: Tunable, E: crate::Evaluator>(
+    mut weights: W,
+    samples: &[Sample],
+    limit: i32,
+    build: impl Fn(W) -> Option<E>,
+    phase: impl Fn(&E, &crate::EvalBoard) -> Option<f64>,
+    bishop_scale: i32,
+) -> Result<E> {
+    let features = |model: &E, sample: &Sample| {
         let b = &sample.board;
         let (us, them) = if sample.white_to_move {
             (b.white, b.black)
         } else {
             (b.black, b.white)
         };
-        let mg = f64::from(self.game_phase(b)) / f64::from(self.weights.max_phase);
-        let scale = if Self::opposite_bishops(b) {
-            f64::from(self.weights.opposite_bishops_percent) / 100.0
+        let mg = phase(model, b);
+        let scale = if Hce::opposite_bishops(b) {
+            f64::from(bishop_scale) / 100.0
         } else {
             1.0
         };
-        let mut x = Features::zeros();
+        let mut x = SVector::<f64, N>::zeros();
         x[0] = 1.0;
         x[1] = f64::from((b.bishops & us).count_ones() >= 2)
             - f64::from((b.bishops & them).count_ones() >= 2);
@@ -56,69 +62,62 @@ impl Hce {
         {
             let balance =
                 f64::from((pieces & us).count_ones()) - f64::from((pieces & them).count_ones());
-            x[2 + 2 * i] = balance * mg * scale;
-            x[3 + 2 * i] = balance * (1.0 - mg) * scale;
+            if let Some(mg) = mg {
+                x[2 + 2 * i] = balance * mg * scale;
+                x[3 + 2 * i] = balance * (1.0 - mg) * scale;
+            } else {
+                x[2 + i] = balance * scale;
+            }
         }
         x * (100.0 / sample.units_per_pawn)
-    }
+    };
 
-    // Ridge regression on the residual keeps unsupported weights close to their starting values.
-    fn correction(&self, samples: &[Sample], limit: i32, offset: Features) -> Result<Features> {
+    let mut model = build(weights).context("invalid initial HCE weights")?;
+    let mut best = crate::total_error(&model, samples, limit);
+    let mut offset = SVector::<f64, N>::zeros();
+    for _ in 0..8 {
+        // Ridge regression keeps unsupported weights close to their starting values.
         const RIDGE: f64 = 10.0;
-        let mut gram = SMatrix::<f64, 12, 12>::identity() * RIDGE;
+        let mut gram = SMatrix::<f64, N, N>::identity() * RIDGE;
         let mut rhs = -RIDGE * offset;
         for sample in samples {
-            let x = self.features(sample);
-            let residual = sample.residual(self, limit);
+            let x = features(&model, sample);
+            let residual = sample.residual(&model, limit);
             gram += x * x.transpose();
             rhs += x * residual as f64;
         }
-        Ok(gram
+        let delta = gram
             .cholesky()
             .context("failed to solve HCE regression")?
-            .solve(&rhs))
-    }
-
-    pub(super) fn fit(&mut self, samples: &[Sample], limit: i32) -> Result<()> {
-        let mut best = crate::total_error(self, samples, limit);
-        let mut offset = Features::zeros();
-        for _ in 0..8 {
-            let delta = self.correction(samples, limit, offset)?;
-            let mut improved = false;
-            // Rounding and clipping make the linear model approximate. Check the actual evaluator.
-            for step in [1.0, 0.5, 0.25, 0.125] {
-                let mut w = self.weights;
-                let update = (delta * step).map(|v| v.round() as i32);
-                w.tempo += update[0];
-                w.bishop_pair += update[1];
-                for (v, d) in w.material.iter_mut().flatten().zip(update.iter().skip(2)) {
-                    *v += d;
-                }
-                let candidate = Self::new(w);
-                let loss = crate::total_error(&candidate, samples, limit);
-                if loss < best {
-                    offset += update.map(f64::from);
-                    *self = candidate;
-                    best = loss;
-                    improved = true;
-                    break;
-                }
+            .solve(&rhs);
+        let mut improved = false;
+        // Rounding and clipping make the linear model approximate. Check the actual evaluator.
+        for step in [1.0, 0.5, 0.25, 0.125] {
+            let mut w = weights;
+            let update = (delta * step).map(|v| v.round() as i32);
+            for (v, d) in w.coordinates().zip(update.iter()) {
+                *v += d;
             }
-            if !improved {
+            let candidate = build(w).context("invalid regression weights")?;
+            let loss = crate::total_error(&candidate, samples, limit);
+            if loss < best {
+                offset += update.map(f64::from);
+                model = candidate;
+                weights = w;
+                best = loss;
+                improved = true;
                 break;
             }
         }
-        // Refine every weight against the actual loss, including nonlinear terms.
-        refine(&mut self.weights, &[16, 4, 1], best, |w| {
-            if w.valid() {
-                crate::total_error(&Self::new(*w), samples, limit)
-            } else {
-                u64::MAX
-            }
-        });
-        *self = Self::new(self.weights);
-        Ok(())
+        if !improved {
+            break;
+        }
     }
+    // Refine every weight against the actual loss, including nonlinear terms.
+    refine(&mut weights, &[16, 4, 1], best, |w| {
+        build(*w).map_or(u64::MAX, |e| crate::total_error(&e, samples, limit))
+    });
+    build(weights).context("invalid tuned HCE weights")
 }
 
 pub(super) fn save(path: &std::path::Path, weights: &impl serde::Serialize) -> Result<()> {
@@ -211,7 +210,7 @@ mod tests {
                 _ => assert_eq!(value.as_integer(), Some(37)),
             }
         }
-        let mut weights = params::init().buckets[8].weights;
+        let mut weights = params::init().buckets[4].weights;
         assert!(weights.development.is_some());
         for weight in weights.coordinates() {
             *weight = 37;

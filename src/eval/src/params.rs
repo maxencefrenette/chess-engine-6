@@ -30,10 +30,6 @@ pub(super) struct Weights {
 pub(super) fn init() -> EvalState {
     // Embed the weights so the engine also works in Fastchess's match directory.
     let inputs = [
-        include_str!("../../../config/hce/01-08-unequal-count-gap2plus.toml"),
-        include_str!("../../../config/hce/01-08-unequal-count-gap0-1.toml"),
-        include_str!("../../../config/hce/01-08-equal-count-gap0-3.toml"),
-        include_str!("../../../config/hce/01-08-equal-count-gap4plus.toml"),
         include_str!("../../../config/hce/09-16-gap0-1.toml"),
         include_str!("../../../config/hce/09-16-gap2plus.toml"),
         include_str!("../../../config/hce/17-24-gap0-1.toml"),
@@ -43,6 +39,28 @@ pub(super) fn init() -> EvalState {
         include_str!("../../../config/hce/17-24-gap0-1-flanks.toml"),
     ];
     EvalState {
+        endgames: [
+            include_str!("../../../config/endgame/unequal-gap2plus-rookless-0p.toml"),
+            include_str!("../../../config/endgame/unequal-gap2plus-rookless-1p.toml"),
+            include_str!("../../../config/endgame/unequal-gap2plus-rookless-2p.toml"),
+            include_str!("../../../config/endgame/unequal-gap2plus-rookless-3pplus.toml"),
+            include_str!("../../../config/endgame/unequal-gap2plus-rook-0p.toml"),
+            include_str!("../../../config/endgame/unequal-gap2plus-rook-1p.toml"),
+            include_str!("../../../config/endgame/unequal-gap2plus-rook-2p.toml"),
+            include_str!("../../../config/endgame/unequal-gap2plus-rook-3pplus.toml"),
+            include_str!("../../../config/endgame/unequal-gap0-1-0-1pq.toml"),
+            include_str!("../../../config/endgame/unequal-gap0-1-2pq.toml"),
+            include_str!("../../../config/endgame/unequal-gap0-1-3pluspq.toml"),
+            include_str!("../../../config/endgame/equal-gap0-3-0p.toml"),
+            include_str!("../../../config/endgame/equal-gap0-3-1p.toml"),
+            include_str!("../../../config/endgame/equal-gap0-3-2p.toml"),
+            include_str!("../../../config/endgame/equal-gap0-3-3pplus.toml"),
+            include_str!("../../../config/endgame/equal-gap4plus-no-minor-0-1pq.toml"),
+            include_str!("../../../config/endgame/equal-gap4plus-no-minor-2pluspq.toml"),
+            include_str!("../../../config/endgame/equal-gap4plus-minor-0-1pq.toml"),
+            include_str!("../../../config/endgame/equal-gap4plus-minor-2pluspq.toml"),
+        ]
+        .map(|s| crate::endgame::Endgame::parse(s).expect("invalid endgame weights")),
         opening: toml::from_str(include_str!("../../../config/opening.toml"))
             .expect("invalid opening weights"),
         rooks: toml::from_str(include_str!("../../../config/rooks.toml"))

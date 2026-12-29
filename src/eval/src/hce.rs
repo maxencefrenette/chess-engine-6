@@ -9,11 +9,48 @@ pub(super) struct Hce {
 }
 
 #[derive(Default)]
-struct Side {
-    mg: i32,
-    eg: i32,
-    attacks: u64,
+pub(super) struct Side<T> {
+    pub value: T,
+    pub attacks: u64,
+    pub threats: i32,
+    pub passed: u64,
     king_ring: u64,
+}
+
+pub(super) fn evaluate_side<T: Default>(
+    b: &EvalBoard,
+    color: Color,
+    mut piece: impl FnMut(&mut T, usize, usize, i32),
+) -> Side<T> {
+    let mut score = Side::default();
+    let own = if color.is_white() { b.white } else { b.black };
+    let occupied = Bitboard(b.white | b.black);
+    let pieces = [b.pawns, b.knights, b.bishops, b.rooks, b.queens, b.kings];
+    for (i, role) in Role::ALL.into_iter().enumerate() {
+        let mask = pieces[i] & own;
+        let mut role_attacks = 0;
+        for sq in Bitboard(mask) {
+            let moves = attacks::attacks(sq, role.of(color), occupied).0;
+            role_attacks |= moves;
+            let mobility = (moves & !own).count_ones() as i32;
+            let relative = if color.is_white() {
+                sq
+            } else {
+                sq.flip_vertical()
+            };
+            piece(&mut score.value, i, relative as usize, mobility);
+        }
+        score.attacks |= role_attacks;
+        if role == Role::King {
+            score.king_ring = role_attacks;
+        } else if role == Role::Pawn {
+            let targets = (b.knights | b.bishops | b.rooks | b.queens) & !own;
+            score.threats = (targets & role_attacks).count_ones() as i32;
+        }
+    }
+    let relative = orient(color.is_white());
+    score.passed = passed_pawns(relative(b.pawns & own), relative(b.pawns & !own));
+    score
 }
 
 impl Hce {
@@ -33,54 +70,37 @@ impl Hce {
             && (b.bishops & 0x55aa_55aa_55aa_55aa).count_ones() == 1
     }
 
-    fn evaluate_side(&self, b: &EvalBoard, color: Color) -> Side {
-        let mut score = Side::default();
-        let own = if color.is_white() { b.white } else { b.black };
-        let occupied = Bitboard(b.white | b.black);
-        let pieces = [b.pawns, b.knights, b.bishops, b.rooks, b.queens, b.kings];
-        for (i, role) in Role::ALL.into_iter().enumerate() {
-            let mask = pieces[i] & own;
-            let table = &self.squares[i];
+    fn side(&self, b: &EvalBoard, color: Color) -> Side<[i32; 2]> {
+        let mut side = evaluate_side(b, color, |value: &mut [i32; 2], i, sq, mobility| {
             let [base, mg, eg] = self.weights.mobility[i];
-            let mut role_attacks = 0;
-            for sq in Bitboard(mask) {
-                let moves = attacks::attacks(sq, role.of(color), occupied).0;
-                role_attacks |= moves;
-                let mobility = (moves & !own).count_ones() as i32 - base;
-                let relative = if color.is_white() {
-                    sq
-                } else {
-                    sq.flip_vertical()
-                };
-                let [middle, end] = table[relative as usize];
-                score.mg += middle + mobility * mg;
-                score.eg += end + mobility * eg;
-            }
-            score.attacks |= role_attacks;
-            if role == Role::King {
-                score.king_ring = role_attacks;
-            } else if role == Role::Pawn {
-                let targets = (b.knights | b.bishops | b.rooks | b.queens) & !own;
-                let threats = (targets & role_attacks).count_ones() as i32;
-                score.mg += self.weights.pawn_threat[0] * threats;
-                score.eg += self.weights.pawn_threat[1] * threats;
-            }
+            let [middle, end] = self.squares[i][sq];
+            value[0] += middle + (mobility - base) * mg;
+            value[1] += end + (mobility - base) * eg;
+        });
+        for i in 0..2 {
+            side.value[i] += self.weights.pawn_threat[i] * side.threats;
         }
-        let relative = orient(color.is_white());
-        let passed = passed_pawns(relative(b.pawns & own), relative(b.pawns & !own));
-        for sq in Bitboard(passed) {
+        for sq in Bitboard(side.passed) {
             let [mg, eg] = self.weights.passed_pawn[sq.rank() as usize];
-            score.mg += mg;
-            score.eg += eg;
+            side.value[0] += mg;
+            side.value[1] += eg;
         }
-        score
+        side
     }
 }
 
 impl Evaluator for Hce {
     #[cfg(feature = "training")]
     fn train(&mut self, samples: &[crate::Sample], limit: i32) -> anyhow::Result<()> {
-        self.fit(samples, limit)
+        *self = crate::train::fit::<12, _, _>(
+            self.weights,
+            samples,
+            limit,
+            |w| w.valid().then(|| Self::new(w)),
+            |h, b| Some(f64::from(h.game_phase(b)) / f64::from(h.weights.max_phase)),
+            self.weights.opposite_bishops_percent,
+        )?;
+        Ok(())
     }
 
     #[cfg(feature = "training")]
@@ -95,16 +115,16 @@ impl Evaluator for Hce {
     }
 
     fn eval(&self, b: &EvalBoard, white_to_move: bool) -> i32 {
-        let white = self.evaluate_side(b, Color::White);
-        let black = self.evaluate_side(b, Color::Black);
+        let white = self.side(b, Color::White);
+        let black = self.side(b, Color::Black);
         let (us, them, own, enemy) = if white_to_move {
             (white, black, b.white, b.black)
         } else {
             (black, white, b.black, b.white)
         };
         let phase = self.game_phase(b);
-        let score = ((us.mg - them.mg) * phase
-            + (us.eg - them.eg) * (self.weights.max_phase - phase))
+        let score = ((us.value[0] - them.value[0]) * phase
+            + (us.value[1] - them.value[1]) * (self.weights.max_phase - phase))
             / self.weights.max_phase;
         let score = if Self::opposite_bishops(b) {
             score * self.weights.opposite_bishops_percent / 100
@@ -146,7 +166,7 @@ mod tests {
         // White has one home-rank minor and one shelter pawn. The black
         // bishop attacks e2 and f1 next to the white king.
         let b = crate::bitboard::board("4k3/8/8/1b6/8/8/5P2/1N2K3 w");
-        let mut hce = crate::chess_init().buckets[8];
+        let mut hce = crate::chess_init().buckets[4];
         hce.weights.development = None;
         let white = hce.eval(&b, true);
         let black = hce.eval(&b, false);

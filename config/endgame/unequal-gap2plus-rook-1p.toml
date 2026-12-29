@@ -1,0 +1,14 @@
+tempo = 3
+bishop_pair = 341
+material = [159, 379, 343, 761, 1547]
+center = [23, 7, 43, -13, 17, 5]
+pawn_rank = [0, 186, 44, 120, 152, 121, 30, 0]
+pawn_center_file = 63
+rook_seventh = 9
+king_rank = 13
+king_center_file = -40
+mobility = [[-2, 16], [-70, 1], [36, 1], [-13, 5], [-104, 1], [0, -27]]
+pawn_threat = 54
+passed_pawn = [0, 185, 58, 89, 151, 225, 168, 0]
+capture = [323, 490, 489, 1140, 2131]
+opposite_bishops_percent = 7

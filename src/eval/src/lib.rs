@@ -1,6 +1,7 @@
 //! Static evaluation in Stockfish internal units, from the side to move.
 
 mod bitboard;
+mod endgame;
 mod hce;
 mod kpk;
 mod opening;
@@ -23,18 +24,15 @@ use std::sync::LazyLock;
 /// Opaque to C++. Rust owns the evaluator instances for the process lifetime.
 #[derive(Clone)]
 pub struct EvalState {
-    buckets: [Hce; 11],
+    buckets: [Hce; 7],
+    endgames: [endgame::Endgame; 19],
     pawns: pawns::Pawns,
     rooks: rooks::Rooks,
     opening: opening::Opening,
 }
 
 /// cbindgen:ignore
-pub const BUCKETS: [&str; 14] = [
-    "hce/01-08-unequal-count-gap2plus",
-    "hce/01-08-unequal-count-gap0-1",
-    "hce/01-08-equal-count-gap0-3",
-    "hce/01-08-equal-count-gap4plus",
+pub const BUCKETS: [&str; 29] = [
     "hce/09-16-gap0-1",
     "hce/09-16-gap2plus",
     "hce/17-24-gap0-1",
@@ -45,10 +43,30 @@ pub const BUCKETS: [&str; 14] = [
     "pawns",
     "rooks",
     "opening",
+    "endgame/unequal-gap2plus-rookless-0p",
+    "endgame/unequal-gap2plus-rookless-1p",
+    "endgame/unequal-gap2plus-rookless-2p",
+    "endgame/unequal-gap2plus-rookless-3pplus",
+    "endgame/unequal-gap2plus-rook-0p",
+    "endgame/unequal-gap2plus-rook-1p",
+    "endgame/unequal-gap2plus-rook-2p",
+    "endgame/unequal-gap2plus-rook-3pplus",
+    "endgame/unequal-gap0-1-0-1pq",
+    "endgame/unequal-gap0-1-2pq",
+    "endgame/unequal-gap0-1-3pluspq",
+    "endgame/equal-gap0-3-0p",
+    "endgame/equal-gap0-3-1p",
+    "endgame/equal-gap0-3-2p",
+    "endgame/equal-gap0-3-3pplus",
+    "endgame/equal-gap4plus-no-minor-0-1pq",
+    "endgame/equal-gap4plus-no-minor-2pluspq",
+    "endgame/equal-gap4plus-minor-0-1pq",
+    "endgame/equal-gap4plus-minor-2pluspq",
 ];
-const PAWNS: usize = 11;
-const ROOKS: usize = 12;
-const OPENING: usize = 13;
+const PAWNS: usize = 7;
+const ROOKS: usize = 8;
+const OPENING: usize = 9;
+const ENDGAME: usize = 10;
 
 impl EvalBoard {
     // Keep routing independent of the weights being trained.
@@ -66,6 +84,29 @@ impl EvalBoard {
     fn kings_on_home_flanks(&self) -> bool {
         // Files a-c or g-h on each king's own back rank.
         self.kings & self.white & 0xc7 != 0 && self.kings & self.black & (0xc7 << 56) != 0
+    }
+
+    // Endgame names use p for pawn count and pq for the combined pawn and queen count.
+    // Count and gap compare the two sides. The remaining splits use the entire board.
+    fn endgame_bucket(&self, gap: u32) -> usize {
+        let pawns = self.pawns.count_ones() as usize;
+        let pawns_and_queens = pawns + self.queens.count_ones() as usize;
+        if self.white.count_ones() != self.black.count_ones() {
+            if gap >= 2 {
+                let base = if self.rooks == 0 { 0 } else { 4 };
+                return base + pawns.min(3);
+            }
+            return 8 + pawns_and_queens.saturating_sub(1).min(2);
+        }
+        if gap < 4 {
+            return 11 + pawns.min(3);
+        }
+        let base = if self.bishops | self.knights == 0 {
+            15
+        } else {
+            17
+        };
+        base + usize::from(pawns_and_queens >= 2)
     }
 
     pub fn training_bucket(&self) -> Option<usize> {
@@ -91,22 +132,14 @@ impl EvalBoard {
         }
         let gap = self.material_gap();
         Some(match count {
-            25.. if gap == 0 => 9,
-            25.. => 8,
-            17..=24 if gap >= 2 => 7,
-            17..=24 if self.kings_on_home_flanks() => 10,
-            17..=24 => 6,
-            9..=16 if gap >= 2 => 5,
-            9..=16 => 4,
-            0..=8 if self.white.count_ones() == self.black.count_ones() => {
-                if gap >= 4 {
-                    3
-                } else {
-                    2
-                }
-            }
-            0..=8 if gap < 2 => 1,
-            0..=8 => 0,
+            25.. if gap == 0 => 5,
+            25.. => 4,
+            17..=24 if gap >= 2 => 3,
+            17..=24 if self.kings_on_home_flanks() => 6,
+            17..=24 => 2,
+            9..=16 if gap >= 2 => 1,
+            9..=16 => 0,
+            0..=8 => ENDGAME + self.endgame_bucket(gap),
         })
     }
 }
@@ -142,6 +175,7 @@ impl EvalState {
             Some(OPENING) => &self.opening,
             Some(PAWNS) => &self.pawns,
             Some(ROOKS) => &self.rooks,
+            Some(i) if i >= ENDGAME => &self.endgames[i - ENDGAME],
             Some(i) => &self.buckets[i],
             None => &*kpk::KPK,
         }
@@ -157,7 +191,8 @@ impl EvalState {
                     &mut self.pawns as &mut dyn Evaluator,
                     &mut self.rooks,
                     &mut self.opening,
-                ]),
+                ])
+                .chain(self.endgames.iter_mut().map(|h| h as &mut dyn Evaluator)),
         )
     }
 }
@@ -211,31 +246,69 @@ mod tests {
     fn routes_hce_by_count_and_material() {
         let state = chess_init();
         for (fen, expected) in [
-            ("rnb1kbnr/pppppppp/8/8/8/8/PPPPPPPP/RNB1KBNR", 9), // 30
-            ("r1bqkb1r/ppppp3/8/8/8/8/PPPPPP2/RNBQKBNR", 8),    // 25
-            ("rnbqkbnr/pppp4/8/8/8/8/PPPP4/RNBQKBNR", 6),       // 24
-            ("rnbqkbnr/ppppp3/8/8/8/8/PPP5/RNBQKBNR", 7),
-            ("2kr3r/pppppppp/8/8/8/8/PPPPPPPP/R4RK1", 10),
-            ("2kr3r/pppppppp/8/8/8/8/PPPPPP2/R4RK1", 7),
-            ("2kr3r/pppppppp/8/8/8/8/PPPPPPPP/R3K2R", 6),
-            ("rnbqkbnr/8/8/8/8/8/P7/RNBQKBNR", 6), // 17
-            ("rnbqkbnr/8/8/8/8/8/8/RNBQKBNR", 4),  // 16
-            ("r3k2r/pp6/8/8/8/8/P7/R3K2R", 4),     // 9
-            ("r3k2r/ppp5/8/8/8/8/P7/R3K2R", 5),
-            ("r3k2r/p7/8/8/8/8/P7/R3K2R", 2), // 8
-            ("r3k2r/8/8/8/8/8/PP6/R3K2R", 0),
-            ("r3k2r/8/8/8/8/8/P7/R3K2R", 1),
-            ("4k2r/8/8/8/8/8/8/3QK3", 3),
-            ("4k2r/8/8/8/8/8/8/3BK3", 2),
-            ("rnb1kbnr/pppppppp/8/8/8/8/PPPPPPPP/RNBQKBN1", 8),
+            ("rnb1kbnr/pppppppp/8/8/8/8/PPPPPPPP/RNB1KBNR", 5), // 30
+            ("r1bqkb1r/ppppp3/8/8/8/8/PPPPPP2/RNBQKBNR", 4),    // 25
+            ("rnbqkbnr/pppp4/8/8/8/8/PPPP4/RNBQKBNR", 2),       // 24
+            ("rnbqkbnr/ppppp3/8/8/8/8/PPP5/RNBQKBNR", 3),
+            ("2kr3r/pppppppp/8/8/8/8/PPPPPPPP/R4RK1", 6),
+            ("2kr3r/pppppppp/8/8/8/8/PPPPPP2/R4RK1", 3),
+            ("2kr3r/pppppppp/8/8/8/8/PPPPPPPP/R3K2R", 2),
+            ("rnbqkbnr/8/8/8/8/8/P7/RNBQKBNR", 2), // 17
+            ("rnbqkbnr/8/8/8/8/8/8/RNBQKBNR", 0),  // 16
+            ("r3k2r/pp6/8/8/8/8/P7/R3K2R", 0),     // 9
+            ("r3k2r/ppp5/8/8/8/8/P7/R3K2R", 1),
+            ("r3k2r/p7/8/8/8/8/P7/R3K2R", 23), // 8
+            ("r3k2r/8/8/8/8/8/PP6/R3K2R", 16),
+            ("r3k2r/8/8/8/8/8/P7/R3K2R", 18),
+            ("4k2r/8/8/8/8/8/8/3QK3", 25),
+            ("4k2r/8/8/8/8/8/8/3BK3", 21),
+            ("rnb1kbnr/pppppppp/8/8/8/8/PPPPPPPP/RNBQKBN1", 4),
         ] {
             let b = board(fen);
             assert_eq!(b.training_bucket(), Some(expected), "{fen}");
             assert_eq!(
                 chess_evaluate(state, &b, true),
-                state.buckets[expected].eval(&b, true),
+                if expected >= ENDGAME {
+                    state.endgames[expected - ENDGAME].eval(&b, true)
+                } else {
+                    state.buckets[expected].eval(&b, true)
+                },
                 "{fen}"
             );
+        }
+    }
+
+    #[test]
+    fn routes_material_endings_by_pawns_queens_and_minors() {
+        for (fen, name) in [
+            (
+                "4k3/8/8/8/8/8/PPP5/2B1K3",
+                "endgame/unequal-gap2plus-rookless-3pplus",
+            ),
+            (
+                "4k3/8/8/8/8/8/PPP5/R3K3",
+                "endgame/unequal-gap2plus-rook-3pplus",
+            ),
+            ("4k2r/8/8/8/8/8/PP6/2B1K3", "endgame/unequal-gap0-1-2pq"),
+            (
+                "4k2r/8/8/8/8/8/8/3QK3",
+                "endgame/equal-gap4plus-no-minor-0-1pq",
+            ),
+            (
+                "4k3/p7/8/8/8/8/8/3QK3",
+                "endgame/equal-gap4plus-no-minor-2pluspq",
+            ),
+            (
+                "4k1n1/8/8/8/8/8/8/3QK3",
+                "endgame/equal-gap4plus-minor-0-1pq",
+            ),
+            (
+                "4k1n1/p7/8/8/8/8/P7/3QK3",
+                "endgame/equal-gap4plus-minor-2pluspq",
+            ),
+        ] {
+            let b = board(fen);
+            assert_eq!(BUCKETS[b.training_bucket().unwrap()], name, "{fen}");
         }
     }
 
@@ -247,7 +320,7 @@ mod tests {
         let before = chess_evaluate(&state, &late, true);
         let unchanged = chess_evaluate(&state, &early, true);
         let other_side = chess_evaluate(&state, &late, false);
-        state.buckets[0].weights.bishop_pair += 50;
+        state.endgames[0].weights.bishop_pair += 50;
         assert_eq!(chess_evaluate(&state, &late, false), other_side - 50);
         assert_eq!(chess_evaluate(&state, &late, true), before + 50);
         assert_eq!(chess_evaluate(&state, &early, true), unchanged);
@@ -258,7 +331,7 @@ mod tests {
         let mut state = params::init();
         let both = board("rnb1kbnr/pppppppp/8/8/8/8/PPPPPPPP/RNB1KBNR");
         let before = chess_evaluate(&state, &both, true);
-        state.buckets[9].weights.bishop_pair += 50;
+        state.buckets[5].weights.bishop_pair += 50;
         assert_eq!(chess_evaluate(&state, &both, true), before);
     }
 
@@ -278,11 +351,11 @@ mod tests {
     #[test]
     fn king_prefers_safety_early_and_activity_late() {
         let state = chess_init();
-        let early = &state.buckets[9].squares[5];
-        let late = &state.buckets[0].squares[5];
+        let early = &state.buckets[5].squares[5];
+        let late = &state.endgames[0].squares[5];
         let (home, center) = (6, 27); // g1 and d4
         assert!(early[home][0] > early[center][0]);
-        assert!(late[home][1] < late[center][1]);
+        assert!(late[home] < late[center]);
     }
 
     #[test]
@@ -290,9 +363,8 @@ mod tests {
         let mut state = params::init();
         let b = board("4k3/8/8/8/8/8/QQ6/4K3 w - - 0 1");
         let before = chess_evaluate(&state, &b, true);
-        for values in &mut state.buckets[0].squares[4] {
-            values[0] += 100;
-            values[1] += 100;
+        for value in &mut state.endgames[0].squares[4] {
+            *value += 100;
         }
         assert_eq!(chess_evaluate(&state, &b, true), before + 200);
     }

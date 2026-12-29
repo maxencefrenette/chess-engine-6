@@ -140,7 +140,7 @@ mod tests {
             ("7k/8/8/8/8/8/PP6/K7", Some(PAWNS)),
             ("7k/pppppppp/8/8/8/8/PPPPPPPP/K7", Some(PAWNS)),
             ("7k/8/8/8/8/8/P7/K7", None),
-            ("7k/8/8/8/8/8/PP6/KN6", Some(0)),
+            ("7k/8/8/8/8/8/PP6/KN6", Some(crate::ENDGAME + 2)),
         ] {
             assert_eq!(board(fen).training_bucket(), expected);
         }
