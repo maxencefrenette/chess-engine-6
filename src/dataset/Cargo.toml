@@ -5,6 +5,7 @@ edition.workspace = true
 publish = false
 
 [dependencies]
+parquet = { workspace = true, optional = true }
 anyhow = "1"
 chess-eval = { path = "../eval", features = ["scoring"] }
 sfbinpack = "0.6.5"

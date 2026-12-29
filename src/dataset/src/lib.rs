@@ -7,7 +7,10 @@ use sfbinpack::{
 };
 use std::fs::{self, File};
 use std::io::{Read, Seek};
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
+
+#[cfg(feature = "parquet")]
+pub mod parquet;
 
 #[derive(Deserialize)]
 pub struct Config {
@@ -38,6 +41,10 @@ impl Config {
         Ok(config)
     }
 
+    pub fn binpack(&self) -> &Path {
+        &self.dataset.binpack
+    }
+
     pub fn for_each_sample(&self, visit: impl FnMut(Split, Sample)) -> Result<()> {
         let path = &self.dataset.binpack;
         let file = File::open(path).with_context(|| format!("opening {}", path.display()))?;
@@ -61,24 +68,65 @@ pub enum Split {
     Validation,
 }
 
-fn sample(entry: TrainingDataEntry) -> Sample {
-    let pos = entry.pos;
-    let board = EvalBoard {
-        white: pos.pieces_bb(Color::White).bits(),
-        black: pos.pieces_bb(Color::Black).bits(),
-        pawns: pos.pieces_bb_type(PieceType::Pawn).bits(),
-        knights: pos.pieces_bb_type(PieceType::Knight).bits(),
-        bishops: pos.pieces_bb_type(PieceType::Bishop).bits(),
-        rooks: pos.pieces_bb_type(PieceType::Rook).bits(),
-        queens: pos.pieces_bb_type(PieceType::Queen).bits(),
-        kings: pos.pieces_bb_type(PieceType::King).bits(),
-    };
-    Sample::from_units(
-        board,
-        pos.side_to_move() == Color::White,
-        i32::from(entry.score),
-        units_per_pawn(&board),
-    )
+impl Split {
+    pub fn for_sequence(id: usize) -> Self {
+        if id.is_multiple_of(10) {
+            Self::Validation
+        } else {
+            Self::Training
+        }
+    }
+}
+
+/// Raw evaluator inputs, before Stockfish unit conversion and clipping.
+pub struct Position {
+    pub board: EvalBoard,
+    pub white_to_move: bool,
+    pub score: i16,
+}
+
+impl Position {
+    pub fn sample(self) -> Sample {
+        Sample::from_units(
+            self.board,
+            self.white_to_move,
+            self.score.into(),
+            units_per_pawn(&self.board),
+        )
+    }
+
+    pub fn material(&self) -> u32 {
+        let b = self.board;
+        let side = |color: u64| {
+            ((b.queens & color).count_ones() << 12)
+                | ((b.rooks & color).count_ones() << 8)
+                | ((b.bishops & color).count_ones() << 4)
+                | (b.knights & color).count_ones()
+        };
+        let (x, y) = (side(b.white), side(b.black));
+        x.max(y) << 16 | x.min(y)
+    }
+}
+
+impl From<TrainingDataEntry> for Position {
+    fn from(entry: TrainingDataEntry) -> Self {
+        let pos = entry.pos;
+        let board = EvalBoard {
+            white: pos.pieces_bb(Color::White).bits(),
+            black: pos.pieces_bb(Color::Black).bits(),
+            pawns: pos.pieces_bb_type(PieceType::Pawn).bits(),
+            knights: pos.pieces_bb_type(PieceType::Knight).bits(),
+            bishops: pos.pieces_bb_type(PieceType::Bishop).bits(),
+            rooks: pos.pieces_bb_type(PieceType::Rook).bits(),
+            queens: pos.pieces_bb_type(PieceType::Queen).bits(),
+            kings: pos.pieces_bb_type(PieceType::King).bits(),
+        };
+        Self {
+            board,
+            white_to_move: pos.side_to_move() == Color::White,
+            score: entry.score,
+        }
+    }
 }
 
 fn read_sequences(
@@ -86,28 +134,36 @@ fn read_sequences(
     limit: usize,
     mut visit: impl FnMut(Split, Sample),
 ) -> Result<()> {
+    read_binpack(file, Some(limit), |id, pos| {
+        visit(Split::for_sequence(id), pos.sample())
+    })?;
+    Ok(())
+}
+
+pub fn read_binpack(
+    file: impl Read + Seek,
+    limit: Option<usize>,
+    mut visit: impl FnMut(usize, Position),
+) -> Result<usize> {
     let mut reader = CompressedTrainingDataEntryReader::new(file)?;
     let mut sequence = 0usize;
     // Binpacks have no game IDs. Keep each stem and all its continuations together.
     while reader.has_next() {
         if !reader.is_next_entry_continuation() {
-            if sequence == limit {
+            if Some(sequence) == limit {
                 break;
             }
             sequence += 1;
         }
-        let split = if sequence.is_multiple_of(10) {
-            Split::Validation
-        } else {
-            Split::Training
-        };
-        visit(split, sample(reader.next()));
+        visit(sequence, reader.next().into());
     }
-    ensure!(
-        sequence == limit,
-        "expected {limit} sequences, found {sequence}"
-    );
-    Ok(())
+    if let Some(limit) = limit {
+        ensure!(
+            sequence == limit,
+            "expected {limit} sequences, found {sequence}"
+        );
+    }
+    Ok(sequence)
 }
 
 #[derive(Default)]

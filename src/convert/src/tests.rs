@@ -1,0 +1,108 @@
+use super::*;
+use chess_dataset::{Split, parquet::Filter};
+use sfbinpack::{
+    CompressedTrainingDataEntryWriter, TrainingDataEntry,
+    chess::{
+        coords::Square,
+        r#move::{Move, MoveType},
+        piece::Piece,
+        position::Position,
+    },
+};
+
+fn fixture() -> Result<Vec<u8>> {
+    let mv = |a, b| {
+        Move::new(
+            Square::from_string(a).unwrap(),
+            Square::from_string(b).unwrap(),
+            MoveType::Normal,
+            Piece::NONE,
+        )
+    };
+    let first = TrainingDataEntry {
+        pos: Position::from_fen("7k/8/8/8/8/P1n5/1B6/K7 w - - 0 1").unwrap(),
+        mv: mv("b2", "c3"),
+        score: -123,
+        ply: 0,
+        result: 0,
+    };
+    let reply = TrainingDataEntry {
+        pos: first.pos.after_move(first.mv),
+        mv: mv("h8", "g8"),
+        score: 456,
+        ply: 1,
+        result: 0,
+    };
+    let mut bytes = vec![];
+    {
+        let mut writer = CompressedTrainingDataEntryWriter::new(&mut bytes)?;
+        writer.write_entry(&first)?;
+        writer.write_entry(&reply)?;
+    }
+    Ok(bytes.repeat(11))
+}
+
+#[test]
+fn capture_crosses_families_without_changing_sequence_or_split() -> Result<()> {
+    let tmp = tempfile::tempdir()?;
+    let input = tmp.path().join("test.binpack");
+    let output = tmp.path().join("out");
+    let bytes = fixture()?;
+    fs::write(&input, &bytes)?;
+    convert(&input, &output)?;
+    assert_eq!(fs::read(&input)?, bytes);
+    let mut occurrences = [0; 11];
+    Filter::default().read(&output, |id, p| {
+        let b = p.board;
+        assert_eq!(b.kings, 1 << 63 | 1);
+        assert_eq!(b.pawns, 1 << 16);
+        assert_eq!(b.white, b.bishops | b.pawns | 1);
+        assert_eq!(b.black, 1 << 63 | b.knights);
+        if p.white_to_move {
+            assert_eq!((b.bishops, b.knights, p.score), (1 << 9, 1 << 18, -123));
+        } else {
+            assert_eq!((b.bishops, b.knights, p.score), (1 << 18, 0, 456));
+        }
+        occurrences[id - 1] += 1;
+    })?;
+    assert_eq!(occurrences, [2; 11]);
+    let mut matches = vec![];
+    Filter {
+        material: Some(0x0010_0001),
+        pieces: 5..=5,
+        sequences: 9..=10,
+    }
+    .read(&output, |id, p| {
+        matches.push((id, Split::for_sequence(id), p.score));
+    })?;
+    assert_eq!(
+        matches,
+        [(9, Split::Training, -123), (10, Split::Validation, -123)]
+    );
+    Ok(())
+}
+
+#[test]
+fn resume_checks_source_and_completeness() -> Result<()> {
+    let tmp = tempfile::tempdir()?;
+    let input = tmp.path().join("test.binpack");
+    let output = tmp.path().join("out");
+    let mut bytes = fixture()?;
+    fs::write(&input, &bytes)?;
+    convert(&input, &output)?;
+    let index = fs::read(output.join("_index"))?;
+    fs::remove_file(output.join("_index"))?;
+    fs::remove_dir_all(output.join("block=00001"))?;
+    convert(&input, &output)?;
+    assert_eq!(fs::read(output.join("_index"))?, index);
+    let another = tmp.path().join("other.binpack");
+    fs::write(&another, &bytes)?;
+    assert!(convert(&another, &output).is_err());
+    fs::remove_dir_all(output.join("block=00000/family=bvn"))?;
+    assert!(convert(&input, &output).is_err());
+    assert!(Filter::default().read(&output, |_, _| {}).is_err());
+    bytes.pop();
+    fs::write(&another, &bytes)?;
+    assert!(convert(&another, &tmp.path().join("bad")).is_err());
+    Ok(())
+}

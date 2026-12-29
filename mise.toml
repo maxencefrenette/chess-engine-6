@@ -63,3 +63,7 @@ run = "cargo run --quiet --release --locked -p chess-mae"
 [tasks.train]
 description = "Fit evaluator weights on the Stockfish binpack and save improvements to config"
 run = "cargo run --quiet --release --locked -p chess-train"
+
+[tasks.convert]
+description = "Convert a binpack to Parquet [input.binpack [output-directory]]"
+run = "cargo run --quiet --release --locked -p chess-convert --"

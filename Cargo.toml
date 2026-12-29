@@ -1,7 +1,10 @@
 [workspace]
-members = ["src/eval", "src/benchmark", "src/dataset", "src/mae", "src/train"]
+members = ["src/eval", "src/benchmark", "src/dataset", "src/mae", "src/train", "src/convert"]
 default-members = ["src/eval", "src/benchmark"]
 resolver = "3"
+
+[workspace.dependencies]
+parquet = { version = "58.4.2", default-features = false, features = ["zstd"] }
 
 [workspace.package]
 edition = "2024"

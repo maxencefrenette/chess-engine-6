@@ -1,0 +1,18 @@
+[package]
+name = "chess-convert"
+version = "0.1.0"
+edition.workspace = true
+publish = false
+
+[dependencies]
+anyhow = "1"
+chess-dataset = { path = "../dataset", features = ["parquet"] }
+parquet.workspace = true
+rayon = "1"
+tempfile = "3"
+
+[dev-dependencies]
+sfbinpack = "0.6.5"
+
+[lints]
+workspace = true
