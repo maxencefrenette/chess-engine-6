@@ -1,4 +1,6 @@
 [tools]
+"github:official-stockfish/Stockfish" = { version = "sf_19", asset_pattern = "stockfish-linux-x86-64-universal.tar.gz", bin = "stockfish-linux-x86-64-universal" }
+"github:Disservin/fastchess" = { version = "1.8.3-alpha", asset_pattern = "fastchess-linux-x86-64.tar", bin = "fastchess" }
 "github:anomalyco/blood" = { version = "0.0.26", asset_pattern = "blood-*-linux-x86_64.tar.gz" }
 "conda:clang" = { version = "21.1.8", channel = "conda-forge" }
 
@@ -17,3 +19,24 @@ run = ["blood check", "blood test", "bash scripts/test.sh"]
 description = "Launch the patched UCI engine"
 depends = ["build"]
 run = "exec build/stockfish-blood"
+
+[tasks.bench-book]
+description = "Fetch and verify the pinned Stockfish Fishtest opening book"
+sources = ["scripts/bench-book.sh"]
+outputs = ["build/UHO_Lichess_4852_v1.epd"]
+run = "bash scripts/bench-book.sh"
+
+[tasks.bench]
+description = "Play timed pairs against Stockfish 19 at UCI Elo 2500, one game per core"
+depends = ["build", "bench-book"]
+run = "bash scripts/bench.sh"
+
+[tasks.bench-history]
+description = "Show verified Fastchess results by run"
+run = """
+for report in bench/results/*-elo*/summary.txt; do
+    [ -f "$report" ] || continue
+    echo "$report"
+    grep -E '^(Results of |Elo:|Games:)' "$report"
+done
+"""
