@@ -5,15 +5,17 @@ from `config/eval.toml` into `dataset.parquet` (default `data/positions/`).
 The input stays in place. Training and MAE read the first `dataset.sequences`
 complete sequences from Parquet. The limit applies before evaluator selection.
 
-Both tasks accept one or more evaluator names. With no arguments they use
-all positions. Use `--list` to see the available names. The exact evaluators
+Both tasks accept evaluator paths relative to `config/` without the `.toml`
+extension, or whole folders (`openings`, `middlegame`, `endgame`). With no
+arguments they use all positions. Use `--list` to see the available names. The exact evaluators
 `draw` and `kpk` are available for MAE only.
 
 ```sh
 mise run mae -- --list
-mise run mae bvb-same bvb-opposite
-mise run train bvn
-mise run train hce/09-10-gap0-1
+mise run mae middlegame
+mise run mae endgame/bvb-same endgame/bvb-opposite
+mise run train endgame/bvn
+mise run train endgame/09-10-gap0-1
 ```
 
 Targeted runs read candidate partitions once and use the engine's router to

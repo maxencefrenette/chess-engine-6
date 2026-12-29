@@ -1,4 +1,4 @@
-use anyhow::{Context, Result};
+use anyhow::{Result, ensure};
 use chess_eval::EvaluatorId;
 use polars::prelude::{Expr, col, lit};
 
@@ -24,14 +24,10 @@ impl Targets {
                 }
                 return Ok(None);
             }
-            let id = available
-                .iter()
-                .find(|id| id.name() == name)
-                .with_context(|| {
-                    format!("Unknown evaluator '{name}'. Use --list to see available evaluators")
-                })?;
-            if !selected.contains(id) {
-                selected.push(*id);
+            for id in Self::resolve(&name, &available)? {
+                if !selected.contains(&id) {
+                    selected.push(id);
+                }
             }
         }
         if !selected.is_empty() {
@@ -45,6 +41,25 @@ impl Targets {
             );
         }
         Ok(Some(Self(selected)))
+    }
+
+    fn resolve(name: &str, available: &[EvaluatorId]) -> Result<Vec<EvaluatorId>> {
+        let matches: Vec<_> = available
+            .iter()
+            .copied()
+            .filter(|id| {
+                id.name() == name
+                    || id
+                        .name()
+                        .split_once('/')
+                        .is_some_and(|(phase, _)| phase == name)
+            })
+            .collect();
+        ensure!(
+            !matches.is_empty(),
+            "Unknown evaluator or phase '{name}'. Use --list to see available evaluators"
+        );
+        Ok(matches)
     }
 
     pub(super) fn matches(&self, id: EvaluatorId) -> bool {
@@ -79,9 +94,9 @@ fn candidate(id: EvaluatorId) -> Expr {
         BvbSame | BvbOpposite => family("bvb"),
         Bvn => family("bvn"),
         Nvn => family("nvn"),
-        Opening => other(),
-        Hce(_) if lo <= 20 => other().or(family("qvq")),
-        Hce(_) => other(),
+        Opening(_) => other(),
+        Middlegame(_) | Endgame(_) if (9..=20).contains(&lo) => other().or(family("qvq")),
+        Middlegame(_) => other(),
         Endgame(_) => other()
             .or(family("qvq"))
             .or(family("bvb"))
@@ -99,6 +114,20 @@ fn candidate(id: EvaluatorId) -> Expr {
 mod tests {
     use super::*;
     use polars::prelude::*;
+
+    #[test]
+    fn phases_select_only_their_own_weight_files() {
+        let available: Vec<_> = EvaluatorId::trainable().collect();
+        let endgames = Targets::resolve("endgame", &available).unwrap();
+        assert!(endgames.contains(&EvaluatorId::Rooks));
+        assert!(endgames.contains(&EvaluatorId::Endgame(0)));
+        assert!(!endgames.contains(&EvaluatorId::Middlegame(0)));
+        assert_eq!(
+            Targets::resolve("endgame/rooks", &available).unwrap(),
+            [EvaluatorId::Rooks]
+        );
+        assert!(Targets::resolve("end", &available).is_err());
+    }
 
     #[test]
     fn shared_partition_still_selects_exact_evaluator() {
@@ -121,7 +150,7 @@ mod tests {
 
     #[test]
     fn mixed_selection_retains_pawnless_endgames_and_openings() {
-        let targets = Targets(vec![EvaluatorId::Endgame(11), EvaluatorId::Opening]);
+        let targets = Targets(vec![EvaluatorId::Endgame(17), EvaluatorId::Opening(0)]);
         let rows =
             df!("family"=>["rvr","other31-32","other13-14","pawns"],"piece_count"=>[4,32,14,3])
                 .unwrap();

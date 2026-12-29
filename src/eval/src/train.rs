@@ -132,7 +132,7 @@ mod tests {
 
     #[test]
     fn fits_tempo_without_changing_unobserved_weights() {
-        let mut hce = params::init().buckets[0].clone();
+        let mut hce = params::init().endgames[0].clone();
         hce.weights.tempo = 0;
         let before = hce.weights;
         let samples: Vec<_> = (0..200).map(|_| Sample::test(FEN, 50)).collect();
@@ -147,7 +147,7 @@ mod tests {
 
     #[test]
     fn rejects_a_regression_toward_outliers_when_the_median_is_exact() {
-        let mut hce = params::init().buckets[0].clone();
+        let mut hce = params::init().endgames[0].clone();
         hce.weights.tempo = 0;
         let samples: Vec<_> = (0..200)
             .map(|i| Sample::test(FEN, if i < 50 { 300 } else { 0 }))
