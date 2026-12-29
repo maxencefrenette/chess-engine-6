@@ -48,15 +48,10 @@ description = "Launch the patched UCI engine"
 depends = ["build-stockfish"]
 run = "exec build/stockfish-rust"
 
-[tasks.bench-book]
-description = "Initialize the pinned Stockfish books submodule"
-run = "git submodule update --init --checkout -- vendor/books"
-
 [tasks.bench]
 description = "Play timed pairs against Stockfish 19 at UCI Elo 2500, one game per core"
-depends = ["build-stockfish", "bench-book"]
-run = "cargo run --quiet --locked -p chess-benchmark"
-
-[tasks.bench-history]
-description = "Show verified Fastchess results by run"
-run = "cargo run --quiet --locked -p chess-benchmark -- history"
+depends = ["build-stockfish"]
+run = [
+  "git submodule update --init --checkout -- vendor/books",
+  "cargo run --quiet --locked -p chess-benchmark",
+]

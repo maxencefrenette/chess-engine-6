@@ -28,7 +28,8 @@ fn output(cmd: &mut Command) -> Result<String> {
 }
 
 fn openings(pairs: usize) -> Result<Vec<String>> {
-    let file = File::open(format!("vendor/books/{BOOK}.zip")).context("run mise run bench-book")?;
+    let file = File::open(format!("vendor/books/{BOOK}.zip"))
+        .context("initialize the opening book with git submodule update --init -- vendor/books")?;
     let mut zip = zip::ZipArchive::new(file)?;
     let lines = BufReader::new(zip.by_name(BOOK)?)
         .lines()
