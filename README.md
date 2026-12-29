@@ -1,13 +1,9 @@
 # Chess Engine 6
 
-Can a handcrafted evaluation function beat Stockfish's NNUE in Stockfish's own search?
+Can an agent-optimized evaluation function beat Stockfish's NNUE in Stockfish's own search?
 
-[The evaluator](src/eval) scores material from raw bitboards. [The Stockfish
-patch](stockfish.patch) passes it the position and shares its read-only state
-across search threads.
+The idea of this project is to use agents to make a HCE that is more complex than humans would have been able to manage and hopefully beat the stockfish NNUE eval. Some research directions include:
 
-[Benchmarks](src/benchmark) play both colors from each opening in Stockfish's
-UHO Lichess 4852 book. The current baseline is Stockfish 19 with its strength
-limit set in [config/evals.toml](config/evals.toml), at 3 seconds plus 30 ms per move, one thread per engine.
-The reported Elo difference measures performance against that opponent at
-that clock.
+- Tons of material-specific rules that evaluate super fast on CPU
+- Many specialized neural nets for different kinds of positions
+- Large lookup tables optimized to maintain fast search
