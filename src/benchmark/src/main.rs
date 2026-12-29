@@ -14,8 +14,23 @@ mod results;
 const RESULTS: &str = "bench/results";
 const BOOK: &str = "UHO_Lichess_4852_v1.epd";
 const BASELINE: &str = "stockfish-linux-x86-64-universal";
-const ELO: u16 = 2500;
 const CLOCK: &str = "3+0.03";
+
+#[derive(serde::Deserialize)]
+struct Evals {
+    stockfish: Stockfish,
+}
+
+#[derive(serde::Deserialize)]
+struct Stockfish {
+    uci_elo: u16,
+}
+
+impl Stockfish {
+    fn name(&self) -> String {
+        format!("SF19-Elo{}", self.uci_elo)
+    }
+}
 
 fn output(cmd: &mut Command) -> Result<String> {
     let out = cmd.output().with_context(|| format!("starting {cmd:?}"))?;
@@ -77,6 +92,12 @@ fn main() -> Result<()> {
             "only PAIRS can be set, remove {key}"
         );
     }
+    let config = fs::read_to_string("config/evals.toml").context("reading config/evals.toml")?;
+    let Evals { stockfish } = toml::from_str(&config).context("invalid config/evals.toml")?;
+    ensure!(
+        (1320..=3190).contains(&stockfish.uci_elo),
+        "stockfish.uci_elo must be between 1320 and 3190"
+    );
     let pairs: usize = env::var("PAIRS")
         .unwrap_or_else(|_| "100".into())
         .parse()
@@ -97,25 +118,31 @@ fn main() -> Result<()> {
         .context("install Stockfish with mise install")?
         .canonicalize()?;
     let fens = openings(pairs)?;
-    let opponent = format!("SF19-Elo{ELO}");
-    let dir = prepare(&baseline, &fens, &cpus, &opponent)?;
-    let summary = fastchess::play(&dir, &baseline, &opponent, &cpus, pairs)?;
+    let dir = prepare(&baseline, &fens, &cpus, &stockfish)?;
+    let summary = fastchess::play(&dir, &baseline, &stockfish, &cpus, pairs)?;
     results::verify(
         &fs::read_to_string(dir.join("games.pgn"))?,
         &fens,
-        &opponent,
+        &stockfish.name(),
     )?;
     fs::write(dir.join("summary.txt"), summary)?;
     println!("Verified {pairs} pairs in {}", dir.display());
     Ok(())
 }
 
-fn prepare(baseline: &Path, fens: &[String], cpus: &[String], opponent: &str) -> Result<PathBuf> {
+fn prepare(
+    baseline: &Path,
+    fens: &[String],
+    cpus: &[String],
+    stockfish: &Stockfish,
+) -> Result<PathBuf> {
+    let opponent = stockfish.name();
+    let elo = stockfish.uci_elo;
     let revision = output(Command::new("git").args(["rev-parse", "HEAD"]))?;
     let status = output(Command::new("git").args(["status", "--short"]))?;
     let dirty = if status.is_empty() { "" } else { "-dirty" };
     let date = output(Command::new("date").args(["-u", "+%Y%m%dT%H%M%SZ"]))?;
-    let dir = PathBuf::from(RESULTS).join(format!("{date}-{}{dirty}-elo{ELO}", &revision[..7]));
+    let dir = PathBuf::from(RESULTS).join(format!("{date}-{}{dirty}-elo{elo}", &revision[..7]));
     fs::create_dir(&dir)?;
     let pairs = fens.len();
     println!("Match files: {}", dir.display());

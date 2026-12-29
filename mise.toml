@@ -49,7 +49,7 @@ depends = ["build-stockfish"]
 run = "exec build/stockfish-rust"
 
 [tasks.bench]
-description = "Play timed pairs against Stockfish 19 at UCI Elo 2500, one game per core"
+description = "Play timed pairs against Stockfish 19, one game per core"
 depends = ["build-stockfish"]
 run = [
   "git submodule update --init --checkout -- vendor/books",

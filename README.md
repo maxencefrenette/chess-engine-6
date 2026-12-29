@@ -8,6 +8,6 @@ across search threads.
 
 [Benchmarks](src/benchmark) play both colors from each opening in Stockfish's
 UHO Lichess 4852 book. The current baseline is Stockfish 19 with its strength
-limit set to 2500, at 3 seconds plus 30 ms per move, one thread per engine.
+limit set in [config/evals.toml](config/evals.toml), at 3 seconds plus 30 ms per move, one thread per engine.
 The reported Elo difference measures performance against that opponent at
 that clock.

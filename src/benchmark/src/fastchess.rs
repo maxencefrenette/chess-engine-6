@@ -1,4 +1,4 @@
-use crate::{CLOCK, ELO};
+use crate::{CLOCK, Stockfish};
 use anyhow::{Result, ensure};
 use std::{
     fs::File,
@@ -10,7 +10,7 @@ use std::{
 pub fn play(
     dir: &Path,
     baseline: &Path,
-    opponent: &str,
+    stockfish: &Stockfish,
     cpus: &[String],
     pairs: usize,
 ) -> Result<String> {
@@ -21,9 +21,9 @@ pub fn play(
         .args(["-engine", "cmd=./Rust", "name=Rust"])
         .arg("-engine")
         .arg(format!("cmd={}", baseline.display()))
-        .arg(format!("name={opponent}"))
+        .arg(format!("name={}", stockfish.name()))
         .arg("option.UCI_LimitStrength=true")
-        .arg(format!("option.UCI_Elo={ELO}"))
+        .arg(format!("option.UCI_Elo={}", stockfish.uci_elo))
         .args(["-each", "proto=uci", &format!("tc={CLOCK}")])
         .args(["option.Threads=1", "option.Hash=16", "option.Ponder=false"])
         .args([
