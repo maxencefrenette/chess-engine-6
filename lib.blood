@@ -1,21 +1,80 @@
 namespace chess_eval
 
-// Counts are side to move minus opponent. Weights match Stockfish 19's
-// PieceValue table in src/types.h, in internal search units.
+// Stockfish bitboards, with bit 0 at a1.
+@repr(C) @derive(Copy)
+pub struct Board {
+    white: u64
+    black: u64
+    pawns: u64
+    knights: u64
+    bishops: u64
+    rooks: u64
+    queens: u64
+    kings: u64
+}
+
+// Initialized once per engine and shared read-only via Stockfish’s network replicas.
+@repr(C) @derive(Copy)
+pub struct State {
+    pawn: i32
+    knight: i32
+    bishop: i32
+    rook: i32
+    queen: i32
+}
+
+// Stockfish 19 PieceValue weights in internal search units.
+@export("chess_init")
+pub fn init() -> State {
+    State { pawn: 208, knight: 781, bishop: 825, rook: 1276, queen: 2538 }
+}
+
+fn balance(board: Board, pieces: u64) -> i32 {
+    let white = std.u64.popcount(board.white & pieces)
+    let black = std.u64.popcount(board.black & pieces)
+    white.to_i32() - black.to_i32()
+}
+
 @export("chess_evaluate")
-pub fn evaluate(pawns: i32, knights: i32, bishops: i32, rooks: i32, queens: i32) -> i32 {
-    pawns * 208 + knights * 781 + bishops * 825 + rooks * 1276 + queens * 2538
+pub fn evaluate(state: State, board: Board, white_to_move: bool) -> i32 {
+    let score = balance(board, board.pawns) * state.pawn
+        + balance(board, board.knights) * state.knight
+        + balance(board, board.bishops) * state.bishop
+        + balance(board, board.rooks) * state.rook
+        + balance(board, board.queens) * state.queen
+    if white_to_move { score } else { -score }
 }
 
 test "balanced material" {
-    assert evaluate(0, 0, 0, 0, 0) == 0
+    let state = init()
+    let board = Board {
+        white: 0x000000000000ffff, black: 0xffff000000000000,
+        pawns: 0x00ff00000000ff00, knights: 0x4200000000000042,
+        bishops: 0x2400000000000024, rooks: 0x8100000000000081,
+        queens: 0x0800000000000008, kings: 0x1000000000000010
+    }
+    assert evaluate(state, board, true) == 0
 }
 
 test "an exchange and two pawns" {
-    assert evaluate(2, 0, -1, 1, 0) == 867
-    assert evaluate(-2, 0, 1, -1, 0) == -867
+    let state = init()
+    let board = Board {
+        white: 0x311, black: 0x1400000000000000,
+        pawns: 0x300, knights: 0, bishops: 0x0400000000000000,
+        rooks: 1, queens: 0, kings: 0x1000000000000010
+    }
+    assert evaluate(state, board, true) == 867
+    assert evaluate(state, board, false) == -867
 }
 
-test "promoted queens against a knight" {
-    assert evaluate(0, -1, 0, 0, 2) == 4295
+test "promoted queens against a knight use the supplied weights" {
+    let state = init()
+    let board = Board {
+        white: 0x310, black: 0x1200000000000000,
+        pawns: 0, knights: 0x0200000000000000, bishops: 0,
+        rooks: 0, queens: 0x300, kings: 0x1000000000000010
+    }
+    assert evaluate(state, board, true) == 4295
+    state.queen = 2500
+    assert evaluate(state, board, true) == 4219
 }

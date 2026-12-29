@@ -1,5 +1,5 @@
 Package {
     name: "chess_eval"
     version: "0.1.0"
-    ffi: Ffi { symbols: ["chess_evaluate"] }
+    ffi: Ffi { symbols: ["chess_init", "chess_evaluate"] }
 }

@@ -37,13 +37,18 @@ Wait for `bestmove`, then enter `quit`.
 - Edit [lib.blood](lib.blood) and run `mise exec -- blood test` for quick unit
   tests. Run `mise run build` to relink the engine or `mise run test` to also
   check the UCI scores and a short search.
-- Stockfish passes five signed counts through the generated C header
-  `build/chess_eval.h`. Each count is the side to move's pieces minus the
-  opponent's. Blood returns a score in Stockfish internal units. The patch
-  reserves the tablebase and mate ranges and skips NNUE scaling, optimism and
-  rule-50 damping. Stockfish still maintains its NNUE data structures.
-- To pass more position features, change the Blood export and the adapter
+- Stockfish passes two color bitboards, six piece-type bitboards and the
+  side to move. Bit 0 is a1. Blood counts material and returns the score
+  from the side to move's perspective in Stockfish internal units. C++
+  reserves the tablebase and mate ranges. No NNUE weights are loaded.
+- Blood's `init()` runs once when Stockfish constructs its default network.
+  Workers read the resulting `State` through Stockfish's existing shared
+  network replicas. Use inline, pointer-free fields with no padding for
+  compatibility with Stockfish's shared memory and raw data hash. Stockfish
+  still maintains its per-worker NNUE accumulator bookkeeping.
+- Change weights, state and scoring in [lib.blood](lib.blood). Blood generates
+  `build/chess_eval.h`. If you need more position data, update the adapter
   in `build/stockfish-patched/src/evaluate.cpp`. Save your C++ edits with
-  `git -C build/stockfish-patched diff --full-index HEAD > stockfish.patch` before rebuilding.
+  `git -C build/stockfish-patched -c diff.suppressBlankEmpty=true diff -U1 --full-index HEAD > stockfish.patch` before rebuilding.
   The build checks that the checkout matches the patch. For a clean rebuild,
   move the generated `build/` directory aside and run `mise run build`.

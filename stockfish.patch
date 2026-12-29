@@ -1,35 +1,9 @@
-diff --git a/src/Makefile b/src/Makefile
-index e5c94df37323255c94b750bcd1f2ff6b4a6a1b6a..0d80fabb48e9126b09088839efc99db9493b1cb3 100644
---- a/src/Makefile
-+++ b/src/Makefile
-@@ -498,7 +498,7 @@ ifeq ($(MAKELEVEL),0)
-        export ENV_LDFLAGS := $(LDFLAGS)
- endif
- 
--CXXFLAGS = $(ENV_CXXFLAGS) -Wall -Wcast-qual -fno-exceptions -std=c++17 $(EXTRACXXFLAGS)
-+CXXFLAGS = $(ENV_CXXFLAGS) -DNNUE_EMBEDDING_OFF -I$(BLOOD_DIR) -Wall -Wcast-qual -fno-exceptions -std=c++17 $(EXTRACXXFLAGS)
- DEPENDFLAGS = $(ENV_DEPENDFLAGS) -std=c++17
- LDFLAGS = $(ENV_LDFLAGS) $(EXTRALDFLAGS)
- 
-@@ -1311,8 +1311,8 @@ config-sanity: net
- 	 test "$(comp)" = "clang" || test "$(comp)" = "armv7a-linux-androideabi16-clang" || \
- 	 test "$(comp)" = "aarch64-linux-android21-clang")
- 
--$(EXE): $(OBJS)
--	+$(CXX) -o $@ $(OBJS) $(LDFLAGS)
-+$(EXE): $(OBJS) $(BLOOD_DIR)/libchess_eval.a
-+	+$(CXX) -o $@ $(OBJS) $(BLOOD_DIR)/libchess_eval.a $(LDFLAGS)
- 
- %.o: %.cpp
- 	$(strip $(CXX) $(CPPFLAGS) $(CXXFLAGS)) -c -o $@ $<
 diff --git a/src/engine.cpp b/src/engine.cpp
-index 3179efa4a6c5119bf0d07f42afe92e5b0a124ca1..90aef446c140e63f6bd938e63471be880ca9669e 100644
+index 3179efa4a6c5119bf0d07f42afe92e5b0a124ca1..5b8c698572548adefdd813562957a28cf8bcc816 100644
 --- a/src/engine.cpp
 +++ b/src/engine.cpp
-@@ -132,12 +132,6 @@ Engine::Engine(std::optional<std::filesystem::path> path) :
- 
-     options.add("SyzygyProbeLimit", Option(7, 0, 7));
- 
+@@ -134,8 +134,2 @@ Engine::Engine(std::optional<std::filesystem::path> path) :
+
 -    options.add(  //
 -      "EvalFile", Option(EvalFileDefaultName, [this](const Option& o) {
 -          load_network(path_from_utf8(std::string(o)));
@@ -37,85 +11,41 @@ index 3179efa4a6c5119bf0d07f42afe92e5b0a124ca1..90aef446c140e63f6bd938e63471be88
 -      }));
 -
      threads.clear();
-     threads.ensure_network_replicated();
-     resize_threads();
-@@ -264,47 +258,12 @@ void Engine::set_ponderhit(bool b) { threads.main_manager()->ponder = b; }
- // network related
- 
+@@ -266,2 +260,5 @@ void Engine::set_ponderhit(bool b) { threads.main_manager()->ponder = b; }
  void Engine::verify_network() const {
--    const auto file = path_from_utf8(std::string(options["EvalFile"]));
--    network->verify(onVerifyNetwork, networkFile, file);
--
--    auto statuses = network.get_status_and_errors();
--    for (usize i = 0; i < statuses.size(); ++i)
--    {
--        const auto [status, error] = statuses[i];
--        std::string message        = "Network replica " + std::to_string(i + 1) + ": ";
--        if (status == SystemWideSharedConstantAllocationStatus::NoAllocation)
--        {
--            message += "No allocation.";
--        }
--        else if (status == SystemWideSharedConstantAllocationStatus::LocalMemory)
--        {
--            message += "Local memory.";
--        }
--        else if (status == SystemWideSharedConstantAllocationStatus::SharedMemory)
--        {
--            message += "Shared memory.";
--        }
--        else
--        {
--            message += "Unknown status.";
--        }
--
--        if (error.has_value())
--        {
--            message += " " + *error;
--        }
--
--        onVerifyNetwork(message);
--    }
-+    if (onVerifyNetwork)
-+        onVerifyNetwork("Blood evaluation");
- }
- 
- std::unique_ptr<Eval::NNUE::Network> Engine::get_default_network() {
--
--    auto network_ = std::make_unique<NN::Network>();
--
++    if (!networkFile.current)
++        return;
++
+     const auto file = path_from_utf8(std::string(options["EvalFile"]));
+@@ -304,3 +301,3 @@ std::unique_ptr<Eval::NNUE::Network> Engine::get_default_network() {
+
 -    network_->load(binaryDirectory, std::filesystem::path{}, networkFile);
--
--    return network_;
-+    return std::make_unique<NN::Network>();
- }
- 
- void Engine::load_network(const std::filesystem::path& file) {
++    network_->blood = chess_init();
+
 diff --git a/src/evaluate.cpp b/src/evaluate.cpp
-index 7ec314fb898c017b132b099f8c344e8feeaf73f4..a3878a972592709b78a1ab95f50b28e52754ddef 100644
+index 7ec314fb898c017b132b099f8c344e8feeaf73f4..d03d73bf90e4423e2d2e13807e71439394aa0ffb 100644
 --- a/src/evaluate.cpp
 +++ b/src/evaluate.cpp
-@@ -20,85 +20,46 @@
- 
- #include <algorithm>
+@@ -22,16 +22,7 @@
  #include <cassert>
 -#include <cmath>
 -#include <cstdlib>
 -#include <iomanip>
 -#include <iostream>
 -#include <memory>
- #include <sstream>
- 
+-#include <sstream>
++#include <string>
+
 -#include "misc.h"
--#include "nnue/network.h"
+ #include "nnue/network.h"
 -#include "nnue/nnue_misc.h"
-+#include "chess_eval.h"
  #include "position.h"
  #include "types.h"
 -#include "uci.h"
 -#include "nnue/nnue_accumulator.h"
- 
- namespace Stockfish {
- 
+
+@@ -39,39 +30,23 @@ namespace Stockfish {
+
 -// Evaluate is the evaluator for the outer world. It returns a static evaluation
 -// of the position from the point of view of the side to move.
 -Value Eval::evaluate(const Eval::NNUE::Network&     network,
@@ -123,8 +53,7 @@ index 7ec314fb898c017b132b099f8c344e8feeaf73f4..a3878a972592709b78a1ab95f50b28e5
 -                     Eval::NNUE::AccumulatorStack&  accumulators,
 -                     Eval::NNUE::AccumulatorCaches& caches,
 -                     int                            optimism) {
-+namespace {
- 
+-
 -    assert(!pos.checkers());
 -
 -    auto [psqt, positional] = network.evaluate(pos, accumulators, caches);
@@ -135,52 +64,47 @@ index 7ec314fb898c017b132b099f8c344e8feeaf73f4..a3878a972592709b78a1ab95f50b28e5
 -    int nnueComplexity = std::abs(psqt - positional);
 -    optimism += optimism * i64(nnueComplexity) / 476;
 -    nnue -= nnue * i64(nnueComplexity) / 18236;
-+Value blood_value(const Position& pos) {
-+    const Color us = pos.side_to_move();
-+    const Color them = ~us;
-+    Value v = chess_evaluate(pos.count<PAWN>(us) - pos.count<PAWN>(them),
-+                             pos.count<KNIGHT>(us) - pos.count<KNIGHT>(them),
-+                             pos.count<BISHOP>(us) - pos.count<BISHOP>(them),
-+                             pos.count<ROOK>(us) - pos.count<ROOK>(them),
-+                             pos.count<QUEEN>(us) - pos.count<QUEEN>(them));
- 
+-
 -    int material = 534 * pos.count<PAWN>() + pos.non_pawn_material();
 -    int v        = nnue + (nnue * i64(material) + optimism * i64(7675)) / 91000;
 -
 -    // Damp down the evaluation linearly when shuffling
 -    v -= v * pos.rule50_count() / 199;
-+    // Reserve decisive scores for tablebases and mates.
++static Value blood_value(const Position& pos, const Eval::NNUE::Network& network) {
++    const chess_eval_Board board = {pos.pieces(WHITE),  pos.pieces(BLACK),
++                                    pos.pieces(PAWN),   pos.pieces(KNIGHT),
++                                    pos.pieces(BISHOP), pos.pieces(ROOK),
++                                    pos.pieces(QUEEN),  pos.pieces(KING)};
++    Value v = chess_evaluate(&network.blood, &board, pos.side_to_move() == WHITE);
+
+     // Guarantee evaluation does not hit the tablebase range
+-    v = std::clamp(v, VALUE_TB_LOSS_IN_MAX_PLY + 1, VALUE_TB_WIN_IN_MAX_PLY - 1);
 +    return std::clamp(v, VALUE_TB_LOSS_IN_MAX_PLY + 1, VALUE_TB_WIN_IN_MAX_PLY - 1);
 +}
- 
--    // Guarantee evaluation does not hit the tablebase range
--    v = std::clamp(v, VALUE_TB_LOSS_IN_MAX_PLY + 1, VALUE_TB_WIN_IN_MAX_PLY - 1);
-+}  // namespace
- 
+
 -    return v;
-+Value Eval::evaluate(const Eval::NNUE::Network&,
++Value Eval::evaluate(const Eval::NNUE::Network& network,
 +                     const Position& pos,
 +                     Eval::NNUE::AccumulatorStack&,
 +                     Eval::NNUE::AccumulatorCaches&,
 +                     int) {
 +    assert(!pos.checkers());
-+    return blood_value(pos);
++    return blood_value(pos, network);
  }
- 
+
 -// Like evaluate(), but instead of returning a value, it returns
 -// a string (suitable for outputting to stdout) that contains the detailed
 -// descriptions and values of each evaluation term. Useful for debugging.
 -// Trace scores are from white's point of view
--std::string Eval::trace(Position& pos, const Eval::NNUE::Network& network) {
+ std::string Eval::trace(Position& pos, const Eval::NNUE::Network& network) {
 -
-+std::string Eval::trace(Position& pos, const Eval::NNUE::Network&) {
      if (pos.checkers())
-         return "Final evaluation: none (in check)";
- 
+@@ -79,25 +54,3 @@ std::string Eval::trace(Position& pos, const Eval::NNUE::Network& network) {
+
 -    auto accumulators = std::make_unique<Eval::NNUE::AccumulatorStack>();
 -    auto caches       = std::make_unique<Eval::NNUE::AccumulatorCaches>(network);
 -
-     std::stringstream ss;
+-    std::stringstream ss;
 -    ss << std::showpoint << std::noshowpos << std::fixed << std::setprecision(2);
 -    ss << '\n' << NNUE::trace(pos, network, *caches) << '\n';
 -
@@ -199,41 +123,37 @@ index 7ec314fb898c017b132b099f8c344e8feeaf73f4..a3878a972592709b78a1ab95f50b28e5
 -    ss << 0.01 * UCIEngine::to_cp(v, pos) << " (white side)";
 -    ss << " [with scaled NNUE, ...]\n";
 -
-+    ss << "Blood evaluation: " << blood_value(pos) << " (side to move, internal units)\n";
-     return ss.str();
+-    return ss.str();
++    return "Blood evaluation: " + std::to_string(blood_value(pos, network)) + " (side to move, internal units)\n";
  }
- 
 diff --git a/src/misc.cpp b/src/misc.cpp
 index b05e8e8cf648b00ffe672a26ae3a2966e8d4bfab..3bc9650139a1925e2bfdb6f485b6ff7df982f4d9 100644
 --- a/src/misc.cpp
 +++ b/src/misc.cpp
-@@ -140,7 +140,7 @@ class Logger {
- //      Stockfish version
- std::string engine_version_info() {
+@@ -142,3 +142,3 @@ std::string engine_version_info() {
      std::stringstream ss;
 -    ss << "Stockfish " << version << std::setfill('0');
 +    ss << "Stockfish Blood " << version << std::setfill('0');
- 
-     if constexpr (version == "dev")
-     {
-diff --git a/src/uci.cpp b/src/uci.cpp
-index 5dd2d038871bba4da1fa29909e05f5f4ff78d620..7f7a978fd1f0459e0b5a553b6c3be7dc4960f45f 100644
---- a/src/uci.cpp
-+++ b/src/uci.cpp
-@@ -162,16 +162,6 @@ void UCIEngine::loop() {
-             engine.trace_eval();
-         else if (token == "compiler")
-             sync_cout << compiler_info() << sync_endl;
--        else if (token == "export_net")
--        {
--            std::optional<std::filesystem::path> file;
--            std::string                          filename;
--
--            if (is >> filename)
--                file = path_from_utf8(filename);
--
--            engine.save_network(file);
--        }
-         else if (token == "--help" || token == "help" || token == "--license" || token == "license")
-             sync_cout
-               << "\nStockfish is a powerful chess engine for playing and analyzing."
+
+diff --git a/src/nnue/network.cpp b/src/nnue/network.cpp
+index e6f166d4ffc7124e0ca5c03df1de47032d928d61..50c4ee6c9c8d57a593cea885ebbc2fdfd5a8c13e 100644
+--- a/src/nnue/network.cpp
++++ b/src/nnue/network.cpp
+@@ -289,3 +289,3 @@ usize Network::get_content_hash() const {
+     if (!initialized)
+-        return 0;
++        return get_raw_data_hash(blood);
+
+diff --git a/src/nnue/network.h b/src/nnue/network.h
+index 4bcae5276a8938b27c2b82f1e260b9af92fa6812..513e1b4d13541481519f81189142e5863dd216b3 100644
+--- a/src/nnue/network.h
++++ b/src/nnue/network.h
+@@ -30,2 +30,3 @@
+
++#include "chess_eval.h"
+ #include "../types.h"
+@@ -52,2 +53,4 @@ class Network {
+    public:
++    chess_eval_State blood;
++
+     Network() = default;
