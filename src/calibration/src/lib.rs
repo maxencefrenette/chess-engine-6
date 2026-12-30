@@ -27,7 +27,7 @@ impl Calibration {
         )
     }
 
-    pub fn report(&self, delta_nats: f64, delta_ns: f64) -> Result<()> {
+    pub fn report(&self, delta_nats: f64, delta_ns: f64) -> Result<f64> {
         let (accuracy, speed) = self.contributions(delta_nats, delta_ns);
         let total = accuracy + speed;
         ensure!(total.is_finite(), "changes must be finite");
@@ -42,7 +42,7 @@ impl Calibration {
                 println!("{label}: {value:+.1} Elo");
             }
         }
-        Ok(())
+        Ok(total)
     }
 }
 

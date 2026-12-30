@@ -18,6 +18,23 @@ Full runs automatically compare against the saved baseline when it exists.
 Pass evaluator names to narrow the selection and skip the comparison. Elo estimates require the full selection because
 the slopes were fitted across all evaluators.
 
+The adjusted score subtracts each change in cost times its current rate in
+`config/eval.toml` under `[penalties]`. These preferences leave predicted Elo unchanged.
+Weighted size averages the compressed file size over validation positions. Fixed
+evaluators count toward the registry total and contribute zero bytes.
+
+Each checkpoint stores its latest fitted row count, warm or cold start, and
+share of elapsed training time in a 24-byte header. Rows exclude validation and
+fixed evaluators. Each row counts once regardless of epochs. Warm starts exclude
+prior runs. Timing covers initialization through compression and temporary file
+writes. The trainer divides this wall time among checkpoints in proportion to
+each worker's time fitting, validating and writing that evaluator.
+
+Benchmark sums the headers of the actual files loaded, including fallback weights.
+The sum is an estimate for sets assembled from multiple runs. Baselines store
+these totals. Training penalties require complete metadata on both sides and
+matching start types (warm, cold or mixed). Older weights still load.
+
 Run `mise run match-estimate` to see the current Elo slopes for WDL cross-entropy and latency.
 To estimate a change in Elo, pass both differences from the same baseline, new minus old.
 For a 0.01 nat improvement in clipped validation WDL cross-entropy and a 100 ns slower evaluation, run

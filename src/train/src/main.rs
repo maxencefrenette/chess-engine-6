@@ -1,9 +1,10 @@
 use anyhow::{Context, Result, ensure};
 use chess_dataset::{Config, Targets, Task, parquet::Partition};
+use chess_eval::TrainingMetadata;
 use chess_eval::{EvalState, Evaluator, EvaluatorId, TrainingConfig, TrainingLoss, total_error};
 use clap::Parser;
 use rayon::prelude::*;
-use std::path::Path;
+use std::{path::Path, time::Instant};
 
 #[derive(Default)]
 struct Totals {
@@ -117,24 +118,11 @@ fn initialize(
     Ok((state, cold))
 }
 
-fn main() -> Result<()> {
-    let Args {
-        weights: output,
-        from: source,
-        init_from,
-        train_positions,
-        test_positions,
-        list,
-        evaluators,
-    } = Args::parse();
-    let Some(targets) = Targets::select(Task::Train, evaluators, list)? else {
-        return Ok(());
-    };
-    let (mut state, cold) = initialize(&targets, &output, source.as_deref(), init_from.as_deref())?;
-    let config = Config::sample(train_positions, test_positions)?;
-    let limit = config.wdl.limit_cp;
-    let settings = TrainingConfig::load(Path::new("config/train.toml"))?;
-    let partitions = config.partitions(&targets)?;
+fn score_fixed(
+    state: &EvalState,
+    partitions: &[Partition],
+    limit: i32,
+) -> Result<(Totals, Totals)> {
     let mut training = Totals::default();
     let mut validation = Totals::default();
     for &id in EvaluatorId::FIXED {
@@ -153,37 +141,79 @@ fn main() -> Result<()> {
             );
         }
     }
-    // Only publish checkpoints after all fits succeed.
-    let mut jobs: Vec<_> = state
+    Ok((training, validation))
+}
+
+fn main() -> Result<()> {
+    let Args {
+        weights: output,
+        from: source,
+        init_from,
+        train_positions,
+        test_positions,
+        list,
+        evaluators,
+    } = Args::parse();
+    let started = Instant::now();
+    let Some(targets) = Targets::select(Task::Train, evaluators, list)? else {
+        return Ok(());
+    };
+    let (mut state, cold) = initialize(&targets, &output, source.as_deref(), init_from.as_deref())?;
+    let config = Config::sample(train_positions, test_positions)?;
+    let limit = config.wdl.limit_cp;
+    let settings = TrainingConfig::load(Path::new("config/train.toml"))?;
+    let partitions = config.partitions(&targets)?;
+    let (mut training, mut validation) = score_fixed(&state, &partitions, limit)?;
+    let results = state
         .instances()
         .filter_map(|(id, model)| {
-            let group = &partitions[id.index()];
-            (group.training.height() + group.validation.height() > 0).then_some((model, group))
+            let data = &partitions[id.index()];
+            (data.training.height() + data.validation.height() > 0).then_some((model, data))
         })
-        .collect();
-    let results: Vec<_> = jobs
-        .par_iter_mut()
-        .map(|(model, data)| fit(data, *model, limit, &settings))
-        .collect::<Result<_>>()?;
-    jobs.par_iter_mut()
-        .try_for_each(|(model, group)| -> Result<()> {
-            if group.training.height() > 0 {
-                let path = group.evaluator.weight_path(&output);
-                model
-                    .save(&path)
-                    .with_context(|| format!("saving {}", path.display()))?;
-            }
-            Ok(())
-        })?;
-    for ((_, group), (loss, valid)) in jobs.into_iter().zip(results) {
+        .collect::<Vec<_>>()
+        .into_par_iter()
+        .map(|(model, data)| {
+            let timer = Instant::now();
+            let (loss, valid) = fit(data, model, limit, &settings)?;
+            let checkpoint = if data.training.height() > 0 {
+                let path = data.evaluator.weight_path(&output);
+                Some(
+                    model
+                        .prepare(&path)
+                        .with_context(|| format!("preparing {}", path.display()))?,
+                )
+            } else {
+                None
+            };
+            Ok((data, loss, valid, checkpoint, timer.elapsed().as_nanos()))
+        })
+        .collect::<Result<Vec<_>>>()?;
+    let elapsed = started.elapsed();
+    let mut budget = Budget {
+        wall_ns: elapsed.as_nanos() as u64,
+        work_ns: results
+            .iter()
+            .filter_map(|(_, _, _, checkpoint, ns)| checkpoint.as_ref().map(|_| *ns))
+            .sum(),
+    };
+    let mut positions = 0;
+    for (group, loss, valid, checkpoint, work) in results {
         let id = group.evaluator;
         validation.add(group.validation.height(), valid);
         let n = group.training.height();
-        if n == 0 {
+        let Some(checkpoint) = checkpoint else {
             continue;
-        }
+        };
         let name = id.name();
+        positions += n;
         let initialize = cold.contains(&id);
+        checkpoint
+            .publish(TrainingMetadata {
+                positions: n as u64,
+                warm: !initialize,
+                elapsed_ns: budget.allocate(work),
+            })
+            .with_context(|| format!("saving {name}"))?;
         training.add(n, loss);
         println!(
             "{name} ({n} positions): {:.7} -> {:.7} nats  {}",
@@ -201,7 +231,37 @@ fn main() -> Result<()> {
     println!("WDL cross-entropy (±{limit} cp)");
     training.report("Training");
     validation.report("Validation");
+    println!(
+        "Training run: {:.3} s, {positions} fitted positions",
+        elapsed.as_secs_f64()
+    );
     Ok(())
+}
+
+// Split elapsed time (including shared setup) by each worker's share of the work.
+// Subtract allocated shares so rounding never loses time across checkpoints.
+struct Budget {
+    wall_ns: u64,
+    work_ns: u128,
+}
+
+impl Budget {
+    fn allocate(&mut self, work: u128) -> u64 {
+        let share = (self.wall_ns as u128 * work / self.work_ns.max(1)) as u64;
+        self.work_ns -= work;
+        self.wall_ns -= share;
+        share
+    }
+}
+
+#[test]
+fn parallel_shares_sum_to_wall_time() {
+    let mut budget = Budget {
+        wall_ns: 101,
+        work_ns: 300,
+    };
+    assert_eq!(budget.allocate(100), 33);
+    assert_eq!(budget.allocate(200), 68);
 }
 
 #[test]

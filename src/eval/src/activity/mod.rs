@@ -125,8 +125,8 @@ impl Evaluator for Activity {
     }
 
     #[cfg(feature = "training")]
-    fn save(&self, path: &std::path::Path) -> anyhow::Result<()> {
-        crate::persistence::save(&self.encode(), path)
+    fn prepare(&self, path: &std::path::Path) -> anyhow::Result<crate::Checkpoint> {
+        crate::Checkpoint::prepare(&self.encode(), path)
     }
 }
 

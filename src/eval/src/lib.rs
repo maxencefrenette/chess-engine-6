@@ -10,6 +10,10 @@ mod kpk;
 mod orchestrator;
 #[cfg(any(test, feature = "runtime-weights"))]
 mod packed;
+#[cfg(any(test, feature = "runtime-weights"))]
+pub use packed::TrainingMetadata;
+#[cfg(feature = "training")]
+pub use persistence::Checkpoint;
 mod pawns;
 #[cfg(any(test, feature = "runtime-weights"))]
 mod persistence;
@@ -90,8 +94,8 @@ pub trait Evaluator: Send + Sync {
     }
 
     #[cfg(feature = "training")]
-    fn save(&self, _path: &std::path::Path) -> anyhow::Result<()> {
-        Ok(())
+    fn prepare(&self, _path: &std::path::Path) -> anyhow::Result<Checkpoint> {
+        anyhow::bail!("evaluator has no weights")
     }
 }
 

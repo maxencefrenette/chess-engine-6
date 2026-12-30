@@ -1,8 +1,11 @@
+mod cost;
 use anyhow::{Context, Result, ensure};
 use chess_calibration::Calibration;
 use chess_dataset::{Config, Targets, Task};
 use chess_eval::{EvalBoard, EvalState, EvaluatorId, chess_evaluate, samples};
 use clap::Parser;
+use cost::Costs;
+use cost::Training;
 use polars::prelude::*;
 use serde::{Deserialize, Serialize};
 use std::{collections::BTreeMap, fs, hint::black_box, path::PathBuf, time::Instant};
@@ -26,6 +29,7 @@ struct Score {
     validation_positions: usize,
     wdl_nats: f64,
     eval_ns: f64,
+    costs: Costs,
 }
 
 #[derive(Serialize, Deserialize)]
@@ -143,12 +147,7 @@ fn score(
         let mut data = batch.select(["validation", "evaluator"])?;
         data.with_column(errors.into_column())?;
         data.with_column(Column::new("count".into(), [1u64]))?;
-        let keys: &[_] = if breakdown {
-            &["validation", "evaluator"]
-        } else {
-            &["validation"]
-        };
-        totals.vstack_mut_owned(aggregate(data, keys)?)?;
+        totals.vstack_mut_owned(aggregate(data, &["validation", "evaluator"])?)?;
         Ok(())
     })?;
     Ok((totals, TimingPositions { boards, indices }))
@@ -266,11 +265,14 @@ struct Args {
     evaluators: Vec<String>,
 }
 
-fn load_models(
-    targets: &Targets,
-    weights: PathBuf,
-    save: bool,
-) -> Result<(EvalState, Option<Provenance>)> {
+struct Models {
+    state: EvalState,
+    sizes: Vec<usize>,
+    training: Option<Training>,
+    provenance: Option<Provenance>,
+}
+
+fn load_models(targets: &Targets, weights: PathBuf, save: bool) -> Result<Models> {
     let defaults = std::path::Path::new("weights");
     ensure!(
         weights == defaults || weights.is_dir(),
@@ -279,7 +281,9 @@ fn load_models(
     );
     let mut overrides = 0;
     let mut state = EvalState::empty();
+    let mut sizes = vec![0; EvaluatorId::all().count()];
     let mut files = BTreeMap::new();
+    let mut training = Training::default();
     for (id, model) in state.instances().filter(|(id, _)| targets.matches(*id)) {
         let mut path = id.weight_path(&weights);
         if weights != defaults {
@@ -293,6 +297,8 @@ fn load_models(
         model
             .load_bytes(&bytes)
             .with_context(|| format!("decoding {}", path.display()))?;
+        sizes[id.index()] = bytes.len();
+        training.add(chess_eval::TrainingMetadata::read(&bytes)?);
         if save {
             files.insert(id.name(), blake3::hash(&bytes));
         }
@@ -304,7 +310,12 @@ fn load_models(
             weights.display()
         );
     }
-    Ok((state, save.then(|| Provenance::capture(weights, files))))
+    Ok(Models {
+        state,
+        sizes,
+        training: training.complete(),
+        provenance: save.then(|| Provenance::capture(weights, files)),
+    })
 }
 
 fn measure(state: &EvalState, positions: &[(EvalBoard, bool)], trace: bool, fast: bool) -> f64 {
@@ -335,7 +346,12 @@ fn main() -> Result<()> {
     let Some(targets) = Targets::select(Task::Benchmark, evaluators, list)? else {
         return Ok(());
     };
-    let (state, provenance) = load_models(&targets, weights, save)?;
+    let Models {
+        state,
+        sizes,
+        training,
+        provenance,
+    } = load_models(&targets, weights, save)?;
     let mut positions = Vec::new();
     let trace_blake3 = if trace || trace_only {
         let data = chess_benchmark::load()?;
@@ -374,7 +390,14 @@ fn main() -> Result<()> {
         return Ok(());
     };
     let timed = if trace { &positions } else { &timing.boards };
+    let costs = Costs {
+        weighted_mib: cost::weighted_mib(&totals, &sizes, validation_positions)?,
+        evaluators: EvaluatorId::all().filter(|&id| targets.matches(id)).count(),
+        training,
+    };
+    costs.report();
     let current = Score {
+        costs,
         parquet: config.dataset.parquet,
         train_positions: config.dataset.train_positions,
         limit_cp: limit,
@@ -432,7 +455,8 @@ fn report_baseline(current: Score, provenance: Option<Provenance>) -> Result<()>
             p.weights_blake3
         );
         println!("Change vs baseline: {nats:+.7} nats, {ns:+.1} ns/eval");
-        Calibration::load()?.report(nats, ns)?;
+        let elo = Calibration::load()?.report(nats, ns)?;
+        current.costs.compare(&old.score.costs, elo)?;
     }
     Ok(())
 }
@@ -496,6 +520,11 @@ mod tests {
             validation_positions: 42,
             wdl_nats: 0.75,
             eval_ns: 800.,
+            costs: Costs {
+                weighted_mib: 1.,
+                evaluators: 5,
+                training: None,
+            },
         };
         let stored = toml::to_string(&old).unwrap();
         assert!(toml::from_str::<Baseline>(&stored).is_err());

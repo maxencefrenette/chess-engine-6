@@ -5,7 +5,10 @@ use anyhow::Result;
 use std::path::{Path, PathBuf};
 #[cfg(feature = "training")]
 use {
-    std::{fs, io::Write},
+    std::{
+        fs,
+        io::{Seek, Write},
+    },
     tempfile::NamedTempFile,
 };
 
@@ -24,23 +27,42 @@ macro_rules! weight_io {
         }
 
         #[cfg(feature = "training")]
-        fn save(&self, path: &std::path::Path) -> anyhow::Result<()> {
-            $crate::persistence::save(&self.encode(), path)
+        fn prepare(&self, path: &std::path::Path) -> anyhow::Result<$crate::Checkpoint> {
+            $crate::Checkpoint::prepare(&self.encode(), path)
         }
     };
 }
 pub(super) use weight_io;
 
 #[cfg(feature = "training")]
-pub(super) fn save(bytes: &[u8], path: &Path) -> Result<()> {
-    let dir = path.parent().unwrap_or(Path::new("."));
-    fs::create_dir_all(dir)?;
-    let mut temp = NamedTempFile::new_in(dir)?;
-    let mut compressor = zstd::bulk::Compressor::new(3)?;
-    compressor.include_checksum(true)?;
-    temp.write_all(&compressor.compress(bytes)?)?;
-    temp.persist_noclobber(path)?;
-    Ok(())
+pub struct Checkpoint {
+    temp: NamedTempFile,
+    path: PathBuf,
+}
+
+#[cfg(feature = "training")]
+impl Checkpoint {
+    pub(crate) fn prepare(bytes: &[u8], path: &Path) -> Result<Self> {
+        let dir = path.parent().unwrap_or(Path::new("."));
+        fs::create_dir_all(dir)?;
+        let mut temp = NamedTempFile::new_in(dir)?;
+        let mut compressor = zstd::bulk::Compressor::new(3)?;
+        compressor.include_checksum(true)?;
+        temp.write_all(&[0; crate::packed::HEADER])?;
+        temp.write_all(&compressor.compress(bytes)?)?;
+        Ok(Self {
+            temp,
+            path: path.to_owned(),
+        })
+    }
+
+    // The wall time is known only after all workers have written their weights.
+    pub fn publish(mut self, metadata: crate::TrainingMetadata) -> Result<()> {
+        self.temp.rewind()?;
+        self.temp.write_all(&metadata.encode())?;
+        self.temp.persist_noclobber(self.path)?;
+        Ok(())
+    }
 }
 
 #[cfg(all(test, feature = "training"))]
@@ -53,18 +75,24 @@ mod tests {
         rook_minor::RookMinor,
     };
 
+    const META: crate::TrainingMetadata = crate::TrainingMetadata {
+        warm: true,
+        positions: 200,
+        elapsed_ns: 123456789,
+    };
+
     #[test]
     fn creates_nested_paths_and_refuses_replacements_without_leaving_temps() {
         let dir = tempfile::tempdir().unwrap();
         let path = dir.path().join("endgame/model.bin");
         let first = Activity::new(Profile::Attack);
-        first.save(&path).unwrap();
+        first.prepare(&path).unwrap().publish(META).unwrap();
         let original = fs::read(&path).unwrap();
         assert!(original.len() < first.encode().len());
         assert_eq!(crate::packed::unpack(&original).unwrap(), first.encode());
 
         let next = Pawns::default();
-        assert!(next.save(&path).is_err());
+        assert!(next.prepare(&path).unwrap().publish(META).is_err());
         assert_eq!(fs::read(&path).unwrap(), original);
         assert_eq!(fs::read_dir(path.parent().unwrap()).unwrap().count(), 1);
     }
@@ -74,8 +102,8 @@ mod tests {
         let dir = tempfile::tempdir().unwrap();
         let path = dir.path().join("model.bin");
         let results = std::thread::scope(|scope| {
-            let a = scope.spawn(|| save(b"first", &path));
-            let b = scope.spawn(|| save(b"second", &path));
+            let a = scope.spawn(|| Checkpoint::prepare(b"first", &path).unwrap().publish(META));
+            let b = scope.spawn(|| Checkpoint::prepare(b"second", &path).unwrap().publish(META));
             (a.join().unwrap().is_ok(), b.join().unwrap().is_ok())
         });
         assert_ne!(results.0, results.1);
@@ -92,8 +120,13 @@ mod tests {
         let path = dir.path().join("rook.bin");
         let mut model = RookMinor::default();
         let raw = model.encode();
-        model.save(&path).unwrap();
+        model.prepare(&path).unwrap().publish(META).unwrap();
         let mut packed = fs::read(path).unwrap();
+        assert_eq!(crate::TrainingMetadata::read(&packed).unwrap(), Some(META));
+        assert!(crate::TrainingMetadata::read(&packed[..20]).is_err());
+        let legacy = &packed[crate::packed::HEADER..];
+        assert_eq!(crate::TrainingMetadata::read(legacy).unwrap(), None);
+        model.load_bytes(legacy).unwrap();
         model.load_bytes(&packed).unwrap();
         assert_eq!(model.encode(), raw);
 

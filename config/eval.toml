@@ -31,3 +31,10 @@ elo_per_wdl_nat = -358.012052
 # charts/latency.toml, unrestricted Stockfish 19, 3+0.03, Ryzen 7 3800X.
 # 2,172 games on 453 openings. Paired 95% interval [-0.05981, -0.04001].
 elo_per_eval_ns = -0.04991285
+
+# Preferences for hill-climbing, not measured playing strength.
+[penalties]
+elo_per_weighted_mib = 1.0
+elo_per_training_minute = 5.0
+elo_per_million_positions = 0.0
+elo_per_evaluator = 0.001

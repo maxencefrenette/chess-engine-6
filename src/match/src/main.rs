@@ -153,7 +153,8 @@ fn estimate(changes: &[String]) -> Result<()> {
     calibration.report(
         wdl.parse().context("invalid WDL cross-entropy change")?,
         ns.parse().context("invalid latency change")?,
-    )
+    )?;
+    Ok(())
 }
 
 fn main() -> Result<()> {
