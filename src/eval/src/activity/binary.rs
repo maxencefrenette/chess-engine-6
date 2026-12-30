@@ -24,12 +24,7 @@ impl Profile {
 }
 
 impl Activity {
-    pub(crate) fn decode(
-        profile: Profile,
-        #[cfg(any(test, feature = "runtime-weights", target_endian = "big"))] bytes: &[u8],
-        #[cfg(not(any(test, feature = "runtime-weights", target_endian = "big")))]
-        bytes: &'static [u8],
-    ) -> Result<Self> {
+    pub(crate) fn decode(profile: Profile, bytes: &[u8]) -> Result<Self> {
         // Older checkpoints used fixed material and capture coefficients.
         let legacy = bytes.starts_with(&profile.header(0));
         let header = profile.header(2);
@@ -46,10 +41,6 @@ impl Activity {
         );
         let (fixed, floats) = bytes[header.len()..].split_at(2 * words);
         let (rows, fixed) = fixed.split_at(profile.rows() * size_of::<Row>());
-        #[cfg(not(any(test, feature = "runtime-weights", target_endian = "big")))]
-        let table = bytemuck::try_cast_slice(rows)
-            .map_err(|_| anyhow::anyhow!("unaligned embedded activity table"))?;
-        #[cfg(any(test, feature = "runtime-weights", target_endian = "big"))]
         let table = rows
             .chunks_exact(size_of::<Row>())
             .map(|bytes| {

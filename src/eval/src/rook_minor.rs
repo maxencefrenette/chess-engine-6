@@ -126,7 +126,6 @@ impl Evaluator for RookMinor {
         })
     }
 
-    #[cfg(any(test, feature = "runtime-weights"))]
     crate::persistence::weight_io!();
 }
 

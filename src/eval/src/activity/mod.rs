@@ -28,10 +28,7 @@ struct Row([i16; WIDTH]);
 #[repr(align(128))]
 pub(super) struct Activity {
     profile: Profile,
-    #[cfg(any(test, feature = "runtime-weights", target_endian = "big"))]
     table: Box<[Row]>,
-    #[cfg(not(any(test, feature = "runtime-weights", target_endian = "big")))]
-    table: &'static [Row],
     bias: Row,
     cross: Row,
     // Consecutive inputs share a multiply-add instruction. The two views
@@ -45,7 +42,6 @@ pub(super) struct Activity {
 }
 
 impl Activity {
-    #[cfg(any(test, feature = "runtime-weights"))]
     pub(crate) fn new(profile: Profile) -> Self {
         Self {
             profile,
@@ -116,7 +112,6 @@ impl Evaluator for Activity {
         self.fit(samples, limit, &config.activity)
     }
 
-    #[cfg(any(test, feature = "runtime-weights"))]
     fn load_bytes(&mut self, bytes: &[u8]) -> anyhow::Result<()> {
         *self = Self::decode(self.profile, &crate::packed::unpack(bytes)?)?;
         Ok(())

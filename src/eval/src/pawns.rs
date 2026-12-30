@@ -238,7 +238,6 @@ impl Evaluator for Pawns {
         )
     }
 
-    #[cfg(any(test, feature = "runtime-weights"))]
     crate::persistence::weight_io!();
 }
 

@@ -209,7 +209,6 @@ impl Evaluator for SinglePawn {
         crate::trees::train(self, samples, limit, config, features, |m| &m.0, Self)
     }
 
-    #[cfg(any(test, feature = "runtime-weights"))]
     crate::persistence::weight_io!();
 }
 

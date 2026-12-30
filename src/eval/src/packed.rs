@@ -12,7 +12,6 @@ pub struct TrainingMetadata {
 
 impl TrainingMetadata {
     #[cfg(feature = "training")]
-    #[allow(dead_code)] // build.rs only reads checkpoints.
     pub(crate) fn encode(self) -> [u8; HEADER] {
         let mut header = [0; HEADER];
         header[..7].copy_from_slice(MAGIC);

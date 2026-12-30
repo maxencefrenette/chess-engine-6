@@ -8,12 +8,12 @@ scoring = []
 frames = ["scoring", "dep:polars-core"]
 experiment = []
 capture = []
-runtime-weights = ["dep:zstd"]
+runtime-weights = []
 training = ["runtime-weights", "dep:serde", "dep:toml", "frames", "dep:tempfile", "polars-core/dtype-u16"]
 
 [dependencies]
 arrayvec = { version = "0.7", default-features = false }
-zstd = { version = "0.13", optional = true, default-features = false }
+zstd = { version = "0.13", default-features = false }
 serde = { version = "1", features = ["derive"], optional = true }
 toml = { version = "0.9", default-features = false, features = ["parse", "serde"], optional = true }
 tempfile = { version = "3", optional = true }
@@ -29,9 +29,3 @@ crate-type = ["rlib", "staticlib"]
 
 [lints]
 workspace = true
-
-[build-dependencies]
-zstd = { version = "0.13", default-features = false }
-
-[dev-dependencies]
-zstd = { version = "0.13", default-features = false }

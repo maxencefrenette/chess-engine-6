@@ -8,14 +8,12 @@ mod endgame;
 pub mod experiment;
 mod kpk;
 mod orchestrator;
-#[cfg(any(test, feature = "runtime-weights"))]
 mod packed;
 #[cfg(any(test, feature = "runtime-weights"))]
 pub use packed::TrainingMetadata;
 #[cfg(feature = "training")]
 pub use persistence::Checkpoint;
 mod pawns;
-#[cfg(any(test, feature = "runtime-weights"))]
 mod persistence;
 mod registry;
 mod rook_minor;
@@ -90,7 +88,6 @@ pub trait Evaluator: Send + Sync {
             .with_context(|| format!("decoding {}", path.display()))
     }
 
-    #[cfg(any(test, feature = "runtime-weights"))]
     fn load_bytes(&mut self, _bytes: &[u8]) -> anyhow::Result<()> {
         Ok(())
     }

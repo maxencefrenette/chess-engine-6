@@ -37,10 +37,17 @@ struct Entry<T> {
     weights: &'static [u8],
 }
 
-// The first row follows an eight-byte ACT header. Align it for direct SIMD loads.
 #[cfg(not(any(test, feature = "runtime-weights")))]
-#[repr(C, align(64))]
-struct Embedded<const N: usize>([u8; 56], [u8; N]);
+macro_rules! checkpoint {
+    ($name:expr) => {
+        include_bytes!(concat!(
+            env!("CARGO_MANIFEST_DIR"),
+            "/../../weights/",
+            $name,
+            ".bin"
+        ))
+    };
+}
 
 macro_rules! registry {
     ($kind:ident, $entries:ident, $($id:ident => ($name:expr, $min:expr, $max:expr, $families:expr)),+ $(,)?) => {
@@ -51,7 +58,7 @@ macro_rules! registry {
             id: $kind::$id,
             metadata: Metadata { name: $name, range: ($min, $max), families: $families },
             #[cfg(not(any(test, feature="runtime-weights")))]
-            weights: &Embedded([0; 56], *include_bytes!(concat!(env!("OUT_DIR"), "/weights/", $name, ".bin"))).1,
+            weights: checkpoint!($name),
         }),+];
     };
 }
@@ -597,22 +604,10 @@ impl QueenlessId {
 fn models<T: Copy>(entries: &[Entry<T>], profile: impl Fn(T) -> Profile) -> Box<[Activity]> {
     entries
         .iter()
-        .map(|entry| {
-            let profile = profile(entry.id);
-            #[cfg(any(test, feature = "runtime-weights"))]
-            {
-                Activity::new(profile)
-            }
-            #[cfg(not(any(test, feature = "runtime-weights")))]
-            {
-                Activity::decode(profile, entry.weights)
-                    .unwrap_or_else(|e| panic!("invalid weights for {}: {e}", entry.metadata.name))
-            }
-        })
+        .map(|entry| Activity::new(profile(entry.id)))
         .collect()
 }
 
-#[cfg(any(test, feature = "runtime-weights"))]
 impl EvalState {
     pub fn instances(&mut self) -> impl Iterator<Item = (EvaluatorId, &mut dyn crate::Evaluator)> {
         use crate::Evaluator;
@@ -643,7 +638,12 @@ impl EvalState {
     }
 
     /// Untrained models for selective loading or initialization.
+    #[cfg(any(test, feature = "runtime-weights"))]
     pub fn empty() -> Self {
+        Self::unloaded()
+    }
+
+    fn unloaded() -> Self {
         Self {
             general: models(GENERAL_REGISTRY, |_| Profile::Attack),
             queenless: models(QUEENLESS_REGISTRY, QueenlessId::profile),
@@ -658,46 +658,32 @@ impl EvalState {
     }
 }
 
-#[cfg(any(test, feature = "runtime-weights"))]
 pub(super) fn init() -> EvalState {
-    let mut state = EvalState::empty();
+    let mut state = EvalState::unloaded();
+    #[cfg(any(test, feature = "runtime-weights"))]
     let weights = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../../weights");
     for (id, evaluator) in state.instances() {
+        #[cfg(any(test, feature = "runtime-weights"))]
         evaluator.load(&id.weight_path(&weights)).unwrap();
+
+        #[cfg(not(any(test, feature = "runtime-weights")))]
+        {
+            use EvaluatorId::*;
+            let bytes: &[u8] = match id {
+                General(i) => GENERAL_REGISTRY[i as usize].weights,
+                Queenless(i) => QUEENLESS_REGISTRY[i as usize].weights,
+                SinglePawn(i) => SINGLE_PAWN_REGISTRY[i as usize].weights,
+                Pawns(i) => PAWN_REGISTRY[i as usize].weights,
+                KRvKB => checkpoint!("endgame/KRvKB"),
+                KRvKN => checkpoint!("endgame/KRvKN"),
+                _ => unreachable!("fixed evaluator has no checkpoint"),
+            };
+            evaluator
+                .load_bytes(bytes)
+                .unwrap_or_else(|e| panic!("invalid weights for {}: {e}", id.name()));
+        }
     }
     state
-}
-
-#[cfg(not(any(test, feature = "runtime-weights")))]
-pub(super) fn init() -> EvalState {
-    EvalState {
-        general: models(GENERAL_REGISTRY, |_| Profile::Attack),
-        queenless: models(QUEENLESS_REGISTRY, QueenlessId::profile),
-        single_pawn: SINGLE_PAWN_REGISTRY
-            .iter()
-            .map(|entry| {
-                crate::single_pawn::SinglePawn::decode(entry.weights)
-                    .unwrap_or_else(|e| panic!("invalid weights for {}: {e}", entry.metadata.name))
-            })
-            .collect(),
-        pawns: PAWN_REGISTRY
-            .iter()
-            .map(|entry| {
-                crate::pawns::Pawns::decode(entry.weights)
-                    .unwrap_or_else(|e| panic!("invalid weights for {}: {e}", entry.metadata.name))
-            })
-            .collect(),
-        rvb: crate::rook_minor::RookMinor::decode(include_bytes!(concat!(
-            env!("OUT_DIR"),
-            "/weights/endgame/KRvKB.bin"
-        )))
-        .unwrap(),
-        rvn: crate::rook_minor::RookMinor::decode(include_bytes!(concat!(
-            env!("OUT_DIR"),
-            "/weights/endgame/KRvKN.bin"
-        )))
-        .unwrap(),
-    }
 }
 
 #[test]
