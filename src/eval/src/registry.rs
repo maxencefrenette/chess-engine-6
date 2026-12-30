@@ -1,0 +1,188 @@
+//! Stable CLI names and weight paths. HceId indices are internal to this build.
+use crate::{EvalState, hce::Hce};
+use MaterialFamily::*;
+
+/// Material classes that can contain positions for an evaluator.
+/// cbindgen:ignore
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum MaterialFamily {
+    Pawns,
+    Knights,
+    Bishops,
+    BishopKnight,
+    Rooks,
+    Queens,
+    Other,
+}
+
+const GENERAL: &[MaterialFamily] = &[Other];
+const GENERAL_WITH_QUEENS: &[MaterialFamily] = &[Other, Queens];
+// Pawnless positions in the specialist families still reach the small HCEs.
+const SMALL: &[MaterialFamily] = &[Other, Queens, Bishops, Knights, BishopKnight, Rooks];
+
+struct Metadata {
+    name: &'static str,
+    range: (u32, u32),
+    families: &'static [MaterialFamily],
+}
+
+struct Entry {
+    id: HceId,
+    metadata: Metadata,
+    weights: &'static [u8],
+}
+
+macro_rules! registry {
+    ($($id:ident => ($name:literal, $min:literal, $max:literal, $families:expr)),+ $(,)?) => {
+        #[derive(Clone, Copy, Debug, Eq, PartialEq, Hash)]
+        pub enum HceId { $($id),+ }
+
+        static REGISTRY: &[Entry] = &[$(Entry {
+            id: HceId::$id,
+            metadata: Metadata { name: $name, range: ($min, $max), families: $families },
+            weights: include_bytes!(concat!("../../../weights/", $name, ".bin")),
+        }),+];
+    };
+}
+
+registry! {
+    OpeningEqualPawns => ("openings/25-32-queens-and-minors-equal-pawns", 25, 32, GENERAL),
+    OpeningUnequalPawns => ("openings/25-32-queens-and-minors-unequal-pawns", 25, 32, GENERAL),
+    OpeningEqualMaterial => ("openings/25-32-equal-material", 25, 32, GENERAL),
+    OpeningUnequalMaterial => ("openings/25-32-unequal-material", 25, 32, GENERAL),
+
+    Mid17To18CloseTwoQueens => ("middlegame/17-18-gap0-1-2q", 17, 18, GENERAL_WITH_QUEENS),
+    Mid17To18CloseOther => ("middlegame/17-18-gap0-1-other", 17, 18, GENERAL),
+    Mid19To20CloseTwoQueens => ("middlegame/19-20-gap0-1-2q", 19, 20, GENERAL_WITH_QUEENS),
+    Mid19To20CloseOther => ("middlegame/19-20-gap0-1-other", 19, 20, GENERAL),
+    Mid21To22CloseTwoQueens => ("middlegame/21-22-gap0-1-2q", 21, 22, GENERAL),
+    Mid21To22CloseOther => ("middlegame/21-22-gap0-1-other", 21, 22, GENERAL),
+    Mid23To24CloseTwoQueens => ("middlegame/23-24-gap0-1-2q", 23, 24, GENERAL),
+    Mid23To24CloseOther => ("middlegame/23-24-gap0-1-other", 23, 24, GENERAL),
+    Mid17To20WideTwoQueens => ("middlegame/17-20-gap2plus-2q", 17, 20, GENERAL_WITH_QUEENS),
+    Mid17To20WideOther => ("middlegame/17-20-gap2plus-other", 17, 20, GENERAL),
+    Mid21To24WideTwoQueens => ("middlegame/21-24-gap2plus-2q", 21, 24, GENERAL),
+    Mid21To24WideOther => ("middlegame/21-24-gap2plus-other", 21, 24, GENERAL),
+    MidFlanksCloseTwoQueens => ("middlegame/17-24-gap0-1-flanks-2q", 17, 24, GENERAL_WITH_QUEENS),
+    MidFlanksCloseOther => ("middlegame/17-24-gap0-1-flanks-other", 17, 24, GENERAL),
+
+    End9To10CloseQueenless => ("endgame/09-10-gap0-1-queenless", 9, 10, GENERAL),
+    End11To12CloseQueenless => ("endgame/11-12-gap0-1-queenless", 11, 12, GENERAL),
+    End13To14CloseQueenless => ("endgame/13-14-gap0-1-queenless", 13, 14, GENERAL),
+    End15To16CloseQueenless => ("endgame/15-16-gap0-1-queenless", 15, 16, GENERAL),
+    End9To12WideEvenQueenless => ("endgame/09-12-gap2plus-even-queenless", 9, 12, GENERAL),
+    End9To12WideOddQueenless => ("endgame/09-12-gap2plus-odd-queenless", 9, 12, GENERAL),
+    End13To16WideEvenQueenless => ("endgame/13-16-gap2plus-even-queenless", 13, 16, GENERAL),
+    End13To16WideOddQueenless => ("endgame/13-16-gap2plus-odd-queenless", 13, 16, GENERAL),
+    End9To10CloseQueens => ("endgame/09-10-gap0-1-queens", 9, 10, GENERAL_WITH_QUEENS),
+    End11To12CloseQueens => ("endgame/11-12-gap0-1-queens", 11, 12, GENERAL_WITH_QUEENS),
+    End13To14CloseQueens => ("endgame/13-14-gap0-1-queens", 13, 14, GENERAL_WITH_QUEENS),
+    End15To16CloseQueens => ("endgame/15-16-gap0-1-queens", 15, 16, GENERAL_WITH_QUEENS),
+    End9To12WideEvenQueens => ("endgame/09-12-gap2plus-even-queens", 9, 12, GENERAL_WITH_QUEENS),
+    End9To12WideOddQueens => ("endgame/09-12-gap2plus-odd-queens", 9, 12, GENERAL_WITH_QUEENS),
+    End13To16WideEvenQueens => ("endgame/13-16-gap2plus-even-queens", 13, 16, GENERAL_WITH_QUEENS),
+    End13To16WideOddQueens => ("endgame/13-16-gap2plus-odd-queens", 13, 16, GENERAL_WITH_QUEENS),
+
+    UnequalWideRookless0P => ("endgame/unequal-gap2plus-rookless-0p", 3, 8, SMALL),
+    UnequalWideRookless1P => ("endgame/unequal-gap2plus-rookless-1p", 3, 8, SMALL),
+    UnequalWideRookless2P => ("endgame/unequal-gap2plus-rookless-2p", 3, 8, SMALL),
+    UnequalWideRookless3PlusP => ("endgame/unequal-gap2plus-rookless-3pplus", 3, 8, SMALL),
+    UnequalWideWithRook0P => ("endgame/unequal-gap2plus-rook-0p", 3, 8, SMALL),
+    UnequalWideWithRook1P => ("endgame/unequal-gap2plus-rook-1p", 3, 8, SMALL),
+    UnequalWideWithRook2P => ("endgame/unequal-gap2plus-rook-2p", 3, 8, SMALL),
+    UnequalWideWithRook3PlusP => ("endgame/unequal-gap2plus-rook-3pplus", 3, 8, SMALL),
+    UnequalClose0To1PQ => ("endgame/unequal-gap0-1-0-1pq", 3, 8, SMALL),
+    UnequalClose2PQ => ("endgame/unequal-gap0-1-2pq", 3, 8, SMALL),
+    UnequalClose3PlusPQ => ("endgame/unequal-gap0-1-3pluspq", 3, 8, SMALL),
+    Equal0P => ("endgame/equal-gap0-3-0p", 3, 8, SMALL),
+    Equal1P => ("endgame/equal-gap0-3-1p", 3, 8, SMALL),
+    Equal2P => ("endgame/equal-gap0-3-2p", 3, 8, SMALL),
+    Equal3PlusP => ("endgame/equal-gap0-3-3pplus", 3, 8, SMALL),
+    EqualWideNoMinor0To1PQ => ("endgame/equal-gap4plus-no-minor-0-1pq", 3, 8, SMALL),
+    EqualWideNoMinor2PlusPQ => ("endgame/equal-gap4plus-no-minor-2pluspq", 3, 8, SMALL),
+    EqualWideMinor0To1PQ => ("endgame/equal-gap4plus-minor-0-1pq", 3, 8, SMALL),
+    EqualWideMinor2PlusPQ => ("endgame/equal-gap4plus-minor-2pluspq", 3, 8, SMALL),
+
+    Pawns => ("endgame/pawns", 4, 18, &[Pawns]),
+    Rooks1P => ("endgame/rooks-1p", 5, 5, &[Rooks]),
+    Rooks2P => ("endgame/rooks-2p", 6, 6, &[Rooks]),
+    Rooks3P => ("endgame/rooks-3p", 7, 7, &[Rooks]),
+    Rooks4P => ("endgame/rooks-4p", 8, 8, &[Rooks]),
+    Rooks5P => ("endgame/rooks-5p", 9, 9, &[Rooks]),
+    Rooks6P => ("endgame/rooks-6p", 10, 10, &[Rooks]),
+    Rooks7P => ("endgame/rooks-7p", 11, 11, &[Rooks]),
+    Rooks8PlusP => ("endgame/rooks-8pplus", 12, 20, &[Rooks]),
+    BishopsSame => ("endgame/bvb-same", 5, 20, &[Bishops]),
+    BishopsOpposite => ("endgame/bvb-opposite", 5, 20, &[Bishops]),
+    BishopKnight => ("endgame/bvn", 5, 20, &[BishopKnight]),
+    Knights => ("endgame/nvn", 5, 20, &[Knights]),
+}
+
+/// cbindgen:ignore
+#[derive(Clone, Copy, Debug, Eq, PartialEq, Hash)]
+pub enum EvaluatorId {
+    Draw,
+    Kpk,
+    Hce(HceId),
+}
+
+impl EvaluatorId {
+    pub fn trainable() -> impl Iterator<Item = Self> {
+        REGISTRY.iter().map(|entry| Self::Hce(entry.id))
+    }
+
+    fn metadata(self) -> &'static Metadata {
+        match self {
+            Self::Draw => &Metadata {
+                name: "draw",
+                range: (2, 20),
+                families: &[Other, Pawns, Bishops],
+            },
+            Self::Kpk => &Metadata {
+                name: "kpk",
+                range: (3, 3),
+                families: &[Pawns],
+            },
+            Self::Hce(id) => &REGISTRY[id as usize].metadata,
+        }
+    }
+
+    pub fn name(self) -> &'static str {
+        self.metadata().name
+    }
+    pub fn piece_range(self) -> (u32, u32) {
+        self.metadata().range
+    }
+    pub fn families(self) -> &'static [MaterialFamily] {
+        self.metadata().families
+    }
+}
+
+pub(super) fn init() -> EvalState {
+    let hce = REGISTRY
+        .iter()
+        .map(|entry| {
+            Hce::decode(entry.weights)
+                .unwrap_or_else(|e| panic!("invalid weights for {}: {e}", entry.metadata.name))
+        })
+        .collect();
+    EvalState { hce }
+}
+
+#[cfg(test)]
+#[test]
+fn every_id_loads_its_registered_weights() {
+    let state = init();
+    let mut names = std::collections::HashSet::new();
+    for entry in REGISTRY {
+        let id = EvaluatorId::Hce(entry.id);
+        assert!(names.insert(id.name()));
+        assert_eq!(id.name(), entry.metadata.name);
+        assert_eq!(
+            state.hce[entry.id as usize].encode(),
+            entry.weights,
+            "{}",
+            id.name()
+        );
+    }
+}

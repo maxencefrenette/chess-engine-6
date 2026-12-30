@@ -1,16 +1,24 @@
 use super::*;
 use crate::bitboard::board;
+use EvaluatorId::Hce as Route;
+use HceId::*;
 
 #[test]
 fn routes_openings_and_preserves_color_symmetry() {
     let state = chess_init();
-    for (fen, index) in [
-        ("rnbqkbnr/pppppppp/8/8/8/8/PPPPPPPP/RNBQKBNR", 0),
-        ("rnbqkb1r/ppppp3/8/8/8/8/PPPPPP2/RNBQKB1R", 1), // 25 pieces, three minors each
+    for (fen, id) in [
+        (
+            "rnbqkbnr/pppppppp/8/8/8/8/PPPPPPPP/RNBQKBNR",
+            OpeningEqualPawns,
+        ),
+        (
+            "rnbqkb1r/ppppp3/8/8/8/8/PPPPPP2/RNBQKB1R",
+            OpeningUnequalPawns,
+        ), // 25 pieces, three minors each
     ] {
         let b = board(fen);
-        assert_eq!(b.evaluator_id(), EvaluatorId::Opening(index));
-        assert_eq!(state.eval(&b, true), state.openings[index].eval(&b, true));
+        assert_eq!(b.evaluator_id(), Route(id));
+        assert_eq!(state.eval(&b, true), state.hce[id as usize].eval(&b, true));
     }
     let a = board("rnbqkbnr/pppppppp/8/8/4P3/5N2/PPPP1PPP/RNBQKB1R");
     let b = board("rnbqkb1r/pppp1ppp/5n2/4p3/8/8/PPPPPPPP/RNBQKBNR");
@@ -33,30 +41,75 @@ fn opening_training_reduces_clipped_error() {
 #[test]
 fn routes_hce_by_count_and_material() {
     let state = chess_init();
-    use EvaluatorId::{Endgame, Middlegame, Opening};
+
     for (fen, expected) in [
-        ("rnb1kbnr/pppppppp/8/8/8/8/PPPPPPPP/RNB1KBNR", Opening(2)), // 30
-        ("r1bqkb1r/ppppp3/8/8/8/8/PPPPPP2/RNBQKBNR", Opening(3)),    // 25
-        ("rnbqkbnr/pppp4/8/8/8/8/PPPP4/RNBQKBNR", Middlegame(6)),    // 24
-        ("rnbqkbnr/ppppp3/8/8/8/8/PPP5/RNBQKBNR", Middlegame(10)),
-        ("2kr3r/pppppppp/8/8/8/8/PPPPPPPP/R4RK1", Middlegame(13)),
-        ("2kr3r/pppppppp/8/8/8/8/PPPPPP2/R4RK1", Middlegame(9)),
-        ("2kr3r/pppppppp/8/8/8/8/PPPPPPPP/R3K2R", Middlegame(5)),
-        ("rnbqkbnr/pp6/8/8/8/8/PP6/RNBQKBNR", Middlegame(2)), // 20
-        ("rnbqkbnr/pppp4/8/8/8/8/P7/RNBQKBNR", Middlegame(10)), // 21
-        ("rnbqkbnr/8/8/8/8/8/P7/RNBQKBNR", Middlegame(0)),    // 17
-        ("rnbqkbnr/8/8/8/8/8/8/RNBQKBNR", Endgame(11)),       // 16
-        ("r3k2r/pppp4/8/8/8/8/PPP5/R3K2R", Endgame(2)),       // 13
-        ("r3k2r/ppp5/8/8/8/8/PPP5/R3K2R", Endgame(1)),        // 12
-        ("r3k2r/ppp5/8/8/8/8/8/R3K2R", Endgame(5)),           // 9, odd and unbalanced
-        ("r3k2r/pp6/8/8/8/8/P7/R3K2R", Endgame(0)),           // 9
-        ("r3k2r/ppp5/8/8/8/8/P7/R3K2R", Endgame(4)),
-        ("r3k2r/p7/8/8/8/8/P7/R3K2R", Endgame(29)), // 8
-        ("r3k2r/8/8/8/8/8/PP6/R3K2R", Endgame(22)),
-        ("r3k2r/8/8/8/8/8/P7/R3K2R", Endgame(24)),
-        ("4k2r/8/8/8/8/8/8/3QK3", Endgame(31)),
-        ("4k2r/8/8/8/8/8/8/3BK3", Endgame(27)),
-        ("rnb1kbnr/pppppppp/8/8/8/8/PPPPPPPP/RNBQKBN1", Opening(3)),
+        (
+            "rnb1kbnr/pppppppp/8/8/8/8/PPPPPPPP/RNB1KBNR",
+            Route(OpeningEqualMaterial),
+        ), // 30
+        (
+            "r1bqkb1r/ppppp3/8/8/8/8/PPPPPP2/RNBQKBNR",
+            Route(OpeningUnequalMaterial),
+        ), // 25
+        (
+            "rnbqkbnr/pppp4/8/8/8/8/PPPP4/RNBQKBNR",
+            Route(Mid23To24CloseTwoQueens),
+        ), // 24
+        (
+            "rnbqkbnr/ppppp3/8/8/8/8/PPP5/RNBQKBNR",
+            Route(Mid21To24WideTwoQueens),
+        ),
+        (
+            "2kr3r/pppppppp/8/8/8/8/PPPPPPPP/R4RK1",
+            Route(MidFlanksCloseOther),
+        ),
+        (
+            "2kr3r/pppppppp/8/8/8/8/PPPPPP2/R4RK1",
+            Route(Mid17To20WideOther),
+        ),
+        (
+            "2kr3r/pppppppp/8/8/8/8/PPPPPPPP/R3K2R",
+            Route(Mid21To22CloseOther),
+        ),
+        (
+            "rnbqkbnr/pp6/8/8/8/8/PP6/RNBQKBNR",
+            Route(Mid19To20CloseTwoQueens),
+        ), // 20
+        (
+            "rnbqkbnr/pppp4/8/8/8/8/P7/RNBQKBNR",
+            Route(Mid21To24WideTwoQueens),
+        ), // 21
+        (
+            "rnbqkbnr/8/8/8/8/8/P7/RNBQKBNR",
+            Route(Mid17To18CloseTwoQueens),
+        ), // 17
+        ("rnbqkbnr/8/8/8/8/8/8/RNBQKBNR", Route(End15To16CloseQueens)), // 16
+        (
+            "r3k2r/pppp4/8/8/8/8/PPP5/R3K2R",
+            Route(End13To14CloseQueenless),
+        ), // 13
+        (
+            "r3k2r/ppp5/8/8/8/8/PPP5/R3K2R",
+            Route(End11To12CloseQueenless),
+        ), // 12
+        (
+            "r3k2r/ppp5/8/8/8/8/8/R3K2R",
+            Route(End9To12WideOddQueenless),
+        ), // 9, odd and unbalanced
+        ("r3k2r/pp6/8/8/8/8/P7/R3K2R", Route(End9To10CloseQueenless)),  // 9
+        (
+            "r3k2r/ppp5/8/8/8/8/P7/R3K2R",
+            Route(End9To12WideEvenQueenless),
+        ),
+        ("r3k2r/p7/8/8/8/8/P7/R3K2R", Route(Equal2P)), // 8
+        ("r3k2r/8/8/8/8/8/PP6/R3K2R", Route(UnequalWideWithRook2P)),
+        ("r3k2r/8/8/8/8/8/P7/R3K2R", Route(UnequalClose0To1PQ)),
+        ("4k2r/8/8/8/8/8/8/3QK3", Route(EqualWideNoMinor0To1PQ)),
+        ("4k2r/8/8/8/8/8/8/3BK3", Route(Equal0P)),
+        (
+            "rnb1kbnr/pppppppp/8/8/8/8/PPPPPPPP/RNBQKBN1",
+            Route(OpeningUnequalMaterial),
+        ),
     ] {
         let b = board(fen);
         assert_eq!(b.evaluator_id(), expected, "{fen}");
@@ -105,7 +158,14 @@ fn rook_endings_cap_the_pawn_bucket_at_eight() {
         b.white |= b.pawns & 0xff00;
         b.black |= b.pawns & 0xff0000;
         let id = b.evaluator_id();
-        assert_eq!(id, EvaluatorId::Rooks(count.min(8) - 1));
+        assert_eq!(
+            id.name(),
+            if count >= 8 {
+                "endgame/rooks-8pplus".to_owned()
+            } else {
+                format!("endgame/rooks-{count}p")
+            }
+        );
         let (lo, hi) = id.piece_range();
         assert!((lo..=hi).contains(&(count as u32 + 4)));
     }
@@ -147,16 +207,16 @@ fn routes_material_endings_by_pawns_queens_and_minors() {
 
 #[test]
 fn bishop_pair_override_only_affects_its_bucket() {
-    let mut state = params::init();
+    let mut state = registry::init();
     let early = board("rnbqk1nr/pppppppp/8/8/8/8/PPPPPPPP/RNBQKB1R");
     let late = board("4k3/8/8/8/8/8/8/2B1KB2");
-    for expert in state.endgames[16].experts.iter_mut() {
+    for expert in state.hce[UnequalWideRookless0P as usize].experts.iter_mut() {
         expert.calibration = Default::default();
     }
     let before = chess_evaluate(&state, &late, true);
     let unchanged = chess_evaluate(&state, &early, true);
     let other_side = chess_evaluate(&state, &late, false);
-    for expert in state.endgames[16].experts.iter_mut() {
+    for expert in state.hce[UnequalWideRookless0P as usize].experts.iter_mut() {
         expert.weights.bishop_pair += 50;
     }
     assert_eq!(chess_evaluate(&state, &late, false), other_side - 50);
@@ -166,10 +226,10 @@ fn bishop_pair_override_only_affects_its_bucket() {
 
 #[test]
 fn bishop_pairs_cancel() {
-    let mut state = params::init();
+    let mut state = registry::init();
     let both = board("rnb1kbnr/pppppppp/8/8/8/8/PPPPPPPP/RNB1KBNR");
     let before = chess_evaluate(&state, &both, true);
-    for expert in state.openings[2].experts.iter_mut() {
+    for expert in state.hce[OpeningEqualMaterial as usize].experts.iter_mut() {
         expert.weights.bishop_pair += 50;
     }
     assert_eq!(chess_evaluate(&state, &both, true), before);
@@ -195,7 +255,7 @@ fn king_prefers_safety_early_and_activity_late() {
     // passed pawns now contribute alongside the king's square.
     let home = board("r1bq1rk1/pppp1ppp/2n2n2/2b1p3/2B1P3/2N2N2/PPPP1PPP/R1BQ1RK1");
     let center = board("r1bq1rk1/pppp1ppp/2n2n2/2b1p3/2B1P3/2NK1N2/PPPP1PPP/R1BQ1R2");
-    assert_eq!(home.evaluator_id(), EvaluatorId::Opening(0));
+    assert_eq!(home.evaluator_id(), Route(OpeningEqualPawns));
     assert!(state.eval(&home, true) > state.eval(&center, true));
     let home = board("6kr/7p/8/3P4/8/8/8/R5K1");
     let center = board("6kr/7p/8/3P4/3K4/8/8/R7");
@@ -204,13 +264,13 @@ fn king_prefers_safety_early_and_activity_late() {
 
 #[test]
 fn promoted_queens_use_supplied_material() {
-    let mut state = params::init();
+    let mut state = registry::init();
     let b = board("4k3/8/8/8/8/8/QQ6/4K3 w - - 0 1");
-    for expert in state.endgames[16].experts.iter_mut() {
+    for expert in state.hce[UnequalWideRookless0P as usize].experts.iter_mut() {
         expert.calibration = Default::default();
     }
     let before = chess_evaluate(&state, &b, true);
-    for expert in state.endgames[16].experts.iter_mut() {
+    for expert in state.hce[UnequalWideRookless0P as usize].experts.iter_mut() {
         expert.weights.material[4] += 100;
     }
     assert_eq!(chess_evaluate(&state, &b, true), before + 200);
@@ -238,10 +298,7 @@ fn selects_one_minor_per_side_with_pawns() {
         assert!(
             !matches!(
                 board(fen).evaluator_id(),
-                EvaluatorId::Bvn
-                    | EvaluatorId::Nvn
-                    | EvaluatorId::BvbSame
-                    | EvaluatorId::BvbOpposite
+                Route(BishopKnight) | Route(Knights) | Route(BishopsSame) | Route(BishopsOpposite)
             ),
             "{fen}"
         );
@@ -274,11 +331,11 @@ fn cached_training_improves_the_actual_score() {
 #[test]
 fn requires_one_rook_each_and_at_least_one_pawn() {
     for (fen, expected) in [
-        ("4k2r/8/8/8/8/8/P7/R3K3", EvaluatorId::Rooks(0)),
-        ("4k2r/pppppppp/8/8/8/8/PPPPPPPP/R3K3", EvaluatorId::Rooks(7)),
-        ("4k2r/8/8/8/8/8/8/R3K3", EvaluatorId::Endgame(27)),
-        ("4k3/8/8/8/8/8/P7/R3K2R", EvaluatorId::Endgame(21)),
-        ("4k2r/8/8/8/8/8/P7/RN2K3", EvaluatorId::Endgame(21)),
+        ("4k2r/8/8/8/8/8/P7/R3K3", Route(Rooks1P)),
+        ("4k2r/pppppppp/8/8/8/8/PPPPPPPP/R3K3", Route(Rooks8PlusP)),
+        ("4k2r/8/8/8/8/8/8/R3K3", Route(Equal0P)),
+        ("4k3/8/8/8/8/8/P7/R3K2R", Route(UnequalWideWithRook1P)),
+        ("4k2r/8/8/8/8/8/P7/RN2K3", Route(UnequalWideWithRook1P)),
     ] {
         assert_eq!(board(fen).evaluator_id(), expected);
     }
@@ -296,7 +353,7 @@ fn color_reversal_preserves_rooks_scores() {
 
 #[test]
 fn blocked_rook_cannot_support_a_passer() {
-    let mut rooks = chess_init().rooks[1].clone();
+    let mut rooks = chess_init().hce[Rooks2P as usize].clone();
     for expert in rooks.experts.iter_mut() {
         expert.calibration = Default::default();
     }
@@ -314,10 +371,10 @@ fn blocked_rook_cannot_support_a_passer() {
 #[test]
 fn routes_only_multi_pawn_endings() {
     for (fen, expected) in [
-        ("7k/8/8/8/8/8/PP6/K7", EvaluatorId::Pawns),
-        ("7k/pppppppp/8/8/8/8/PPPPPPPP/K7", EvaluatorId::Pawns),
+        ("7k/8/8/8/8/8/PP6/K7", Route(Pawns)),
+        ("7k/pppppppp/8/8/8/8/PPPPPPPP/K7", Route(Pawns)),
         ("7k/8/8/8/8/8/P7/K7", EvaluatorId::Kpk),
-        ("7k/8/8/8/8/8/PP6/KN6", EvaluatorId::Endgame(18)),
+        ("7k/8/8/8/8/8/PP6/KN6", Route(UnequalWideRookless2P)),
     ] {
         assert_eq!(board(fen).evaluator_id(), expected);
     }
@@ -336,7 +393,7 @@ fn color_reversal_preserves_pawns_scores() {
 #[cfg(feature = "training")]
 #[test]
 fn training_targets_the_same_instances_as_inference() {
-    let mut state = params::init();
+    let mut state = registry::init();
     let expected: Vec<_> = EvaluatorId::trainable()
         .map(|id| (id, std::ptr::from_ref(state.evaluator(id)).cast::<()>()))
         .collect();

@@ -137,7 +137,7 @@ fn regression<'a>(
 #[cfg(test)]
 mod tests {
 
-    use crate::{Evaluator, Sample, params, total_error};
+    use crate::{Evaluator, HceId, Sample, registry, total_error};
 
     const FEN: &str = "4k3/8/8/8/8/8/8/4K3 w - - 0 1";
 
@@ -149,7 +149,7 @@ mod tests {
 
     #[test]
     fn fits_tempo_without_changing_unobserved_weights() {
-        let mut hce = params::init().endgames[0].clone();
+        let mut hce = registry::init().hce[HceId::End9To10CloseQueenless as usize].clone();
         hce.experts[0].weights.tempo = 0;
         let before = hce.experts[0].weights;
         let samples: Vec<_> = (0..200).map(|_| Sample::test(FEN, 50)).collect();
@@ -164,7 +164,7 @@ mod tests {
 
     #[test]
     fn rejects_a_regression_toward_outliers_when_the_median_is_exact() {
-        let mut hce = params::init().endgames[0].clone();
+        let mut hce = registry::init().hce[HceId::End9To10CloseQueenless as usize].clone();
         hce.experts[0].weights.tempo = 0;
         let samples: Vec<_> = (0..200)
             .map(|i| Sample::test(FEN, if i < 50 { 300 } else { 0 }))

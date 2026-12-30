@@ -78,7 +78,7 @@ impl Targets {
 // Only prune impossible partitions. The orchestrator decides which rows belong
 // to each evaluator, including pawnless endings in the dedicated families.
 fn candidate(id: EvaluatorId) -> Expr {
-    use EvaluatorId::*;
+    use chess_eval::MaterialFamily::*;
     let (lo, hi) = id.piece_range();
     let family = |label: &'static str| col("family").eq(lit(label));
     // The zero-padded otherNN-NN labels sort in piece-count order.
@@ -87,23 +87,20 @@ fn candidate(id: EvaluatorId) -> Expr {
             .gt_eq(lit(super::other_family(lo)))
             .and(col("family").lt_eq(lit(super::other_family(hi))))
     };
-    let files = match id {
-        Pawns | Kpk => family("pawns"),
-        Rooks(_) => family("rvr"),
-        BvbSame | BvbOpposite => family("bvb"),
-        Bvn => family("bvn"),
-        Nvn => family("nvn"),
-        Opening(_) => other(),
-        Middlegame(_) | Endgame(_) if (9..=20).contains(&lo) => other().or(family("qvq")),
-        Middlegame(_) => other(),
-        Endgame(_) => other()
-            .or(family("qvq"))
-            .or(family("bvb"))
-            .or(family("nvn"))
-            .or(family("bvn"))
-            .or(family("rvr")),
-        Draw => other().or(family("pawns")).or(family("bvb")),
-    };
+    let files = id
+        .families()
+        .iter()
+        .map(|kind| match kind {
+            Pawns => family("pawns"),
+            Rooks => family("rvr"),
+            Bishops => family("bvb"),
+            BishopKnight => family("bvn"),
+            Knights => family("nvn"),
+            Queens => family("qvq"),
+            Other => other(),
+        })
+        .reduce(Expr::or)
+        .expect("every evaluator has a material family");
     files
         .and(col("piece_count").gt_eq(lit(lo as i32)))
         .and(col("piece_count").lt_eq(lit(hi as i32)))
@@ -112,22 +109,33 @@ fn candidate(id: EvaluatorId) -> Expr {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use chess_eval::{EvaluatorId::Hce, HceId::*};
     use polars::prelude::*;
 
     #[test]
     fn phases_select_only_their_own_weight_files() {
         let available: Vec<_> = EvaluatorId::trainable().collect();
         let endgames = Targets::resolve("endgame", &available).unwrap();
-        assert!(endgames.contains(&EvaluatorId::Rooks(0)));
-        assert!(endgames.contains(&EvaluatorId::Endgame(0)));
-        assert!(!endgames.contains(&EvaluatorId::Middlegame(0)));
+        assert!(endgames.contains(&Hce(Rooks1P)));
+        assert!(endgames.contains(&Hce(End9To10CloseQueenless)));
+        assert!(!endgames.contains(&Hce(Mid17To18CloseTwoQueens)));
         assert_eq!(
             Targets::resolve("endgame/rooks-1p", &available).unwrap(),
-            [EvaluatorId::Rooks(0)]
+            [Hce(Rooks1P)]
         );
         assert_eq!(
             Targets::resolve("endgame/rooks", &available).unwrap(),
-            (0..8).map(EvaluatorId::Rooks).collect::<Vec<_>>()
+            [
+                Rooks1P,
+                Rooks2P,
+                Rooks3P,
+                Rooks4P,
+                Rooks5P,
+                Rooks6P,
+                Rooks7P,
+                Rooks8PlusP
+            ]
+            .map(Hce)
         );
         assert!(Targets::resolve("endgame/rook", &available).is_err());
         assert!(Targets::resolve("end", &available).is_err());
@@ -135,9 +143,9 @@ mod tests {
 
     #[test]
     fn shared_partition_still_selects_exact_evaluator() {
-        let targets = Targets(vec![EvaluatorId::BvbSame]);
-        assert!(targets.matches(EvaluatorId::BvbSame));
-        assert!(!targets.matches(EvaluatorId::BvbOpposite));
+        let targets = Targets(vec![Hce(BishopsSame)]);
+        assert!(targets.matches(Hce(BishopsSame)));
+        assert!(!targets.matches(Hce(BishopsOpposite)));
         let rows = df!("family"=>["bvb","bvb","bvn"],"piece_count"=>[4,5,5]).unwrap();
         let selected = rows.lazy().filter(targets.predicate()).collect().unwrap();
         assert_eq!(selected.height(), 1);
@@ -153,8 +161,33 @@ mod tests {
     }
 
     #[test]
+    fn exact_evaluators_keep_their_candidate_partitions() {
+        let rows =
+            df!("family"=>["pawns","pawns","other02-08","bvb","rvr"],"piece_count"=>[2,3,3,4,4])
+                .unwrap();
+        for (id, count) in [(EvaluatorId::Draw, 4), (EvaluatorId::Kpk, 1)] {
+            let selected = rows.clone().lazy().filter(candidate(id)).collect().unwrap();
+            assert_eq!(selected.height(), count);
+        }
+    }
+
+    #[test]
+    fn queen_only_partitions_require_compatible_material_and_piece_count() {
+        let rows = df!("family"=>["qvq","other09-10","qvq"],"piece_count"=>[10,10,12]).unwrap();
+        for (id, count) in [(End9To10CloseQueenless, 1), (End9To10CloseQueens, 2)] {
+            let selected = rows
+                .clone()
+                .lazy()
+                .filter(candidate(Hce(id)))
+                .collect()
+                .unwrap();
+            assert_eq!(selected.height(), count);
+        }
+    }
+
+    #[test]
     fn mixed_selection_retains_pawnless_endgames_and_openings() {
-        let targets = Targets(vec![EvaluatorId::Endgame(27), EvaluatorId::Opening(0)]);
+        let targets = Targets(vec![Hce(Equal0P), Hce(OpeningEqualPawns)]);
         let rows =
             df!("family"=>["rvr","other31-32","other13-14","pawns"],"piece_count"=>[4,32,14,3])
                 .unwrap();
