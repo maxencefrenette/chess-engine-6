@@ -1,5 +1,5 @@
 //! Compare each perturbation with the control on the same opening pairs.
-use crate::{Experiment, Stockfish, experiment::Run, results};
+use crate::{Experiment, OPPONENT, experiment::Run, results};
 use anyhow::{Context, Result, ensure};
 use chess_calibration::{Arm, elo, fit};
 use std::{
@@ -48,9 +48,13 @@ pub(super) fn recorded_clock(conditions: &str) -> Result<String> {
     let (_, rest) = conditions
         .split_once(", TC ")
         .context("missing match clock")?;
-    let (clock, _) = rest
+    let (clock, opponent) = rest
         .split_once(", opponent ")
         .context("invalid match conditions")?;
+    ensure!(
+        opponent.split_whitespace().next() == Some(OPPONENT),
+        "expected full-strength Stockfish 19"
+    );
     crate::canonical_clock(clock)
 }
 
@@ -80,7 +84,7 @@ pub(super) fn read(dirs: &[String], prefix: Option<usize>) -> Result<BTreeMap<Ex
             run.noise,
             run.delay_ns,
         )?;
-        let identity = (run.uci_elo, conditions(dir)?);
+        let identity = conditions(dir)?;
         ensure!(
             reference.get_or_insert_with(|| identity.clone()) == &identity,
             "different engines or match settings in {name}"
@@ -90,15 +94,10 @@ pub(super) fn read(dirs: &[String], prefix: Option<usize>) -> Result<BTreeMap<Ex
             .map(str::to_owned)
             .collect();
         ensure!(fens.len() == run.pairs, "incomplete opening list in {name}");
-        let opponent = Stockfish {
-            uci_elo: run.uci_elo,
-            time_control: recorded_clock(&identity.1)?,
-        };
         let points = results::verify(
             &fs::read_to_string(dir.join("games.pgn"))?,
             &fens,
-            &opponent.name(),
-            &opponent.time_control,
+            &recorded_clock(&identity)?,
         )?;
         if let Some(current) = &run.measurement.sample {
             ensure!(
@@ -214,4 +213,13 @@ pub fn report(dirs: &[String]) -> Result<()> {
     }
     coefficient(&control, &noise, "nat of WDL cross-entropy")?;
     coefficient(&control, &latency, "ns latency")
+}
+
+#[test]
+fn only_full_strength_matches_can_be_fitted() {
+    assert_eq!(
+        recorded_clock("CPUs 1, TC 3+0.03, opponent SF19 abc def").unwrap(),
+        "3+0.03"
+    );
+    assert!(recorded_clock("CPUs 1, TC 3+0.03, opponent SF19-Elo3000 abc def").is_err());
 }

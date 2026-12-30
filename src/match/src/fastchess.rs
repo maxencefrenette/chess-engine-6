@@ -1,4 +1,4 @@
-use crate::Stockfish;
+use crate::OPPONENT;
 use anyhow::{Result, ensure};
 use std::{
     fs::File,
@@ -10,7 +10,7 @@ use std::{
 pub fn play(
     dir: &Path,
     baseline: &Path,
-    stockfish: &Stockfish,
+    clock: &str,
     cpus: &[String],
     pairs: usize,
     experiment: Option<crate::Experiment>,
@@ -30,20 +30,10 @@ pub fn play(
         .args(["-engine", "cmd=./Rust", "name=Rust"])
         .arg("-engine")
         .arg(format!("cmd={}", baseline.display()))
-        .arg(format!("name={}", stockfish.name()))
-        .arg(format!(
-            "option.UCI_LimitStrength={}",
-            stockfish.uci_elo.is_some()
-        ));
-    if let Some(elo) = stockfish.uci_elo {
-        command.arg(format!("option.UCI_Elo={elo}"));
-    }
+        .arg(format!("name={OPPONENT}"))
+        .arg("option.UCI_LimitStrength=false");
     let mut child = command
-        .args([
-            "-each",
-            "proto=uci",
-            &format!("tc={}", stockfish.time_control),
-        ])
+        .args(["-each", "proto=uci", &format!("tc={clock}")])
         .args(["option.Threads=1", "option.Hash=16", "option.Ponder=false"])
         .args([
             "-openings",

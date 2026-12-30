@@ -1,4 +1,4 @@
-use crate::RESULTS;
+use crate::{OPPONENT, RESULTS};
 use anyhow::{Context, Result, ensure};
 use std::{
     collections::{HashMap, HashSet},
@@ -8,7 +8,7 @@ use std::{
 
 // Fastchess writes games in completion order. Match by round and color.
 // Return one score per opening in book order, averaged over both colors.
-pub fn verify(pgn: &str, fens: &[String], opponent: &str, clock: &str) -> Result<Vec<f64>> {
+pub fn verify(pgn: &str, fens: &[String], clock: &str) -> Result<Vec<f64>> {
     let mut points = vec![0.0; fens.len()];
     let mut seen = HashSet::new();
     for game in pgn.split("[Event ").skip(1) {
@@ -31,7 +31,7 @@ pub fn verify(pgn: &str, fens: &[String], opponent: &str, clock: &str) -> Result
         let white = tag("White")?;
         let black = tag("Black")?;
         ensure!(
-            (white == "Rust" && black == opponent) || (white == opponent && black == "Rust"),
+            (white == "Rust" && black == OPPONENT) || (white == OPPONENT && black == "Rust"),
             "wrong engines"
         );
         ensure!(
@@ -90,8 +90,8 @@ mod tests {
     use super::*;
 
     const CLOCK: &str = "2+0.05";
-    fn verify(pgn: &str, fens: &[String], opponent: &str) -> Result<Vec<f64>> {
-        super::verify(pgn, fens, opponent, CLOCK)
+    fn verify(pgn: &str, fens: &[String]) -> Result<Vec<f64>> {
+        super::verify(pgn, fens, CLOCK)
     }
 
     fn game(white: &str, black: &str) -> String {
@@ -103,36 +103,26 @@ mod tests {
     #[test]
     fn each_opening_requires_both_colors() {
         let fens = ["opening".to_string()];
-        let first = game("Rust", "SF");
-        let second = game("SF", "Rust");
-        assert_eq!(
-            verify(&format!("{second}{first}"), &fens, "SF").unwrap(),
-            [0.5]
-        );
+        let first = game("Rust", OPPONENT);
+        let second = game(OPPONENT, "Rust");
+        assert_eq!(verify(&format!("{second}{first}"), &fens).unwrap(), [0.5]);
         let black_win = second.replace("1-0", "0-1");
         let draw = first.replace("1-0", "1/2-1/2");
         assert_eq!(
-            verify(&format!("{black_win}{draw}"), &fens, "SF").unwrap(),
+            verify(&format!("{black_win}{draw}"), &fens).unwrap(),
             [0.75]
         );
-        assert!(
-            verify(
-                &format!("{second}{first}").replacen("1-0", "*", 1),
-                &fens,
-                "SF"
-            )
-            .is_err()
-        );
-        assert!(verify(&first, &fens, "SF").is_err());
-        assert!(verify(&first.repeat(2), &fens, "SF").is_err());
+        assert!(verify(&format!("{second}{first}").replacen("1-0", "*", 1), &fens).is_err());
+        assert!(verify(&first, &fens).is_err());
+        assert!(verify(&first.repeat(2), &fens).is_err());
     }
 
     #[test]
     fn reject_mismatched_match_conditions() {
         let fens = ["opening".to_string()];
-        let pair = game("Rust", "SF") + &game("SF", "Rust");
-        for tag in ["opening", "normal", CLOCK, "SF"] {
-            assert!(verify(&pair.replacen(tag, "wrong", 1), &fens, "SF").is_err());
+        let pair = game("Rust", OPPONENT) + &game(OPPONENT, "Rust");
+        for tag in ["opening", "normal", CLOCK, OPPONENT] {
+            assert!(verify(&pair.replacen(tag, "wrong", 1), &fens).is_err());
         }
     }
 }

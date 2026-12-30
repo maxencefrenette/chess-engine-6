@@ -51,7 +51,6 @@ pub(super) fn scale(i: usize) -> f64 {
 
 #[derive(Serialize, Deserialize, PartialEq)]
 struct Setup {
-    uci_elo: Option<u16>,
     pairs: usize,
     offset: usize,
     #[serde(flatten)]
@@ -114,7 +113,6 @@ impl Study {
                 .with_context(|| format!("missing {id:?}"))?;
             let run = group.run;
             let current = Setup {
-                uci_elo: run.uci_elo,
                 offset: run.offset,
                 pairs: prefix.unwrap_or(run.pairs),
                 sample: run.measurement.sample.context("missing test sample")?,

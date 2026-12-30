@@ -5,7 +5,6 @@ pub struct Run {
     pub kind: Option<String>,
     pub noise: u32,
     pub delay_ns: u32,
-    pub uci_elo: Option<u16>,
     pub offset: usize,
     pub pairs: usize,
     #[serde(flatten)]
@@ -131,7 +130,7 @@ mod tests {
 
     #[test]
     fn study_measurements_round_trip_and_old_runs_still_parse() {
-        let legacy = "noise = 0\ndelay_ns = 0\noffset = 0\npairs = 24\nuci_elo = 3190\n";
+        let legacy = "noise = 0\ndelay_ns = 0\noffset = 0\npairs = 24\n";
         let old: super::Run = toml::from_str(legacy).unwrap();
         assert!(old.measurement.sample.is_none());
         let mut run = old;

@@ -44,7 +44,7 @@ mise run match-latency     # 0, 800, 2000 ns
 ```
 
 Each command plays the same opening pairs at every level, reports Elo against
-the configured Stockfish and fits a slope against its zero level. Set `PAIRS`
+full-strength Stockfish 19 and fits a slope against its zero level. Set `PAIRS`
 (default 100) and `PAIR_OFFSET` (default 0) to choose a slice of the book.
 Each engine uses one thread and 16 MiB hash. Fastchess runs one game per
 available physical core.
@@ -66,7 +66,7 @@ Explicit levels replace the defaults. To share one control between sweeps,
 run `mise run match-noise` followed by `mise run match-latency 800 2000`.
 Pass the six printed match directories to `mise run match-fit`. You can pool
 more slices by including all their directories in the same command. Use the
-same binaries, time control, opponent setting and opening set for every level.
+same binaries, time control and opening set for every level.
 
 Noise is a uniform offset in the requested ±range, fixed per position and
 side to move. The noise command measures the actual WDL cross-entropy change on the Parquet
@@ -102,9 +102,8 @@ game outcomes never enter the offline metrics.
 
 Each condition plays the same 100 openings in both colors by default, for
 3,000 games total. Set `PAIRS` and `PAIR_OFFSET` to change the book slice.
-The study defaults to unrestricted Stockfish 19. In `config/eval.toml`,
-`experiments.noise.opening_pairs` controls the default sample size. Set `experiments.noise.uci_elo`
-to limit the opponent for a separate study. Book,
+All matches use unrestricted Stockfish 19. In `config/eval.toml`,
+`experiments.noise.opening_pairs` controls the default study size. Book,
 hash and threads follow the standard match. Timed games vary between runs.
 
 | Condition | Low | High | Effect |

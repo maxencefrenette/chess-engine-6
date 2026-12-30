@@ -18,60 +18,43 @@ mod resources;
 mod results;
 mod study;
 
+const OPPONENT: &str = "SF19";
 const RESULTS: &str = "results/match";
 
 #[derive(serde::Deserialize)]
 struct Evals {
-    stockfish: Stockfish,
+    stockfish: Clock,
     experiments: Experiments,
 }
 
 #[derive(serde::Deserialize)]
 struct Experiments {
-    latency: LatencyExperiment,
+    latency: Clock,
     noise: NoiseExperiment,
 }
 
 #[derive(serde::Deserialize)]
-struct LatencyExperiment {
+#[serde(deny_unknown_fields)]
+struct Clock {
     time_control: String,
 }
 
 #[derive(serde::Deserialize)]
+#[serde(deny_unknown_fields)]
 struct NoiseExperiment {
-    opening_pairs: usize,
-    #[serde(flatten)]
-    opponent: Stockfish,
-}
-
-#[derive(serde::Deserialize)]
-struct Stockfish {
     time_control: String,
-    uci_elo: Option<u16>,
+    opening_pairs: usize,
 }
 
 impl Evals {
-    fn for_command(self, command: &str) -> (Stockfish, usize) {
-        let mut opponent = self.stockfish;
+    fn for_command(&self, command: &str) -> (&str, usize) {
+        let noise = &self.experiments.noise;
         match command {
-            "study" => {
-                return (
-                    self.experiments.noise.opponent,
-                    self.experiments.noise.opening_pairs,
-                );
-            }
-            "noise" => opponent.time_control = self.experiments.noise.opponent.time_control,
-            "latency" => opponent.time_control = self.experiments.latency.time_control,
-            _ => {}
+            "study" => (&noise.time_control, noise.opening_pairs),
+            "noise" => (&noise.time_control, 100),
+            "latency" => (&self.experiments.latency.time_control, 100),
+            _ => (&self.stockfish.time_control, 100),
         }
-        (opponent, 100)
-    }
-}
-
-impl Stockfish {
-    fn name(&self) -> String {
-        self.uci_elo
-            .map_or_else(|| "SF19".into(), |elo| format!("SF19-Elo{elo}"))
     }
 }
 
@@ -103,25 +86,20 @@ fn each_command_uses_its_configured_clock_even_for_control_games() {
     let config = r#"
         [stockfish]
         time_control = "1+0.01"
-        uci_elo = 3000
         [experiments.noise]
         time_control = "2+0.02"
         opening_pairs = 45
         [experiments.latency]
         time_control = "3+0.03"
     "#;
-    for (command, clock, elo, pairs) in [
-        ("match", "1+0.01", Some(3000), 100),
-        ("noise", "2+0.02", Some(3000), 100),
-        ("study", "2+0.02", None, 45),
-        ("latency", "3+0.03", Some(3000), 100),
+    let config: Evals = toml::from_str(config).unwrap();
+    for (command, clock, pairs) in [
+        ("match", "1+0.01", 100),
+        ("noise", "2+0.02", 100),
+        ("study", "2+0.02", 45),
+        ("latency", "3+0.03", 100),
     ] {
-        let (opponent, count) = toml::from_str::<Evals>(config)
-            .unwrap()
-            .for_command(command);
-        assert_eq!(opponent.time_control, clock);
-        assert_eq!(opponent.uci_elo, elo);
-        assert_eq!(count, pairs);
+        assert_eq!(config.for_command(command), (clock, pairs));
     }
 }
 
@@ -207,7 +185,7 @@ fn main() -> Result<()> {
     play(experiments, args.first().map_or("match", String::as_str))
 }
 
-fn settings(command: &str) -> Result<(Stockfish, usize, usize)> {
+fn settings(command: &str) -> Result<(String, usize, usize)> {
     let offset = env::var("PAIR_OFFSET")
         .unwrap_or_else(|_| "0".into())
         .parse()
@@ -220,15 +198,8 @@ fn settings(command: &str) -> Result<(Stockfish, usize, usize)> {
     }
     let config = fs::read_to_string("config/eval.toml").context("reading config/eval.toml")?;
     let config: Evals = toml::from_str(&config).context("invalid config/eval.toml")?;
-    let (mut stockfish, default_pairs) = config.for_command(command);
-    ensure!(
-        stockfish
-            .uci_elo
-            .is_none_or(|elo| (1320..=3190).contains(&elo)),
-        "uci_elo must be between 1320 and 3190"
-    );
-    stockfish.time_control = canonical_clock(&stockfish.time_control)
-        .context("invalid time_control in config/eval.toml")?;
+    let (clock, default_pairs) = config.for_command(command);
+    let clock = canonical_clock(clock).context("invalid time_control in config/eval.toml")?;
     let pairs: usize = env::var("PAIRS")
         .unwrap_or_else(|_| default_pairs.to_string())
         .parse()
@@ -238,11 +209,11 @@ fn settings(command: &str) -> Result<(Stockfish, usize, usize)> {
         command != "study" || pairs >= 2,
         "study needs at least two opening pairs"
     );
-    Ok((stockfish, pairs, offset))
+    Ok((clock, pairs, offset))
 }
 
 fn play(experiments: Vec<Option<Experiment>>, command: &str) -> Result<()> {
-    let (stockfish, pairs, offset) = settings(command)?;
+    let (clock, pairs, offset) = settings(command)?;
     let engine = if experiments[0].is_some() {
         "build/stockfish-experiment"
     } else {
@@ -272,7 +243,7 @@ fn play(experiments: Vec<Option<Experiment>>, command: &str) -> Result<()> {
             &baseline,
             &fens,
             &cpus,
-            &stockfish,
+            &clock,
             snapshot.as_deref().unwrap_or(Path::new(engine)),
             offset,
             experiment,
@@ -287,18 +258,12 @@ fn play(experiments: Vec<Option<Experiment>>, command: &str) -> Result<()> {
                 delay_ns,
                 offset,
                 pairs,
-                uci_elo: stockfish.uci_elo,
                 measurement: measurements[&trial].clone(),
             };
             fs::write(dir.join("experiment.toml"), toml::to_string(&run)?)?;
         }
-        let summary = fastchess::play(&dir, &baseline, &stockfish, &cpus, pairs, experiment)?;
-        results::verify(
-            &fs::read_to_string(dir.join("games.pgn"))?,
-            &fens,
-            &stockfish.name(),
-            &stockfish.time_control,
-        )?;
+        let summary = fastchess::play(&dir, &baseline, &clock, &cpus, pairs, experiment)?;
+        results::verify(&fs::read_to_string(dir.join("games.pgn"))?, &fens, &clock)?;
         fs::write(dir.join("summary.txt"), summary)?;
         println!("Verified {pairs} pairs in {}", dir.display());
         dirs.push(dir.display().to_string());
@@ -315,16 +280,11 @@ fn prepare(
     baseline: &Path,
     fens: &[String],
     cpus: &[String],
-    stockfish: &Stockfish,
+    clock: &str,
     engine: &Path,
     offset: usize,
     experiment: Option<Experiment>,
 ) -> Result<PathBuf> {
-    let opponent = stockfish.name();
-    let clock = &stockfish.time_control;
-    let strength = stockfish
-        .uci_elo
-        .map_or_else(|| "full".into(), |elo| format!("elo{elo}"));
     let revision = output(Command::new("git").args(["rev-parse", "HEAD"]))?;
     let status = output(Command::new("git").args(["status", "--short"]))?;
     let dirty = if status.is_empty() { "" } else { "-dirty" };
@@ -334,10 +294,7 @@ fn prepare(
     } else {
         ""
     };
-    let dir = PathBuf::from(RESULTS).join(format!(
-        "{prefix}{date}-{}{dirty}-{strength}",
-        &revision[..7]
-    ));
+    let dir = PathBuf::from(RESULTS).join(format!("{prefix}{date}-{}{dirty}-full", &revision[..7]));
     fs::create_dir(&dir)?;
     let pairs = fens.len();
     println!("Match files: {}", dir.display());
@@ -360,7 +317,7 @@ fn prepare(
     fs::write(
         dir.join("manifest.txt"),
         format!(
-            "{revision}\n{status}\n{version}\nCPUs {list}, TC {clock}, opponent {opponent}\nBook: {BOOK}, {pairs} positions at offset {offset}\n{hashes}\n"
+            "{revision}\n{status}\n{version}\nCPUs {list}, TC {clock}, opponent {OPPONENT}\nBook: {BOOK}, {pairs} positions at offset {offset}\n{hashes}\n"
         ),
     )?;
 
