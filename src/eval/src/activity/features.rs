@@ -33,30 +33,21 @@ impl Profile {
 // two for a pawn). Reserve 48 for attacked pieces, pins and global features.
 const MAX_INDICES: usize = 16 * (2 + 8) + 48;
 
-pub(in crate::activity) struct Indices {
-    rows: [u16; MAX_INDICES],
-    len: usize,
-}
+#[derive(Default)]
+pub(in crate::activity) struct Indices(arrayvec::ArrayVec<u16, MAX_INDICES>);
 
 impl Indices {
-    fn empty() -> Self {
-        Self {
-            rows: [0; MAX_INDICES],
-            len: 0,
-        }
-    }
-
     #[inline(always)]
     fn push(&mut self, index: usize) {
-        self.rows[self.len] = index as u16;
-        self.len += 1;
+        self.0.push(index as u16);
     }
 
     pub fn as_slice(&self) -> &[u16] {
-        &self.rows[..self.len]
+        &self.0
     }
 }
 
+#[derive(Default)]
 pub(in crate::activity) struct Features {
     /// Side to move first, then the opponent.
     pub sides: [Indices; 2],
@@ -65,27 +56,33 @@ pub(in crate::activity) struct Features {
 }
 
 impl Features {
+    #[cfg(test)]
+    fn extract(board: &EvalBoard, white: bool, profile: Profile) -> Self {
+        let mut features = Self::default();
+        features.fill(board, white, profile);
+        features
+    }
+
+    // Fill the caller's buffer in place. Moving a Features copies both full
+    // index buffers, even when only a handful of entries are active.
     #[inline]
-    pub fn extract(board: &EvalBoard, white: bool, profile: Profile) -> Self {
-        // Select once so the per-piece loops can omit all contact work
-        // for the smaller endgame models.
+    pub fn fill(&mut self, board: &EvalBoard, white: bool, profile: Profile) {
+        for indices in &mut self.sides {
+            indices.0.clear();
+        }
         match profile {
-            Profile::Attack => Self::extract_profile::<true>(board, white, profile),
-            _ => Self::extract_profile::<false>(board, white, profile),
+            Profile::Attack => self.extract_profile::<true>(board, white, profile),
+            _ => self.extract_profile::<false>(board, white, profile),
         }
     }
 
     #[inline(always)]
     fn extract_profile<const ATTACK: bool>(
+        &mut self,
         board: &EvalBoard,
         white: bool,
         profile: Profile,
-    ) -> Self {
-        let mut result = Self {
-            sides: [Indices::empty(), Indices::empty()],
-            material: 0,
-            capture: 0,
-        };
+    ) {
         // Both views need the role of each occupied target. Pawn = 0,
         // knight = 1, ... king = 5. Empty squares never enter a contact.
         let mut roles = [0u8; 64];
@@ -103,13 +100,12 @@ impl Features {
                 }
             }
         }
-        let [us_rows, them_rows] = &mut result.sides;
+        let [us_rows, them_rows] = &mut self.sides;
         let us = Side::new::<ATTACK>(board, white, profile, &roles, us_rows);
         let them = Side::new::<ATTACK>(board, !white, profile, &roles, them_rows);
-        result.capture = us.threats::<ATTACK>(board, &them, profile, us_rows);
+        self.capture = us.threats::<ATTACK>(board, &them, profile, us_rows);
         them.threats::<ATTACK>(board, &us, profile, them_rows);
-        result.material = us.material - them.material;
-        result
+        self.material = us.material - them.material;
     }
 }
 
@@ -317,6 +313,20 @@ impl Side {
 mod tests {
     use super::*;
     use crate::bitboard::board;
+
+    #[test]
+    fn reusing_the_feature_buffer_drops_previous_indices() {
+        let opening = board("rnbqkbnr/pppppppp/8/8/8/8/PPPPPPPP/RNBQKBNR");
+        let ending = board("4k3/8/8/8/8/8/P7/4K3");
+        let mut reused = Features::extract(&opening, true, Profile::Attack);
+        reused.fill(&ending, false, Profile::Queenless);
+        let fresh = Features::extract(&ending, false, Profile::Queenless);
+        for (a, b) in reused.sides.iter().zip(&fresh.sides) {
+            assert_eq!(a.as_slice(), b.as_slice());
+        }
+        assert_eq!(reused.material, fresh.material);
+        assert_eq!(reused.capture, fresh.capture);
+    }
 
     #[test]
     fn contacts_distinguish_origins_and_target_color_from_either_side() {

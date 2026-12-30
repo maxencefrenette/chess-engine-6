@@ -115,7 +115,7 @@ run = 'RUSTFLAGS="-C target-cpu=native" cargo run --quiet --release --locked -p 
 
 [tasks.train]
 description = "Train into new files [--weights DIR] [--from DIR] [--init-from MODEL] [evaluators...]"
-run = "cargo run --quiet --release --locked -p chess-train --"
+run = 'RUSTFLAGS="-C target-cpu=native" cargo run --quiet --release --locked -p chess-train --'
 
 [tasks.convert]
 description = "Convert a binpack to Parquet [input.binpack [output-directory]]"

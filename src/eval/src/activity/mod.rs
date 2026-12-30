@@ -17,7 +17,7 @@ const HIDDEN: usize = 32;
 const INPUT_SCALE: i32 = 512;
 const WEIGHT_SCALE: i32 = 4096;
 const UNITS: f32 = 300.0;
-const CAPTURE: f32 = 0.75;
+const INITIAL_BASE: [f32; 2] = [1.0, 0.75];
 
 // Keep the two cache lines of each row aligned, even for random contacts.
 #[derive(Clone, Copy, bytemuck::Zeroable, bytemuck::Pod)]
@@ -39,6 +39,8 @@ pub(super) struct Activity {
     hidden_bias: [f32; HIDDEN],
     output: [f32; HIDDEN],
     offset: f32,
+    // Direct contributions of material balance and the best available capture.
+    base: [f32; 2],
 }
 
 impl Activity {
@@ -54,14 +56,14 @@ impl Activity {
             hidden_bias: [0.0; HIDDEN],
             output: [0.0; HIDDEN],
             offset: 0.0,
+            base: INITIAL_BASE,
         }
     }
 
-    fn score(&self, features: &Features) -> i32 {
+    fn residual(&self, features: &Features) -> f32 {
         #[cfg(any(test, feature = "runtime-weights"))]
         if self.table.is_empty() {
-            return ((features.material as f32 + features.capture as f32 * CAPTURE) * UNITS).round()
-                as i32;
+            return 0.;
         }
         let mut sums = [Row([0; WIDTH]); 2];
         for (sum, side) in sums.iter_mut().zip(&features.sides) {
@@ -72,18 +74,7 @@ impl Activity {
                 }
             }
         }
-        // Each channel sees its own activity and a learned contribution from
-        // the other side. Pair opposite halves so the two features can differ.
-        let inputs = std::array::from_fn(|side| {
-            std::array::from_fn(|i| {
-                let own = i32::from(sums[side].0[i]);
-                let enemy = i32::from(sums[1 - side].0[i ^ (WIDTH / 2)]);
-                let common = i32::from(self.bias.0[i]) + own;
-                let cross = enemy * i32::from(self.cross.0[i]);
-                let scaled = (cross + WEIGHT_SCALE / 2) >> WEIGHT_SCALE.ilog2();
-                (common + scaled).clamp(0, INPUT_SCALE) as i16
-            })
-        });
+        let inputs = layer::inputs(&sums, &self.bias, &self.cross);
         let hidden = layer::apply(&inputs, &self.hidden);
         let scale = (INPUT_SCALE * WEIGHT_SCALE) as f32;
         // Keep eight independent partial sums through the readout.
@@ -97,15 +88,21 @@ impl Activity {
                 lanes[i] += group[i];
             }
         }
-        let out = lanes.into_iter().fold(self.offset, |a, b| a + b);
-        let pawns = out + features.material as f32 + features.capture as f32 * CAPTURE;
+        lanes.into_iter().fold(self.offset, |a, b| a + b)
+    }
+
+    fn score(&self, features: &Features, out: f32) -> i32 {
+        let pawns =
+            out + features.material as f32 * self.base[0] + features.capture as f32 * self.base[1];
         (pawns * UNITS).round() as i32
     }
 }
 
 impl Evaluator for Activity {
     fn eval(&self, board: &EvalBoard, white: bool) -> i32 {
-        self.score(&Features::extract(board, white, self.profile))
+        let mut features = Features::default();
+        features.fill(board, white, self.profile);
+        self.score(&features, self.residual(&features))
     }
 
     #[cfg(feature = "training")]

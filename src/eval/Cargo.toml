@@ -12,6 +12,7 @@ runtime-weights = ["dep:zstd"]
 training = ["runtime-weights", "dep:serde", "dep:toml", "frames", "dep:tempfile", "polars-core/dtype-u16"]
 
 [dependencies]
+arrayvec = { version = "0.7", default-features = false }
 zstd = { version = "0.13", optional = true, default-features = false }
 serde = { version = "1", features = ["derive"], optional = true }
 toml = { version = "0.9", default-features = false, features = ["parse", "serde"], optional = true }

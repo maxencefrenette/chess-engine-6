@@ -1,6 +1,7 @@
 //! Mini-batch training uses floating-point weights. Only accept the rounded
 //! candidate after evaluating the same integer path used in search.
 mod frame;
+mod readout;
 
 use super::*;
 use crate::{TrainingLoss, total_error};
@@ -49,6 +50,7 @@ struct Dense {
     hidden_bias: [f32; HIDDEN],
     output: [f32; HIDDEN],
     offset: f32,
+    base: [f32; 2],
 }
 
 struct Network {
@@ -79,6 +81,7 @@ impl Network {
         net.dense.hidden_bias = model.hidden_bias;
         net.dense.output = model.output;
         net.dense.offset = model.offset;
+        net.dense.base = model.base;
         net
     }
 
@@ -97,6 +100,7 @@ impl Network {
             hidden_bias: self.dense.hidden_bias,
             output: self.dense.output,
             offset: self.dense.offset,
+            base: self.dense.base,
         }
     }
 
@@ -104,6 +108,7 @@ impl Network {
         self.table
             .as_flattened_mut()
             .fill_with(|| rng.uniform(0.06));
+        self.dense.base = INITIAL_BASE;
         self.dense.bias.fill(0.3);
         self.dense.cross.fill_with(|| rng.uniform(0.7));
         self.dense
@@ -142,19 +147,21 @@ impl Network {
             *x = x.max(0.);
             out += *x * w;
         }
-        let prediction = (out + row.base) * row.scale;
+        let prediction = (out + h.base[0] * row.material + h.base[1] * row.capture) * row.scale;
         // Let wrong saturations recover through the clip boundary.
-        let delta = crate::sample::gradient(
+        let (slope, _) = crate::sample::derivatives(
             row.target.into(),
             prediction.clamp(-limit, limit).into(),
             row.wdl_scale,
-        ) as f32
-            * (row.scale / 100.);
+        );
+        let delta = slope as f32 * (row.scale / 100.);
         if delta == 0. {
             return;
         }
         let g = &mut grad.dense;
         g.offset += delta;
+        g.base[0] += delta * row.material;
+        g.base[1] += delta * row.capture;
         for (j, value) in hidden.iter_mut().enumerate() {
             g.output[j] += delta * *value;
             *value = if *value > 0. { delta * h.output[j] } else { 0. };
@@ -195,39 +202,52 @@ struct Adam {
     first: Network,
     second: Network,
     steps: i32,
+    dense_multiplier: f32,
+    table_epsilon: f32,
 }
 
 impl Adam {
-    fn new(rows: usize, indices: &[u16]) -> Self {
-        // Only rows used by this training run can develop momentum. Keep
-        // updating them even in batches where their gradient is zero.
-        let mut used = vec![false; rows];
+    fn new(rows: usize, indices: &[u16], warm: Option<&crate::training::ActivityConfig>) -> Self {
+        // Keep rarely observed features at the checkpoint value. Active rows
+        // retain momentum even in batches with no matching features.
+        let threshold = warm.map_or(1, |c| c.warm_min_occurrences);
+        let mut counts = vec![0usize; rows];
         for &id in indices {
-            used[id as usize] = true;
+            counts[id as usize] += 1;
         }
-        let active: Vec<_> = (0..rows).filter(|&i| used[i]).collect();
+        let active: Vec<_> = (0..rows).filter(|&i| counts[i] >= threshold).collect();
         Self {
             first: Network::zero(active.len()),
             second: Network::zero(active.len()),
             active,
             steps: 0,
+            dense_multiplier: warm.map_or(1., |c| c.warm_dense_multiplier),
+            // A larger epsilon damps updates for rarely observed feature rows.
+            table_epsilon: warm.map_or(1e-8, |c| c.warm_table_epsilon),
         }
     }
 
     fn step(&mut self, net: &mut Network, grad: &mut Network, lr: f32, batch: usize) {
         self.steps += 1;
         let alpha = lr * (1. - 0.99f32.powi(self.steps)).sqrt() / (1. - 0.9f32.powi(self.steps));
-        let update = |w: &mut [f32], g: &mut [f32], m: &mut [f32], v: &mut [f32]| {
+        let update = |alpha: f32,
+                      epsilon: f32,
+                      w: &mut [f32],
+                      g: &mut [f32],
+                      m: &mut [f32],
+                      v: &mut [f32]| {
             for (((w, g), m), v) in w.iter_mut().zip(g).zip(m).zip(v) {
                 let x = *g / batch as f32;
                 *g = 0.;
                 *m = 0.9 * *m + 0.1 * x;
                 *v = 0.99 * *v + 0.01 * x * x;
-                *w -= alpha * *m / (v.sqrt() + 1e-8);
+                *w -= alpha * *m / (v.sqrt() + epsilon);
             }
         };
         for (i, &row) in self.active.iter().enumerate() {
             update(
+                alpha,
+                self.table_epsilon,
                 &mut net.table[row],
                 &mut grad.table[row],
                 &mut self.first.table[i],
@@ -238,6 +258,8 @@ impl Adam {
             bytemuck::cast_slice_mut(std::slice::from_mut(h))
         }
         update(
+            alpha * self.dense_multiplier,
+            1e-8,
             values(&mut net.dense),
             values(&mut grad.dense),
             values(&mut self.first.dense),
@@ -272,9 +294,18 @@ mod tests {
     use super::*;
 
     #[test]
+    fn warm_start_freezes_rare_features_only() {
+        let mut config = crate::TrainingConfig::test().activity;
+        config.warm_min_occurrences = 2;
+        let indices = [1, 2, 1];
+        assert_eq!(Adam::new(3, &indices, Some(&config)).active, [1]);
+        assert_eq!(Adam::new(3, &indices, None).active, [1, 2]);
+    }
+
+    #[test]
     fn sparse_adam_matches_dense_updates_across_batches() {
-        let mut sparse = Adam::new(5, &[4, 1, 4]);
-        let mut dense = Adam::new(5, &[0, 1, 2, 3, 4]);
+        let mut sparse = Adam::new(5, &[4, 1, 4], None);
+        let mut dense = Adam::new(5, &[0, 1, 2, 3, 4], None);
         let mut a = Network::zero(5);
         let mut b = Network::zero(5);
         let mut gradient = Network::zero(5);
@@ -320,16 +351,18 @@ mod tests {
         let mut grad = Network::zero(3);
         let row = frame::Row {
             sides: [&[0], &[1, 1]],
-            base: 0.,
+            material: 2.,
+            capture: 1.,
             scale: 100.,
             target: 0.,
             wdl_scale: 4.,
         };
         net.accumulate(&row, 300., &mut grad);
-        let expected = 2. * crate::sample::gradient(0., 100., 4.) as f32;
+        let expected = 2. * crate::sample::derivatives(0., 100., 4.).0 as f32;
         assert!((grad.table[0][0] - expected).abs() < 1e-6);
         assert!((grad.table[1][WIDTH / 2] - expected * 0.5).abs() < 1e-6);
         assert_eq!(grad.table[2], [0.; WIDTH]);
+        assert_eq!(grad.dense.base, [expected, expected * 0.5]);
     }
 
     #[test]

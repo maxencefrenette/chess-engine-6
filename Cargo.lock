@@ -465,6 +465,7 @@ name = "chess-eval"
 version = "0.1.0"
 dependencies = [
  "anyhow",
+ "arrayvec",
  "bytemuck",
  "polars-core",
  "serde",

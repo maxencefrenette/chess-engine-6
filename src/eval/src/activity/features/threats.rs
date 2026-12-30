@@ -21,6 +21,9 @@ impl Side {
     }
 
     fn checkers(&self, board: &EvalBoard, them: &Side) -> u64 {
+        if them.all & self.own & board.kings == 0 {
+            return 0;
+        }
         let attackers = self.diagonal & (board.bishops | board.queens)
             | self.straight & (board.rooks | board.queens)
             | attacks::knight_attacks(self.king).0 & board.knights

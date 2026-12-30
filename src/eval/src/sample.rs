@@ -81,16 +81,19 @@ pub fn wdl_cross_entropy(target: i32, prediction: i32, scale: f64) -> f64 {
         .sum::<f64>()
 }
 
-// Derivative of cross-entropy with respect to the predicted score in pawns.
+// Slope and curvature of cross-entropy with respect to the prediction in pawns.
+// As in wdl_cross_entropy, the two input scores are in centipawns.
 #[cfg(feature = "training")]
-pub(crate) fn gradient(target: f64, prediction: f64, scale: f64) -> f64 {
-    wdl_gradient(wdl(target, scale), prediction, scale)
+pub(crate) fn derivatives(target: f64, prediction: f64, scale: f64) -> (f64, f64) {
+    wdl_derivatives(wdl(target, scale), prediction, scale)
 }
 
 #[cfg(feature = "training")]
-fn wdl_gradient([pw, _, pl]: [f64; 3], prediction: f64, scale: f64) -> f64 {
+fn wdl_derivatives([pw, _, pl]: [f64; 3], prediction: f64, scale: f64) -> (f64, f64) {
     let [w, _, l] = wdl(prediction, scale);
-    scale * ((w - pw) * (1. - pl) - (l - pl) * (1. - pw))
+    let slope = scale * ((w - pw) * (1. - pl) - (l - pl) * (1. - pw));
+    let curvature = scale * scale * (w * (1. - w) * (1. - pl) + l * (1. - l) * (1. - pw));
+    (slope, curvature)
 }
 
 // Pawn-only and rook-vs-minor positions share the material floor of 17.
@@ -109,7 +112,7 @@ pub(crate) fn fit_endgame_score(targets: &[i32], units_per_pawn: f64, scale: f64
     let (mut lo, mut hi) = (i32::from(i16::MIN), i32::from(i16::MAX));
     while lo < hi {
         let mid = lo + (hi - lo) / 2;
-        if wdl_gradient(mean, cp(mid) + 50. / units_per_pawn, scale) < 0. {
+        if wdl_derivatives(mean, cp(mid) + 50. / units_per_pawn, scale).0 < 0. {
             lo = mid + 1;
         } else {
             hi = mid;
@@ -211,11 +214,14 @@ mod tests {
 
     #[cfg(feature = "training")]
     #[test]
-    fn gradient_matches_numerical_derivative() {
+    fn wdl_derivatives_match_finite_differences() {
         for (target, pred) in [(100, -25), (-40, 80), (300, 300)] {
             let loss = |cp| wdl_cross_entropy(target, cp, 4.);
             let numerical = (loss(pred + 1) - loss(pred - 1)) * 50.;
-            assert!((gradient(target.into(), pred.into(), 4.) - numerical).abs() < 0.001);
+            let (slope, curvature) = derivatives(target.into(), pred.into(), 4.);
+            assert!((slope - numerical).abs() < 0.001);
+            let second = (loss(pred + 1) - 2. * loss(pred) + loss(pred - 1)) * 10000.;
+            assert!((curvature - second).abs() < 0.001);
         }
     }
 }
