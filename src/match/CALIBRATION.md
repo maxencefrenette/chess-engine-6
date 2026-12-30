@@ -8,15 +8,25 @@ mise run benchmark -- --save-baseline
 mise run benchmark
 ```
 
-The first command creates or replaces `results/benchmark/baseline.toml` locally.
-Git ignores this directory. The comparison uses validation WDL cross-entropy and the median
-time per evaluation across five passes through the in-memory
-validation positions. Timing includes routing and excludes Parquet reads.
-Repeat close comparisons on an idle machine to check timing variation.
+The first command saves validation scores in `results/benchmark/baseline.toml`
+and copies the benchmark executable and all resolved weights into the adjacent
+`replay/` directory. Git ignores both. Saving again replaces the snapshot.
+Only use locally generated snapshots, since comparison executes the saved binary.
 
-Full runs automatically compare against the saved baseline when it exists.
-Pass evaluator names to narrow the selection and skip the comparison. Elo estimates require the full selection because
-the slopes were fitted across all evaluators.
+Full comparisons warm up both versions and time six pairs on the same positions
+in the same order, alternating which version goes first. Each version runs in a
+separate worker. On Linux both workers use the same logical CPU for timing.
+Timing includes routing
+and excludes loading, Parquet reads and communication between processes. The
+latency contribution uses the median of the six candidate-minus-baseline differences.
+Standalone measurements use five passes. Fast mode takes one pass and skips comparison.
+Selecting specific evaluators also skips comparison.
+
+MAD is the median absolute deviation from the median. The benchmark flags changes
+within one paired MAD of zero or whose direction varies across pairs. The adjusted
+range varies only the latency term over the observed pairs. It excludes other
+uncertainty, such as calibration error or training variability. Repeat close
+comparisons on an idle machine.
 
 The adjusted score subtracts each change in cost times its current rate in
 `config/eval.toml` under `[penalties]`. These preferences leave predicted Elo unchanged.

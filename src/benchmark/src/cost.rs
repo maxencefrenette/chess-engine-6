@@ -87,33 +87,61 @@ impl Costs {
         }
     }
 
-    pub fn compare(&self, old: &Self, elo: f64) -> Result<()> {
+    pub fn compare(&self, old: &Self, nats: f64, timing: crate::timing::Timing) -> Result<()> {
         #[derive(Deserialize)]
         struct Config {
             penalties: Penalties,
         }
         let rates =
             toml::from_str::<Config>(&std::fs::read_to_string("config/eval.toml")?)?.penalties;
-        let mut adjusted = elo;
+        let calibration = chess_calibration::Calibration::load()?;
+        let (accuracy, speed) = calibration.contributions(nats, timing.median);
+        let noise = timing.mad * calibration.elo_per_eval_ns.abs();
+        let mut adjusted = accuracy + speed;
+        println!(
+            "\n{:<26} {:>12} {:>12}",
+            "Change vs baseline", "Delta", "Elo"
+        );
+        let row = |label: &str, delta: f64, elo: f64| {
+            let elo = if elo.abs() < 0.00005 { 0. } else { elo };
+            println!("{label:<26} {delta:>+12.6} {elo:>+12.4}");
+        };
+        row("Validation WDL (nats)", nats, accuracy);
+        row("Latency (ns/eval)", timing.median, speed);
+        println!("{:<26} {:>+25.4}", "Predicted Elo", adjusted);
         for (label, rate, delta) in rates.changes(self, old) {
             ensure!(
                 rate.is_finite() && rate >= 0.,
                 "invalid penalty for {label}"
             );
-            if rate == 0. {
-                continue;
-            }
             if let Some(delta) = delta {
-                let cost = rate * delta;
-                adjusted -= cost;
-                let impact = if cost.abs() < 0.00005 { 0. } else { -cost };
-                println!("{label} ({delta:+.4}): {impact:+.4} Elo");
+                adjusted -= rate * delta;
+                row(label, delta, -rate * delta);
             } else {
-                println!("{label}: skipped (missing or incomparable training runs)");
+                let why = if rate == 0. {
+                    "disabled"
+                } else {
+                    "no comparable data"
+                };
+                println!("{label:<26} {why:>25}");
             }
         }
         ensure!(adjusted.is_finite(), "invalid adjusted score");
-        println!("Adjusted score: {adjusted:+.4} Elo");
+        println!("{:<26} {:>+25.4}", "Adjusted score", adjusted);
+        println!("Timing noise (paired MAD): {noise:.4} Elo");
+        let shift = |time| adjusted + (time - timing.median) * calibration.elo_per_eval_ns;
+        let (a, b): (f64, f64) = (shift(timing.min), shift(timing.max));
+        println!(
+            "Adjusted range from timing: {:+.4} to {:+.4} Elo",
+            a.min(b),
+            a.max(b)
+        );
+        if speed.abs() <= noise || (timing.min <= 0. && timing.max >= 0.) {
+            println!("Latency change is within timing noise.");
+        }
+        if adjusted.abs() <= noise || (a.min(b) <= 0. && a.max(b) >= 0.) {
+            println!("Adjusted score is within timing noise.");
+        }
         Ok(())
     }
 }

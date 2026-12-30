@@ -418,6 +418,7 @@ dependencies = [
  "chrono",
  "clap",
  "polars",
+ "rustix",
  "serde",
  "tempfile",
  "toml",

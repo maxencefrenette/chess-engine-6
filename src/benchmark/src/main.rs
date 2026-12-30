@@ -1,15 +1,21 @@
 mod cost;
+mod timing;
 use anyhow::{Context, Result, ensure};
-use chess_calibration::Calibration;
 use chess_dataset::{Config, Targets, Task};
-use chess_eval::{EvalBoard, EvalState, EvaluatorId, chess_evaluate, samples};
+use chess_eval::{EvalBoard, EvalState, EvaluatorId, samples};
 use clap::Parser;
 use cost::Costs;
 use cost::Training;
 use polars::prelude::*;
 use serde::{Deserialize, Serialize};
-use std::{collections::BTreeMap, fs, hint::black_box, path::PathBuf, time::Instant};
+use std::{
+    collections::BTreeMap,
+    fs,
+    path::{Path, PathBuf},
+};
+use timing::latency;
 
+const REPLAY: &str = "results/benchmark/replay";
 const BASELINE: &str = "results/benchmark/baseline.toml";
 
 #[derive(Serialize, Deserialize)]
@@ -28,7 +34,6 @@ struct Score {
     limit_cp: i32,
     validation_positions: usize,
     wdl_nats: f64,
-    eval_ns: f64,
     costs: Costs,
 }
 
@@ -38,17 +43,26 @@ struct Provenance {
     created_utc: String,
     weights: PathBuf,
     weights_blake3: String,
+    executable_blake3: String,
+}
+
+fn fingerprint(files: BTreeMap<&str, blake3::Hash>) -> blake3::Hash {
+    // Stable across paths and registry reorderings.
+    let mut hash = blake3::Hasher::new();
+    for (name, digest) in files {
+        hash.update(name.as_bytes());
+        hash.update(&[0]);
+        hash.update(digest.as_bytes());
+    }
+    hash.finalize()
 }
 
 impl Provenance {
-    fn capture(weights: PathBuf, files: BTreeMap<&str, blake3::Hash>) -> Self {
-        // Stable across paths and registry reorderings.
-        let mut hash = blake3::Hasher::new();
-        for (name, digest) in files {
-            hash.update(name.as_bytes());
-            hash.update(&[0]);
-            hash.update(digest.as_bytes());
-        }
+    fn capture(
+        weights: PathBuf,
+        files: BTreeMap<&str, blake3::Hash>,
+        executable_blake3: String,
+    ) -> Self {
         let commit = std::process::Command::new("git")
             .args(["rev-parse", "HEAD"])
             .output()
@@ -60,13 +74,14 @@ impl Provenance {
             created_utc: chrono::DateTime::<chrono::Utc>::from(std::time::SystemTime::now())
                 .to_rfc3339(),
             weights,
-            weights_blake3: hash.finalize().to_hex().to_string(),
+            weights_blake3: fingerprint(files).to_hex().to_string(),
+            executable_blake3,
         }
     }
 }
 
 impl Score {
-    fn changes(&self, old: &Self) -> Result<(f64, f64)> {
+    fn change(&self, old: &Self) -> Result<f64> {
         ensure!(
             self.parquet == old.parquet
                 && self.test_positions == old.test_positions
@@ -76,26 +91,8 @@ impl Score {
                 && self.validation_positions == old.validation_positions,
             "baseline uses a different validation sample, latency trace or WDL limit"
         );
-        Ok((self.wdl_nats - old.wdl_nats, self.eval_ns - old.eval_ns))
+        Ok(self.wdl_nats - old.wdl_nats)
     }
-}
-
-// Time the production entry point, including routing, outside the Parquet scan.
-// Repeat small selections so clock reads don't dominate the measurement.
-fn latency(state: &EvalState, positions: &[(EvalBoard, bool)], fast: bool) -> f64 {
-    let repeats = 10_000usize.div_ceil(positions.len());
-    let mut times = vec![0.; if fast { 1 } else { 5 }];
-    for time in &mut times {
-        let start = Instant::now();
-        for _ in 0..repeats {
-            for (board, white) in positions {
-                black_box(chess_evaluate(state, black_box(board), *white));
-            }
-        }
-        *time = start.elapsed().as_nanos() as f64 / (repeats * positions.len()) as f64;
-    }
-    times.sort_by(f64::total_cmp);
-    times[times.len() / 2]
 }
 
 // The same reduction combines positions, scan batches and evaluator totals.
@@ -223,7 +220,7 @@ fn report_breakdown(
         let share = rows.column("share")?.f64()?.get(i).unwrap();
         let wdl = rows.column("wdl")?.f64()?.get(i).unwrap();
         let contribution = rows.column("contribution")?.f64()?.get(i).unwrap();
-        let ns = latency(state, &group, fast);
+        let ns = latency(state, &group, fast).median;
         println!(
             "{name:<width$} {count:>9} {share:>7.3}% {wdl:>10.7} {ns:>9.1} {contribution:>15.9}"
         );
@@ -272,7 +269,15 @@ struct Models {
     provenance: Option<Provenance>,
 }
 
-fn load_models(targets: &Targets, weights: PathBuf, save: bool) -> Result<Models> {
+fn weight_path(id: EvaluatorId, weights: &Path) -> Result<PathBuf> {
+    let path = id.weight_path(weights);
+    if weights != Path::new("weights") && !path.try_exists()? && !path.is_symlink() {
+        return Ok(id.weight_path(Path::new("weights")));
+    }
+    Ok(path)
+}
+
+fn load_models(targets: &Targets, weights: &Path, snapshot: Option<&Path>) -> Result<Models> {
     let defaults = std::path::Path::new("weights");
     ensure!(
         weights == defaults || weights.is_dir(),
@@ -285,13 +290,9 @@ fn load_models(targets: &Targets, weights: PathBuf, save: bool) -> Result<Models
     let mut files = BTreeMap::new();
     let mut training = Training::default();
     for (id, model) in state.instances().filter(|(id, _)| targets.matches(*id)) {
-        let mut path = id.weight_path(&weights);
-        if weights != defaults {
-            if path.try_exists()? || path.is_symlink() {
-                overrides += 1;
-            } else {
-                path = id.weight_path(defaults);
-            }
+        let path = weight_path(id, weights)?;
+        if weights != defaults && path == id.weight_path(weights) {
+            overrides += 1;
         }
         let bytes = fs::read(&path).with_context(|| format!("reading {}", path.display()))?;
         model
@@ -299,7 +300,10 @@ fn load_models(targets: &Targets, weights: PathBuf, save: bool) -> Result<Models
             .with_context(|| format!("decoding {}", path.display()))?;
         sizes[id.index()] = bytes.len();
         training.add(chess_eval::TrainingMetadata::read(&bytes)?);
-        if save {
+        if let Some(dir) = snapshot {
+            let output = id.weight_path(&dir.join("weights"));
+            fs::create_dir_all(output.parent().unwrap())?;
+            fs::write(output, &bytes)?;
             files.insert(id.name(), blake3::hash(&bytes));
         }
     }
@@ -310,26 +314,44 @@ fn load_models(targets: &Targets, weights: PathBuf, save: bool) -> Result<Models
             weights.display()
         );
     }
+    let provenance = if let Some(dir) = snapshot {
+        let exe = dir.join("benchmark");
+        fs::copy(std::env::current_exe()?, &exe)?;
+        let digest = blake3::hash(&fs::read(&exe)?).to_hex().to_string();
+        Some(Provenance::capture(weights.to_owned(), files, digest))
+    } else {
+        None
+    };
     Ok(Models {
         state,
         sizes,
         training: training.complete(),
-        provenance: save.then(|| Provenance::capture(weights, files)),
+        provenance,
     })
 }
 
-fn measure(state: &EvalState, positions: &[(EvalBoard, bool)], trace: bool, fast: bool) -> f64 {
-    let ns = latency(state, positions, fast);
+fn measure(state: &EvalState, positions: &[(EvalBoard, bool)], trace: bool, fast: bool) {
+    let t = latency(state, positions, fast);
     let source = if trace { "search order" } else { "validation" };
-    let passes = if fast { "1 pass" } else { "median of 5 passes" };
+    let info = if fast {
+        "1 pass".to_string()
+    } else {
+        format!("median of 5 passes, MAD {:.2} ns", t.mad)
+    };
     println!(
-        "Evaluation latency: {ns:.1} ns/eval ({source}, {} positions, {passes})",
+        "Evaluation latency: {:.2} ns/eval ({source}, {} positions, {info})",
+        t.median,
         positions.len()
     );
-    ns
 }
 
 fn main() -> Result<()> {
+    if std::env::args_os()
+        .nth(1)
+        .is_some_and(|arg| arg == "--timing-worker-v1")
+    {
+        return timing::worker();
+    }
     let Args {
         weights,
         breakdown,
@@ -346,26 +368,22 @@ fn main() -> Result<()> {
     let Some(targets) = Targets::select(Task::Benchmark, evaluators, list)? else {
         return Ok(());
     };
+    let snapshot = if save {
+        fs::create_dir_all("results/benchmark")?;
+        Some(tempfile::tempdir_in("results/benchmark")?)
+    } else {
+        None
+    };
     let Models {
         state,
         sizes,
         training,
         provenance,
-    } = load_models(&targets, weights, save)?;
-    let mut positions = Vec::new();
-    let trace_blake3 = if trace || trace_only {
-        let data = chess_benchmark::load()?;
-        positions.extend(
-            chess_benchmark::records(&data)?
-                .filter(|(board, _)| full || targets.matches(board.evaluator_id())),
-        );
-        ensure!(
-            !positions.is_empty(),
-            "no matching evaluations in the search trace"
-        );
-        Some(blake3::hash(&data).to_hex().to_string())
+    } = load_models(&targets, &weights, snapshot.as_ref().map(|d| d.path()))?;
+    let (positions, trace_blake3) = if trace || trace_only {
+        load_trace(&targets)?
     } else {
-        None
+        (vec![], None)
     };
     if trace_only {
         measure(&state, &positions, true, fast);
@@ -405,8 +423,13 @@ fn main() -> Result<()> {
         trace_blake3,
         validation_positions,
         wdl_nats,
-        eval_ns: measure(&state, timed, trace, fast),
     };
+    if !full || fast || save || !compare(&current, &weights, timed)? {
+        measure(&state, timed, trace, fast);
+    }
+    if let (Some(dir), Some(provenance)) = (snapshot, provenance) {
+        save_baseline(current, provenance, dir)?;
+    }
     if breakdown {
         report_breakdown(
             &state,
@@ -415,50 +438,60 @@ fn main() -> Result<()> {
             fast,
         )?;
     }
-    if full && !fast {
-        report_baseline(current, provenance)?;
-    }
     Ok(())
 }
 
-fn report_baseline(current: Score, provenance: Option<Provenance>) -> Result<()> {
-    if let Some(provenance) = provenance {
-        fs::create_dir_all("results/benchmark")?;
-        fs::write(
-            BASELINE,
-            toml::to_string(&Baseline {
-                score: current,
-                provenance,
-            })?,
-        )?;
-        println!("Saved {BASELINE}");
-    } else if fs::exists(BASELINE)? {
-        let Ok(old) = toml::from_str::<Baseline>(&fs::read_to_string(BASELINE)?) else {
-            println!(
-                "Skipping Elo estimate: incompatible baseline, use --save-baseline to refresh"
-            );
-            return Ok(());
-        };
-        let (nats, ns) = match current.changes(&old.score) {
-            Ok(delta) => delta,
-            Err(reason) => {
-                println!("Skipping Elo estimate: {reason}");
-                return Ok(());
-            }
-        };
-        let p = old.provenance;
-        println!(
-            "Baseline: {} at {}, {} ({})",
-            p.commit.as_deref().unwrap_or("unknown commit"),
-            p.created_utc,
-            p.weights.display(),
-            p.weights_blake3
-        );
-        println!("Change vs baseline: {nats:+.7} nats, {ns:+.1} ns/eval");
-        let elo = Calibration::load()?.report(nats, ns)?;
-        current.costs.compare(&old.score.costs, elo)?;
+fn save_baseline(score: Score, provenance: Provenance, dir: tempfile::TempDir) -> Result<()> {
+    let text = toml::to_string(&Baseline { score, provenance })?;
+    let previous = tempfile::tempdir_in("results/benchmark")?;
+    if fs::exists(REPLAY)? {
+        fs::rename(REPLAY, previous.path().join("replay"))?;
     }
+    fs::rename(dir.path(), REPLAY)?;
+    fs::write(BASELINE, text)?;
+    println!("Saved {BASELINE} and replay files");
     Ok(())
+}
+
+type Trace = (Vec<(EvalBoard, bool)>, Option<String>);
+fn load_trace(targets: &Targets) -> Result<Trace> {
+    let data = chess_benchmark::load()?;
+    let positions: Vec<_> = chess_benchmark::records(&data)?
+        .filter(|(board, _)| targets.matches(board.evaluator_id()))
+        .collect();
+    ensure!(
+        !positions.is_empty(),
+        "no matching evaluations in the search trace"
+    );
+    Ok((positions, Some(blake3::hash(&data).to_hex().to_string())))
+}
+
+fn compare(current: &Score, weights: &Path, timed: &[(EvalBoard, bool)]) -> Result<bool> {
+    if !fs::exists(BASELINE)? {
+        return Ok(false);
+    }
+    let Ok(old) = toml::from_str::<Baseline>(&fs::read_to_string(BASELINE)?) else {
+        println!("Skipping Elo estimate: incompatible baseline, use --save-baseline to refresh");
+        return Ok(false);
+    };
+    let nats = match current.change(&old.score) {
+        Ok(value) => value,
+        Err(reason) => {
+            println!("Skipping Elo estimate: {reason}");
+            return Ok(false);
+        }
+    };
+    let p = &old.provenance;
+    println!(
+        "Baseline: {} at {}, {} ({})",
+        p.commit.as_deref().unwrap_or("unknown commit"),
+        p.created_utc,
+        p.weights.display(),
+        p.weights_blake3
+    );
+    let delta = timing::paired(weights, timed, p)?;
+    current.costs.compare(&old.score.costs, nats, delta)?;
+    Ok(true)
 }
 
 #[cfg(test)]
@@ -471,6 +504,7 @@ mod tests {
             Provenance::capture(
                 dir.into(),
                 BTreeMap::from([("endgame/KRvKB", blake3::hash(contents))]),
+                String::new(),
             )
             .weights_blake3
         };
@@ -519,7 +553,6 @@ mod tests {
             limit_cp: 300,
             validation_positions: 42,
             wdl_nats: 0.75,
-            eval_ns: 800.,
             costs: Costs {
                 weighted_mib: 1.,
                 evaluators: 5,
@@ -530,18 +563,17 @@ mod tests {
         assert!(toml::from_str::<Baseline>(&stored).is_err());
         let mut new: Score = toml::from_str(&stored).unwrap();
         new.wdl_nats -= 0.125;
-        new.eval_ns += 100.;
-        assert_eq!(new.changes(&old).unwrap(), (-0.125, 100.));
+        assert_eq!(new.change(&old).unwrap(), -0.125);
         new.test_positions = 1;
-        assert!(new.changes(&old).is_err());
+        assert!(new.change(&old).is_err());
         new.test_positions = 0;
         new.trace_blake3 = Some("trace".into());
-        assert!(new.changes(&old).is_err());
+        assert!(new.change(&old).is_err());
         new.trace_blake3 = None;
         new.train_positions += 1;
-        assert!(new.changes(&old).is_err());
+        assert!(new.change(&old).is_err());
         new.train_positions = old.train_positions;
         new.limit_cp -= 1;
-        assert!(new.changes(&old).is_err());
+        assert!(new.change(&old).is_err());
     }
 }

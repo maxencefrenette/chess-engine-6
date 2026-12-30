@@ -21,3 +21,6 @@ chess-dataset = { path = "../dataset", features = ["polars"] }
 
 [lints]
 workspace = true
+
+[target.'cfg(target_os = "linux")'.dependencies]
+rustix = { version = "1", features = ["thread"] }
