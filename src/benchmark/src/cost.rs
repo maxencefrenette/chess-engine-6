@@ -1,6 +1,5 @@
 use anyhow::{Result, ensure};
 use chess_eval::TrainingMetadata;
-use polars::prelude::*;
 use serde::{Deserialize, Serialize};
 
 #[derive(Default, Serialize, Deserialize)]
@@ -46,18 +45,6 @@ struct Penalties {
     elo_per_training_minute: f64,
     elo_per_million_positions: f64,
     elo_per_evaluator: f64,
-}
-
-pub fn weighted_mib(totals: &DataFrame, sizes: &[usize], n: usize) -> Result<f64> {
-    let valid = totals.filter(totals.column("validation")?.bool()?)?;
-    let bytes = valid
-        .column("evaluator")?
-        .u32()?
-        .no_null_iter()
-        .zip(valid.column("count")?.u64()?.no_null_iter())
-        .map(|(id, count)| sizes[id as usize] as f64 * count as f64)
-        .sum::<f64>();
-    Ok(bytes / n as f64 / 1048576.)
 }
 
 impl Costs {
@@ -181,17 +168,6 @@ impl Penalties {
 #[cfg(test)]
 mod tests {
     use super::*;
-
-    #[test]
-    fn size_weights_by_validation_frequency_across_batches() {
-        let data = df!(
-            "validation" => [true, true, false, true],
-            "evaluator" => [0u32, 1, 0, 1],
-            "count" => [1u64, 1, 100, 2],
-        )
-        .unwrap();
-        assert_eq!(weighted_mib(&data, &[1 << 20, 3 << 20], 4).unwrap(), 2.5);
-    }
 
     #[test]
     fn sum_training_cost_of_loaded_files() {

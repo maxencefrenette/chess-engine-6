@@ -49,39 +49,24 @@ pub fn changed(weights: &Path) -> Result<Option<Targets>> {
     Ok(Some(Targets::exact(ids)))
 }
 
-pub fn summary(
-    targets: &Targets,
-    totals: &DataFrame,
-    samples: Vec<blake3::Hasher>,
-) -> Result<Models> {
-    let mut result: Models = EvaluatorId::all()
-        .filter(|id| targets.matches(*id))
-        .map(|id| {
-            let sample = samples[id.index()].finalize().to_hex().to_string();
+pub fn summary(targets: &Targets, rows: &[Summary], hashes: Vec<blake3::Hasher>) -> Models {
+    EvaluatorId::all()
+        .zip(rows)
+        .zip(hashes)
+        .filter(|((id, _), _)| targets.matches(*id))
+        .map(|((id, row), hash)| {
+            let Total { count, error } = row.validation;
             (
                 id.name().to_owned(),
                 Model {
-                    sample,
-                    ..Model::default()
+                    sample: hash.finalize().to_hex().to_string(),
+                    count,
+                    error,
+                    weights: None,
                 },
             )
         })
-        .collect();
-    let names: Vec<_> = EvaluatorId::all().map(|id| id.name()).collect();
-    let valid = totals.filter(totals.column("validation")?.bool()?)?;
-    let ids = valid.column("evaluator")?.u32()?;
-    let counts = valid.column("count")?.u64()?;
-    let errors = valid.column("error")?.f64()?;
-    for ((id, n), loss) in ids
-        .no_null_iter()
-        .zip(counts.no_null_iter())
-        .zip(errors.no_null_iter())
-    {
-        let entry = result.get_mut(names[id as usize]).unwrap();
-        entry.count += n as usize;
-        entry.error += loss;
-    }
-    Ok(result)
+        .collect()
 }
 
 impl Baseline {

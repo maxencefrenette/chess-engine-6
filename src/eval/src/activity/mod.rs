@@ -112,9 +112,10 @@ impl Evaluator for Activity {
         self.fit(samples, limit, &config.activity)
     }
 
-    fn load_bytes(&mut self, bytes: &[u8]) -> anyhow::Result<()> {
-        *self = Self::decode(self.profile, &crate::packed::unpack(bytes)?)?;
-        Ok(())
+    fn load_bytes(&mut self, bytes: &[u8]) -> anyhow::Result<crate::TrainingMetadata> {
+        let (metadata, payload) = crate::packed::unpack(bytes)?;
+        *self = Self::decode(self.profile, &payload)?;
+        Ok(metadata)
     }
 
     #[cfg(feature = "training")]

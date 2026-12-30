@@ -63,44 +63,79 @@ impl<const N: usize, const TREES: usize> Ensemble<N, TREES> {
     }
 }
 
-// Features may be oriented toward the side to move or toward a fixed
-// piece. Apply the same sign to the search target as to the prediction.
-#[cfg(feature = "training")]
-pub(crate) fn train<M: crate::Evaluator, const N: usize, const T: usize>(
-    model: &mut M,
-    samples: &polars_core::prelude::DataFrame,
-    limit: i32,
-    config: &crate::TrainingConfig,
-    extract: impl Fn(&crate::EvalBoard, bool) -> ([i8; N], i32),
-    current: impl FnOnce(&M) -> &Ensemble<N, T>,
-    wrap: impl FnOnce(Ensemble<N, T>) -> M,
-) -> anyhow::Result<crate::TrainingLoss> {
-    let before = crate::total_error(model, samples, limit)?;
-    let Some(sample) = crate::sample::samples(samples)?.next() else {
-        return Ok(crate::TrainingLoss {
-            before,
-            after: before,
-        });
-    };
-    let rows: Vec<_> = crate::sample::samples(samples)?
-        .map(|s| {
-            let (x, sign) = extract(&s.board, s.white_to_move);
-            (
-                x,
-                sign * (f64::from(s.search_cp.clamp(-limit, limit)) * s.units_per_pawn / 100.)
-                    .round() as i32,
-            )
-        })
-        .collect();
-    let candidate = wrap(current(model).fit(rows, &config.trees, |bin| {
-        crate::sample::fit_endgame_score(bin, sample.units_per_pawn, sample.wdl_scale())
-    }));
-    let after = crate::total_error(&candidate, samples, limit)?;
-    if after < before {
-        *model = candidate;
+pub(super) trait TreeFeatures<const N: usize>: Send + Sync {
+    const TAG: &'static [u8; 4];
+    // Orient the target and the prediction toward the same side.
+    fn extract(board: &crate::EvalBoard, white: bool) -> ([i8; N], i32);
+}
+
+#[derive(Clone, Default)]
+pub(super) struct TreeEvaluator<F, const N: usize, const T: usize>(
+    Ensemble<N, T>,
+    std::marker::PhantomData<F>,
+);
+
+impl<F: TreeFeatures<N>, const N: usize, const T: usize> TreeEvaluator<F, N, T> {
+    fn decode(bytes: &[u8]) -> anyhow::Result<Self> {
+        Ok(Self(
+            Ensemble::decode(F::TAG, bytes)?,
+            std::marker::PhantomData,
+        ))
     }
-    Ok(crate::TrainingLoss {
-        before,
-        after: before.min(after),
-    })
+
+    #[cfg(any(test, feature = "training"))]
+    pub(super) fn encode(&self) -> Vec<u8> {
+        self.0.encode(F::TAG)
+    }
+}
+
+impl<F: TreeFeatures<N>, const N: usize, const T: usize> crate::Evaluator
+    for TreeEvaluator<F, N, T>
+{
+    fn eval(&self, board: &crate::EvalBoard, white: bool) -> i32 {
+        let (x, sign) = F::extract(board, white);
+        self.0.score(&x) * sign
+    }
+
+    crate::persistence::weight_io!();
+
+    #[cfg(feature = "training")]
+    fn train(
+        &mut self,
+        samples: &polars_core::prelude::DataFrame,
+        limit: i32,
+        config: &crate::TrainingConfig,
+    ) -> anyhow::Result<crate::TrainingLoss> {
+        let before = crate::total_error(self, samples, limit)?;
+        let Some(sample) = crate::sample::samples(samples)?.next() else {
+            return Ok(crate::TrainingLoss {
+                before,
+                after: before,
+            });
+        };
+        let rows: Vec<_> = crate::sample::samples(samples)?
+            .map(|s| {
+                let (x, sign) = F::extract(&s.board, s.white_to_move);
+                (
+                    x,
+                    sign * (f64::from(s.search_cp.clamp(-limit, limit)) * s.units_per_pawn / 100.)
+                        .round() as i32,
+                )
+            })
+            .collect();
+        let candidate = Self(
+            self.0.fit(rows, &config.trees, |bin| {
+                crate::sample::fit_endgame_score(bin, sample.units_per_pawn, sample.wdl_scale())
+            }),
+            std::marker::PhantomData,
+        );
+        let after = crate::total_error(&candidate, samples, limit)?;
+        if after < before {
+            *self = candidate;
+        }
+        Ok(crate::TrainingLoss {
+            before,
+            after: before.min(after),
+        })
+    }
 }

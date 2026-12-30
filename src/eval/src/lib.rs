@@ -9,7 +9,6 @@ pub mod experiment;
 mod kpk;
 mod orchestrator;
 mod packed;
-#[cfg(any(test, feature = "runtime-weights"))]
 pub use packed::TrainingMetadata;
 #[cfg(feature = "training")]
 pub use persistence::Checkpoint;
@@ -81,15 +80,15 @@ pub trait Evaluator: Send + Sync {
     }
 
     #[cfg(any(test, feature = "runtime-weights"))]
-    fn load(&mut self, path: &std::path::Path) -> anyhow::Result<()> {
+    fn load(&mut self, path: &std::path::Path) -> anyhow::Result<TrainingMetadata> {
         use anyhow::Context;
         let bytes = std::fs::read(path).with_context(|| format!("reading {}", path.display()))?;
         self.load_bytes(&bytes)
             .with_context(|| format!("decoding {}", path.display()))
     }
 
-    fn load_bytes(&mut self, _bytes: &[u8]) -> anyhow::Result<()> {
-        Ok(())
+    fn load_bytes(&mut self, _bytes: &[u8]) -> anyhow::Result<TrainingMetadata> {
+        anyhow::bail!("evaluator has no weights")
     }
 
     #[cfg(feature = "training")]

@@ -1,9 +1,9 @@
 //! King and pawn endings. PKT1 stores indices into Features in declaration order.
 use crate::{
-    EvalBoard, Evaluator,
+    EvalBoard,
     bitboard::{orient, passed_pawns, pawn_attacks},
     kpk::KPK,
-    trees::Ensemble,
+    trees::{TreeEvaluator, TreeFeatures},
 };
 use shakmaty::{Bitboard, Square, attacks};
 
@@ -57,7 +57,18 @@ struct Features {
 }
 
 const N: usize = size_of::<Features>();
-const TAG: &[u8; 4] = b"PKT1";
+pub(super) type Pawns = TreeEvaluator<PawnsFeatures, N, 64>;
+
+#[derive(Clone, Default)]
+pub(super) struct PawnsFeatures;
+
+impl TreeFeatures<N> for PawnsFeatures {
+    const TAG: &'static [u8; 4] = b"PKT1";
+
+    fn extract(board: &EvalBoard, white: bool) -> ([i8; N], i32) {
+        (features(board, white), 1)
+    }
+}
 
 // Moves to promote by the rule of the square and by current attacks.
 // Eight means the pawn fails that test, even with an initial double push.
@@ -200,45 +211,6 @@ fn features(b: &EvalBoard, white: bool) -> [i8; N] {
         total: us.count + them.count,
         balance_after_capture: difference.count + capture,
     })
-}
-
-#[derive(Clone, Default)]
-pub(super) struct Pawns(Ensemble<N, 64>);
-
-impl Pawns {
-    pub(super) fn decode(bytes: &[u8]) -> anyhow::Result<Self> {
-        Ensemble::decode(TAG, bytes).map(Self)
-    }
-    #[cfg(any(test, feature = "training"))]
-    pub(super) fn encode(&self) -> Vec<u8> {
-        self.0.encode(TAG)
-    }
-}
-
-impl Evaluator for Pawns {
-    fn eval(&self, b: &EvalBoard, white: bool) -> i32 {
-        self.0.score(&features(b, white))
-    }
-
-    #[cfg(feature = "training")]
-    fn train(
-        &mut self,
-        samples: &polars_core::prelude::DataFrame,
-        limit: i32,
-        config: &crate::TrainingConfig,
-    ) -> anyhow::Result<crate::TrainingLoss> {
-        crate::trees::train(
-            self,
-            samples,
-            limit,
-            config,
-            |b, white| (features(b, white), 1),
-            |m| &m.0,
-            Self,
-        )
-    }
-
-    crate::persistence::weight_io!();
 }
 
 #[cfg(test)]

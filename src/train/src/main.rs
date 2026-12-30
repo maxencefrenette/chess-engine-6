@@ -113,6 +113,7 @@ fn initialize(
     inputs.into_par_iter().try_for_each(|(id, model, input)| {
         model
             .load(&input)
+            .map(|_| ())
             .with_context(|| format!("initializing {}", id.name()))
     })?;
     Ok((state, cold))

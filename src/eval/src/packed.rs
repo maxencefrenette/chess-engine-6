@@ -36,8 +36,8 @@ impl TrainingMetadata {
     }
 }
 
-pub fn unpack(bytes: &[u8]) -> Result<Vec<u8>> {
-    TrainingMetadata::read(bytes)?;
+pub fn unpack(bytes: &[u8]) -> Result<(TrainingMetadata, Vec<u8>)> {
+    let metadata = TrainingMetadata::read(bytes)?;
     // At most 65536 rows of 128 bytes plus the dense layer.
-    zstd::bulk::decompress(&bytes[HEADER..], 9 << 20)
+    Ok((metadata, zstd::bulk::decompress(&bytes[HEADER..], 9 << 20)?))
 }

@@ -1,19 +1,27 @@
 //! One pawn against a minor or a rook. Rook endings can include a
 //! supporting piece. Features and targets are relative to the pawn side.
 use crate::{
-    EvalBoard, Evaluator,
+    EvalBoard,
     bitboard::{edge_distance, pawn_attacks, square},
-    trees::Ensemble,
+    trees::{TreeEvaluator, TreeFeatures},
 };
 use shakmaty::{Bitboard, Square, attacks};
 
 const COMMON: usize = 57;
 const ROOK: usize = 12;
 const N: usize = COMMON + ROOK;
-const TAG: &[u8; 4] = b"RPT1";
+pub(super) type SinglePawn = TreeEvaluator<SinglePawnFeatures, N, 16>;
 
 #[derive(Clone, Default)]
-pub(super) struct SinglePawn(Ensemble<N, 16>);
+pub(super) struct SinglePawnFeatures;
+
+impl TreeFeatures<N> for SinglePawnFeatures {
+    const TAG: &'static [u8; 4] = b"RPT1";
+
+    fn extract(board: &EvalBoard, white: bool) -> ([i8; N], i32) {
+        features(board, white)
+    }
+}
 
 fn count(bits: u64) -> i8 {
     bits.count_ones() as i8
@@ -180,36 +188,6 @@ fn rook_features(b: &EvalBoard, us: u64, moves: u64, own: u64, north: bool) -> [
         count(guard & captures),
         count(moves & !occupied.0),
     ]
-}
-
-impl SinglePawn {
-    pub(super) fn decode(bytes: &[u8]) -> anyhow::Result<Self> {
-        Ensemble::decode(TAG, bytes).map(Self)
-    }
-
-    #[cfg(any(test, feature = "training"))]
-    pub(super) fn encode(&self) -> Vec<u8> {
-        self.0.encode(TAG)
-    }
-}
-
-impl Evaluator for SinglePawn {
-    fn eval(&self, board: &EvalBoard, white: bool) -> i32 {
-        let (x, sign) = features(board, white);
-        self.0.score(&x) * sign
-    }
-
-    #[cfg(feature = "training")]
-    fn train(
-        &mut self,
-        samples: &polars_core::prelude::DataFrame,
-        limit: i32,
-        config: &crate::TrainingConfig,
-    ) -> anyhow::Result<crate::TrainingLoss> {
-        crate::trees::train(self, samples, limit, config, features, |m| &m.0, Self)
-    }
-
-    crate::persistence::weight_io!();
 }
 
 #[cfg(test)]

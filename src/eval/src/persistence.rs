@@ -21,9 +21,10 @@ impl EvaluatorId {
 // Each evaluator supplies only its own encode and decode functions.
 macro_rules! weight_io {
     () => {
-        fn load_bytes(&mut self, bytes: &[u8]) -> anyhow::Result<()> {
-            *self = Self::decode(&$crate::packed::unpack(bytes)?)?;
-            Ok(())
+        fn load_bytes(&mut self, bytes: &[u8]) -> anyhow::Result<$crate::TrainingMetadata> {
+            let (metadata, payload) = $crate::packed::unpack(bytes)?;
+            *self = Self::decode(&payload)?;
+            Ok(metadata)
         }
 
         #[cfg(feature = "training")]
@@ -89,7 +90,10 @@ mod tests {
         first.prepare(&path).unwrap().publish(META).unwrap();
         let original = fs::read(&path).unwrap();
         assert!(original.len() < first.encode().len());
-        assert_eq!(crate::packed::unpack(&original).unwrap(), first.encode());
+        assert_eq!(
+            crate::packed::unpack(&original).unwrap(),
+            (META, first.encode())
+        );
 
         let next = Pawns::default();
         assert!(next.prepare(&path).unwrap().publish(META).is_err());
@@ -109,7 +113,7 @@ mod tests {
         assert_ne!(results.0, results.1);
         let winner: &[u8] = if results.0 { b"first" } else { b"second" };
         assert_eq!(
-            crate::packed::unpack(&fs::read(path).unwrap()).unwrap(),
+            crate::packed::unpack(&fs::read(path).unwrap()).unwrap().1,
             winner
         );
     }
@@ -125,7 +129,7 @@ mod tests {
         assert_eq!(crate::TrainingMetadata::read(&packed).unwrap(), META);
         assert!(crate::TrainingMetadata::read(&packed[..20]).is_err());
         assert!(model.load_bytes(&packed[crate::packed::HEADER..]).is_err());
-        model.load_bytes(&packed).unwrap();
+        assert_eq!(model.load_bytes(&packed).unwrap(), META);
         assert_eq!(model.encode(), raw);
 
         // The last four bytes of the frame contain the checksum.

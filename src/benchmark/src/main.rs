@@ -7,7 +7,6 @@ use chess_eval::{EvalBoard, EvalState, EvaluatorId, samples};
 use clap::Parser;
 use cost::Costs;
 use cost::Training;
-use polars::prelude::*;
 use serde::{Deserialize, Serialize};
 use std::{
     collections::BTreeMap,
@@ -97,21 +96,57 @@ impl Score {
     }
 }
 
-// The same reduction combines positions, scan batches and evaluator totals.
-// Sum losses before dividing so uneven batches have the correct weight.
-fn aggregate(data: DataFrame, keys: &[&str]) -> PolarsResult<DataFrame> {
-    data.lazy()
-        .group_by(keys.iter().map(|key| col(*key)).collect::<Vec<_>>())
-        .agg([col("count").sum(), col("error").sum()])
-        .with_column((col("error") / col("count")).alias("wdl"))
-        .collect()
+#[derive(Default, Clone, Copy)]
+struct Total {
+    count: usize,
+    error: f64,
 }
 
-// Preserve scan order for overall latency and use offsets for per-model timing.
-struct TimingPositions {
+impl Total {
+    fn add(&mut self, error: f64) {
+        self.count += 1;
+        self.error += error;
+    }
+
+    fn report(self, label: &str) -> Option<(usize, f64)> {
+        if self.count == 0 {
+            println!("{label} (0 positions): n/a");
+            return None;
+        }
+        let wdl = self.error / self.count as f64;
+        println!("{label} ({} positions): {wdl:.7} nats", self.count);
+        Some((self.count, wdl))
+    }
+}
+
+#[derive(Default)]
+struct Summary {
+    training: Total,
+    validation: Total,
+    indices: Vec<usize>,
+}
+
+fn total(rows: &[Summary], split: impl Fn(&Summary) -> Total) -> Total {
+    rows.iter().map(split).fold(Total::default(), |a, b| Total {
+        count: a.count + b.count,
+        error: a.error + b.error,
+    })
+}
+
+fn weighted_mib(rows: &[Summary], sizes: &[usize], n: usize) -> f64 {
+    let bytes = rows
+        .iter()
+        .zip(sizes)
+        .map(|(row, &size)| row.validation.count as f64 * size as f64)
+        .sum::<f64>();
+    bytes / n as f64 / 1048576.
+}
+
+struct Measurements {
+    rows: Vec<Summary>,
+    // Preserve scan order for overall latency. Per-model indices point here.
     boards: Vec<(EvalBoard, bool)>,
-    indices: Vec<Vec<usize>>,
-    hashes: Vec<blake3::Hasher>,
+    selected: selection::Models,
 }
 
 fn score(
@@ -120,106 +155,81 @@ fn score(
     state: &EvalState,
     trace: bool,
     breakdown: bool,
-) -> Result<(DataFrame, TimingPositions)> {
+    hash_samples: bool,
+) -> Result<Measurements> {
     let models: Vec<_> = EvaluatorId::all().map(|id| state.evaluator(id)).collect();
-    let mut hashes = vec![blake3::Hasher::new(); models.len()];
+    let mut hashes = hash_samples.then(|| vec![blake3::Hasher::new(); models.len()]);
     let mut boards = Vec::new();
-    let mut indices = vec![Vec::new(); models.len()];
-    let mut totals = DataFrame::empty();
+    let mut rows: Vec<_> = EvaluatorId::all().map(|_| Summary::default()).collect();
     config.for_each_batch(targets, |batch| {
         let validation = batch.column("validation")?.bool()?;
         let ids = batch.column("evaluator")?.u32()?;
-        let errors = Float64Chunked::from_iter_values(
-            "error".into(),
-            ids.no_null_iter()
-                .zip(validation.no_null_iter())
-                .zip(samples(&batch)?)
-                .map(|((id, valid), sample)| {
-                    let i = id as usize;
-                    if valid {
-                        hashes[i]
-                            .update(bytemuck::bytes_of(&sample.board))
-                            .update(&[sample.white_to_move as u8])
-                            .update(&sample.search_cp.to_le_bytes());
-                    }
-                    if valid && (!trace || breakdown) {
-                        if breakdown {
-                            indices[i].push(boards.len());
-                        }
-                        boards.push((sample.board, sample.white_to_move));
-                    }
-                    sample.cross_entropy(models[i], config.wdl.limit_cp)
-                }),
-        );
-        let mut data = batch.select(["validation", "evaluator"])?;
-        data.with_column(errors.into_column())?;
-        data.with_column(Column::new("count".into(), [1u64]))?;
-        totals.vstack_mut_owned(aggregate(data, &["validation", "evaluator"])?)?;
+        for ((id, valid), sample) in ids
+            .no_null_iter()
+            .zip(validation.no_null_iter())
+            .zip(samples(&batch)?)
+        {
+            let i = id as usize;
+            let row = &mut rows[i];
+            let error = sample.cross_entropy(models[i], config.wdl.limit_cp);
+            if !valid {
+                row.training.add(error);
+                continue;
+            }
+            row.validation.add(error);
+            if let Some(hashes) = &mut hashes {
+                hashes[i]
+                    .update(bytemuck::bytes_of(&sample.board))
+                    .update(&[sample.white_to_move as u8])
+                    .update(&sample.search_cp.to_le_bytes());
+            }
+            if breakdown {
+                row.indices.push(boards.len());
+            }
+            if !trace || breakdown {
+                boards.push((sample.board, sample.white_to_move));
+            }
+        }
         Ok(())
     })?;
-    Ok((
-        totals,
-        TimingPositions {
-            boards,
-            indices,
-            hashes,
-        },
-    ))
+    let selected = hashes
+        .map(|hashes| selection::summary(targets, &rows, hashes))
+        .unwrap_or_default();
+    Ok(Measurements {
+        rows,
+        boards,
+        selected,
+    })
 }
 
-fn report(summary: &DataFrame, validation: bool) -> Result<Option<(usize, f64)>> {
-    let label = if validation { "Validation" } else { "Training" };
-    if summary.height() > 0
-        && let Some(i) = summary
-            .column("validation")?
-            .bool()?
-            .no_null_iter()
-            .position(|v| v == validation)
-    {
-        let n = summary.column("count")?.u64()?.get(i).unwrap() as usize;
-        let wdl = summary.column("wdl")?.f64()?.get(i).unwrap();
-        println!("{label} ({n} positions): {wdl:.7} nats");
-        Ok(Some((n, wdl)))
-    } else {
-        println!("{label} (0 positions): n/a");
-        Ok(None)
-    }
-}
-
-fn breakdown_table(totals: DataFrame, n: usize) -> Result<DataFrame> {
-    let valid = totals.filter(totals.column("validation")?.bool()?)?;
-    let mut groups = aggregate(valid, &["evaluator"])?;
-    let names: Vec<_> = EvaluatorId::all().map(|id| id.name()).collect();
-    let labels = StringChunked::from_iter_values(
-        "name".into(),
-        groups
-            .column("evaluator")?
-            .u32()?
-            .no_null_iter()
-            .map(|id| names[id as usize]),
-    );
-    groups.with_column(labels.into_column())?;
-    Ok(groups
-        .lazy()
-        .with_columns([
-            (col("count").cast(DataType::Float64) * lit(100.0) / lit(n as f64)).alias("share"),
-            (col("error") / lit(n as f64)).alias("contribution"),
-        ])
-        .sort(
-            ["error", "name"],
-            SortMultipleOptions::default().with_order_descending_multi([true, false]),
-        )
-        .collect()?)
+fn breakdown_rows(rows: &[Summary]) -> Vec<(EvaluatorId, &Summary)> {
+    let mut groups: Vec<_> = EvaluatorId::all()
+        .zip(rows)
+        .filter(|(_, row)| row.validation.count > 0)
+        .collect();
+    groups.sort_unstable_by(|(a, x), (b, y)| {
+        y.validation
+            .error
+            .total_cmp(&x.validation.error)
+            .then_with(|| a.name().cmp(b.name()))
+    });
+    groups
 }
 
 fn report_breakdown(
     state: &EvalState,
-    rows: DataFrame,
-    timing: &TimingPositions,
+    rows: &[Summary],
+    boards: &[(EvalBoard, bool)],
+    n: usize,
     fast: bool,
-) -> Result<()> {
-    let names = rows.column("name")?.str()?;
-    let width = names.no_null_iter().map(str::len).max().unwrap_or(0).max(9);
+) {
+    let groups = breakdown_rows(rows);
+    let width = groups
+        .iter()
+        .map(|(id, _)| id.name().len())
+        .max()
+        .unwrap_or(0)
+        .max(9);
     println!(
         "\nValidation by evaluator (contribution to selected WDL, latency measured separately)"
     );
@@ -227,22 +237,18 @@ fn report_breakdown(
         "{:<width$} {:>9} {:>8} {:>10} {:>9} {:>15}",
         "Evaluator", "Positions", "Share", "WDL (nats)", "ns/eval", "Contribution"
     );
-    for (i, name) in names.no_null_iter().enumerate() {
-        let id = rows.column("evaluator")?.u32()?.get(i).unwrap() as usize;
-        let group: Vec<_> = timing.indices[id]
-            .iter()
-            .map(|&j| timing.boards[j])
-            .collect();
-        let count = group.len();
-        let share = rows.column("share")?.f64()?.get(i).unwrap();
-        let wdl = rows.column("wdl")?.f64()?.get(i).unwrap();
-        let contribution = rows.column("contribution")?.f64()?.get(i).unwrap();
+    for (id, row) in groups {
+        let name = id.name();
+        let group: Vec<_> = row.indices.iter().map(|&j| boards[j]).collect();
+        let Total { count, error } = row.validation;
+        let share = count as f64 * 100. / n as f64;
+        let wdl = error / count as f64;
+        let contribution = error / n as f64;
         let ns = latency(state, &group, fast).median;
         println!(
             "{name:<width$} {count:>9} {share:>7.3}% {wdl:>10.7} {ns:>9.1} {contribution:>15.9}"
         );
     }
-    Ok(())
 }
 
 #[derive(Parser)]
@@ -316,11 +322,11 @@ fn load_models(targets: &Targets, weights: &Path, snapshot: Option<&Path>) -> Re
             overrides += 1;
         }
         let bytes = fs::read(&path).with_context(|| format!("reading {}", path.display()))?;
-        model
+        let metadata = model
             .load_bytes(&bytes)
             .with_context(|| format!("decoding {}", path.display()))?;
         sizes[id.index()] = bytes.len();
-        training.add(chess_eval::TrainingMetadata::read(&bytes)?);
+        training.add(metadata);
         if let Some(dir) = snapshot {
             let output = id.weight_path(&dir.join("weights"));
             fs::create_dir_all(output.parent().unwrap())?;
@@ -432,24 +438,33 @@ fn run(args: Args, targets: Targets, full: bool) -> Result<()> {
     let mut config = Config::sample(train_positions, test_positions)?;
     config.dataset.validation_only = fast;
     let limit = config.wdl.limit_cp;
-    let (totals, mut timing) = score(&config, &targets, &state, trace, breakdown)?;
-    let summary = if totals.height() == 0 {
-        DataFrame::empty()
-    } else {
-        aggregate(totals.clone(), &["validation"])?
-    };
+    let comparing = !save && !fast && fs::exists(BASELINE)?;
+    let Measurements {
+        rows,
+        boards,
+        selected,
+    } = score(
+        &config,
+        &targets,
+        &state,
+        trace,
+        breakdown,
+        save || (comparing && !full),
+    )?;
     println!("WDL cross-entropy (±{limit} cp)");
     if !fast {
-        report(&summary, false)?;
+        total(&rows, |r| r.training).report("Training");
     }
-    let Some((validation_positions, wdl_nats)) = report(&summary, true)? else {
+    let Some((validation_positions, wdl_nats)) =
+        total(&rows, |r| r.validation).report("Validation")
+    else {
         ensure!(!save && !full, "no validation positions to compare");
         println!("Evaluation latency: n/a");
         return Ok(());
     };
-    let timed = if trace { &positions } else { &timing.boards };
+    let timed = if trace { &positions } else { &boards };
     let costs = Costs {
-        weighted_mib: cost::weighted_mib(&totals, &sizes, validation_positions)?,
+        weighted_mib: weighted_mib(&rows, &sizes, validation_positions),
         evaluators: EvaluatorId::all().filter(|&id| targets.matches(id)).count(),
         training,
     };
@@ -464,24 +479,14 @@ fn run(args: Args, targets: Targets, full: bool) -> Result<()> {
         validation_positions,
         wdl_nats,
     };
-    let selected = if save || (!full && !fast) {
-        selection::summary(&targets, &totals, std::mem::take(&mut timing.hashes))?
-    } else {
-        BTreeMap::new()
-    };
-    if fast || save || !compare(&current, &weights, timed, &selected, trace_count)? {
+    if !comparing || !compare(&current, &weights, timed, &selected, trace_count)? {
         measure(&state, timed, trace, fast);
     }
     if let (Some(dir), Some(provenance)) = (snapshot, provenance) {
         save_baseline(current, provenance, selected, files, dir)?;
     }
     if breakdown {
-        report_breakdown(
-            &state,
-            breakdown_table(totals, validation_positions)?,
-            &timing,
-            fast,
-        )?;
+        report_breakdown(&state, &rows, &boards, validation_positions, fast);
     }
     Ok(())
 }
@@ -538,9 +543,6 @@ fn compare(
     selected: &selection::Models,
     trace_count: usize,
 ) -> Result<bool> {
-    if !fs::exists(BASELINE)? {
-        return Ok(false);
-    }
     let Ok(mut old) = toml::from_str::<Baseline>(&fs::read_to_string(BASELINE)?) else {
         println!("Skipping Elo estimate: incompatible baseline, use --save-baseline to refresh");
         return Ok(false);
@@ -620,26 +622,30 @@ mod tests {
 
     #[test]
     fn contributions_sum_to_selected_wdl() {
-        let totals = df!(
-            "validation" => [true, true, true, false], "evaluator" => [0u32, 1, 1, 0],
-            "count" => [1u64,1,2,100], "error"=>[40.,10.,50.,200.]
-        )
-        .unwrap();
-        let summary = aggregate(totals.clone(), &["validation"]).unwrap();
-        assert_eq!(report(&summary, true).unwrap(), Some((4, 25.)));
-        assert_eq!(report(&summary, false).unwrap(), Some((100, 2.)));
-        let rows = breakdown_table(totals, 4).unwrap();
-        let values = |name| {
-            rows.column(name)
-                .unwrap()
-                .f64()
-                .unwrap()
-                .no_null_iter()
-                .collect::<Vec<_>>()
+        let mut rows = [Summary::default(), Summary::default()];
+        rows[0].training = Total {
+            count: 100,
+            error: 200.,
         };
-        assert_eq!(values("share"), [75., 25.]);
-        assert_eq!(values("wdl"), [20., 40.]);
-        assert_eq!(values("contribution"), [15., 10.]);
+        rows[0].validation.add(40.);
+        for error in [10., 25., 25.] {
+            rows[1].validation.add(error);
+        }
+        let valid = total(&rows, |r| r.validation);
+        assert_eq!(valid.report("Validation"), Some((4, 25.)));
+        assert_eq!(
+            total(&rows, |r| r.training).report("Training"),
+            Some((100, 2.))
+        );
+        assert_eq!(weighted_mib(&rows, &[1 << 20, 3 << 20], valid.count), 2.5);
+        let groups = breakdown_rows(&rows);
+        assert_eq!(
+            groups
+                .iter()
+                .map(|(_, r)| r.validation.error / valid.count as f64)
+                .collect::<Vec<_>>(),
+            [15., 10.]
+        );
     }
 
     #[test]

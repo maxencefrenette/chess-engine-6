@@ -417,7 +417,6 @@ dependencies = [
  "chess-eval",
  "chrono",
  "clap",
- "polars",
  "rustix",
  "serde",
  "tempfile",
