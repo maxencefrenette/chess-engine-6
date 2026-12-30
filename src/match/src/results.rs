@@ -1,4 +1,4 @@
-use crate::{CLOCK, RESULTS};
+use crate::RESULTS;
 use anyhow::{Context, Result, ensure};
 use std::{
     collections::{HashMap, HashSet},
@@ -8,7 +8,7 @@ use std::{
 
 // Fastchess writes games in completion order. Match by round and color.
 // Return one score per opening in book order, averaged over both colors.
-pub fn verify(pgn: &str, fens: &[String], opponent: &str) -> Result<Vec<f64>> {
+pub fn verify(pgn: &str, fens: &[String], opponent: &str, clock: &str) -> Result<Vec<f64>> {
     let mut points = vec![0.0; fens.len()];
     let mut seen = HashSet::new();
     for game in pgn.split("[Event ").skip(1) {
@@ -47,7 +47,7 @@ pub fn verify(pgn: &str, fens: &[String], opponent: &str) -> Result<Vec<f64>> {
         };
         points[round - 1] += score / 2.0;
         ensure!(
-            tag("TimeControl")? == CLOCK && tag("Termination")? == "normal",
+            tag("TimeControl")? == clock && tag("Termination")? == "normal",
             "invalid game in round {round}"
         );
     }
@@ -88,6 +88,11 @@ pub fn history() -> Result<()> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    const CLOCK: &str = "2+0.05";
+    fn verify(pgn: &str, fens: &[String], opponent: &str) -> Result<Vec<f64>> {
+        super::verify(pgn, fens, opponent, CLOCK)
+    }
 
     fn game(white: &str, black: &str) -> String {
         format!(

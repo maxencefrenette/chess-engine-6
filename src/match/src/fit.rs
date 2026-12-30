@@ -43,6 +43,17 @@ pub(super) fn conditions(dir: &Path) -> Result<String> {
     ))
 }
 
+// Use the recorded clock even when the local configuration has changed.
+pub(super) fn recorded_clock(conditions: &str) -> Result<String> {
+    let (_, rest) = conditions
+        .split_once(", TC ")
+        .context("missing match clock")?;
+    let (clock, _) = rest
+        .split_once(", opponent ")
+        .context("invalid match conditions")?;
+    crate::canonical_clock(clock)
+}
+
 // Retain the opening as the sampling unit. Repeated controls for an opening
 // are averaged before computing Elo, never counted as independent openings.
 pub(super) fn read(dirs: &[String], prefix: Option<usize>) -> Result<BTreeMap<Experiment, Group>> {
@@ -81,11 +92,13 @@ pub(super) fn read(dirs: &[String], prefix: Option<usize>) -> Result<BTreeMap<Ex
         ensure!(fens.len() == run.pairs, "incomplete opening list in {name}");
         let opponent = Stockfish {
             uci_elo: run.uci_elo,
+            time_control: recorded_clock(&identity.1)?,
         };
         let points = results::verify(
             &fs::read_to_string(dir.join("games.pgn"))?,
             &fens,
             &opponent.name(),
+            &opponent.time_control,
         )?;
         let delta = match experiment {
             Experiment::Control => 0.,

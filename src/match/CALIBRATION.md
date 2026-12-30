@@ -43,14 +43,27 @@ mise run match-latency     # 0, 800, 2000 ns
 Each command plays the same opening pairs at every level, reports Elo against
 the configured Stockfish and fits a slope against its zero level. Set `PAIRS`
 (default 100) and `PAIR_OFFSET` (default 0) to choose a slice of the book.
-Each engine uses one thread, 16 MiB hash and 3+0.03. Fastchess runs one
-game per available physical core.
+Each engine uses one thread and 16 MiB hash. Fastchess runs one game per
+available physical core.
+
+Set clocks in `config/eval.toml`.
+
+| Mise task | Time control |
+| --- | --- |
+| `match` | `stockfish.time_control` |
+| `match-noise`, `match-study` | `experiments.noise.time_control` |
+| `match-latency` | `experiments.latency.time_control` |
+
+All three default to `"3+0.03"` (seconds per game plus seconds per move).
+Use `"3"` for no increment. The separate trace capture task uses
+`capture.movetime_ms` per search, defaulting to 220 ms. Saved matches and
+charts retain the clock recorded when the games were played.
 
 Explicit levels replace the defaults. To share one control between sweeps,
 run `mise run match-noise` followed by `mise run match-latency 800 2000`.
 Pass the six printed match directories to `mise run match-fit`. You can pool
 more slices by including all their directories in the same command. Use the
-same binaries, opponent setting and opening set for every level.
+same binaries, time control, opponent setting and opening set for every level.
 
 Noise is a uniform offset in the requested ±range, fixed per position and
 side to move. The noise command measures the actual MAE change on the Parquet
@@ -85,8 +98,8 @@ game outcomes never enter the offline metrics.
 Each condition plays the same 100 openings in both colors by default, for
 3,000 games total. Set `PAIRS` and `PAIR_OFFSET` to change the book slice.
 The study defaults to unrestricted Stockfish 19. In `config/eval.toml`,
-`study.opening_pairs` controls the default sample size. Set `study.uci_elo`
-to limit the opponent for a separate study. Time control, book,
+`experiments.noise.opening_pairs` controls the default sample size. Set `experiments.noise.uci_elo`
+to limit the opponent for a separate study. Book,
 hash and threads follow the standard match. Timed games vary between runs.
 
 | Condition | Low | High | Effect |

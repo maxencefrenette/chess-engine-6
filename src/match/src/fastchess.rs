@@ -1,4 +1,4 @@
-use crate::{CLOCK, Stockfish};
+use crate::Stockfish;
 use anyhow::{Result, ensure};
 use std::{
     fs::File,
@@ -39,7 +39,11 @@ pub fn play(
         command.arg(format!("option.UCI_Elo={elo}"));
     }
     let mut child = command
-        .args(["-each", "proto=uci", &format!("tc={CLOCK}")])
+        .args([
+            "-each",
+            "proto=uci",
+            &format!("tc={}", stockfish.time_control),
+        ])
         .args(["option.Threads=1", "option.Hash=16", "option.Ponder=false"])
         .args([
             "-openings",

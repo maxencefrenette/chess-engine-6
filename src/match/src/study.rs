@@ -321,7 +321,7 @@ pub fn report(dirs: &[String]) -> Result<()> {
         Study::collect(dirs)?
     };
     study.validate()?;
-    let chart = plot::render(&study);
+    let chart = plot::render(&study, &fit::recorded_clock(&study.conditions)?);
     fs::create_dir_all("charts")?;
     if !dirs.is_empty() {
         let header = format!(

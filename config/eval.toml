@@ -1,9 +1,17 @@
 [stockfish]
+time_control = "3+0.03"
 uci_elo = 3000
 
-[study]
+[experiments.latency]
+time_control = "3+0.03"
+
+[experiments.noise]
+time_control = "3+0.03"
 # Omit uci_elo for unrestricted Stockfish 19.
 opening_pairs = 100
+
+[capture]
+movetime_ms = 220
 
 [mae]
 limit_cp = 300

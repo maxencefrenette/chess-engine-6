@@ -160,7 +160,7 @@ fn summary(svg: &mut String, stats: &Stats, draws: &Bootstrap) {
     svg.push_str("</g>");
 }
 
-pub(super) fn render(study: &Study) -> String {
+pub(super) fn render(study: &Study, clock: &str) -> String {
     let games = study.setup.pairs * 2 * study.trials.len();
     let mut svg=format!("<svg xmlns='http://www.w3.org/2000/svg' width='1120' height='1780' viewBox='0 0 1120 1780'>
     <title>How well do test metrics predict Elo?</title>
@@ -174,7 +174,7 @@ pub(super) fn render(study: &Study) -> String {
     <text x='30' y='45' class='title' style='font-size:30px'>How well do test metrics predict Elo?</text>
     <text x='30' y='78' style='font-size:17px'>{} test positions   ·   {games} games   ·   {} opening pairs per condition   ·   {}   ·   one thread</text>
     <text x='30' y='107'>Vertical axis: Elo relative to Stockfish 19 ({}). Horizontal axis: error on the same test sample, clipped at ±{} cp.</text>",
-    study.setup.sample.test_positions,study.setup.pairs,crate::CLOCK,study.setup.uci_elo.map_or_else(||"unrestricted".into(), |elo|format!("UCI Elo {elo}")),study.setup.sample.limit_cp);
+    study.setup.sample.test_positions,study.setup.pairs,clock,study.setup.uci_elo.map_or_else(||"unrestricted".into(), |elo|format!("UCI Elo {elo}")),study.setup.sample.limit_cp);
     let mut y = Axis::range(study.trials.iter().map(|t| t.rating()));
     y.low = (y.low / 100.).floor() * 100.;
     y.high = (y.high / 100.).ceil() * 100.;

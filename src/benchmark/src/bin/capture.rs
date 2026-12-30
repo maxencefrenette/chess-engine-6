@@ -19,7 +19,23 @@ const ROOTS: &[&str] = &[
     "fen 6k1/4r3/5p2/4P3/3K3P/8/4R3/8 w - - 0 1",
 ];
 
+#[derive(serde::Deserialize)]
+struct Config {
+    capture: Capture,
+}
+
+#[derive(serde::Deserialize)]
+struct Capture {
+    movetime_ms: std::num::NonZeroU32,
+}
+
 fn main() -> Result<()> {
+    ensure!(
+        std::env::args_os().len() == 1,
+        "capture takes no arguments, set capture.movetime_ms in config/eval.toml"
+    );
+    let config: Config = toml::from_str(&fs::read_to_string("config/eval.toml")?)?;
+    let movetime_ms = config.capture.movetime_ms;
     fs::create_dir_all("data")?;
     let dir = tempfile::tempdir_in("data")?;
     let path = dir.path().join("search.trace");
@@ -33,7 +49,10 @@ fn main() -> Result<()> {
     let mut output = BufReader::new(engine.stdout.take().unwrap()).lines();
     writeln!(input, "setoption name Threads value 1")?;
     for root in ROOTS {
-        writeln!(input, "ucinewgame\nposition {root}\ngo movetime 220")?;
+        writeln!(
+            input,
+            "ucinewgame\nposition {root}\ngo movetime {movetime_ms}"
+        )?;
         loop {
             let Some(line) = output.next() else {
                 anyhow::bail!("search ended early ({})", engine.wait()?);
