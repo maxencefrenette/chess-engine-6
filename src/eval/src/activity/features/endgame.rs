@@ -26,8 +26,8 @@ impl Side {
             let next = Square::new((sq as u32 + 8).min(63));
             let distances = king.distance(next) as usize * 8 + enemy.distance(next) as usize;
             let passed = bit & passers != 0;
-            rows.push(2176 + rank * 128 + usize::from(passed) * 64 + distances);
-            rows.push(3200 + edge * 128 + usize::from(passed) * 64 + distances);
+            rows.push(PAWN_RANK_DISTANCE.row(rank * 128 + usize::from(passed) * 64 + distances));
+            rows.push(PAWN_FILE_DISTANCE.row(edge * 128 + usize::from(passed) * 64 + distances));
             if !passed {
                 continue;
             }
@@ -53,19 +53,19 @@ impl Side {
                 | (usize::from(step & occupied != 0) << 4);
             let blockade = usize::from(path & relative(them.own & board.kings) != 0)
                 + 2 * usize::from(path & relative(self.own & board.kings) != 0);
-            rows.push(3712 + rank * 32 + race);
-            rows.push(3968 + rank * 64 + distances);
-            rows.push(4480 + rank * 32 + pressure);
-            rows.push(4736 + rank * 16 + edge * 4 + blockade);
+            rows.push(RACE.row(rank * 32 + race));
+            rows.push(PROMOTION_DISTANCE.row(rank * 64 + distances));
+            rows.push(PASSER_PRESSURE.row(rank * 32 + pressure));
+            rows.push(BLOCKADE.row(rank * 16 + edge * 4 + blockade));
         }
 
-        rows.push(4864 + count(passers));
-        rows.push(4880 + count(foes));
-        rows.push(4896 + king.distance(enemy) as usize);
-        rows.push(4904 + count(self.own & !(board.pawns | board.kings)));
-        rows.push(4920 + count(them.own & !(board.pawns | board.kings)));
+        rows.push(PASSERS.row(count(passers)));
+        rows.push(ENEMY_PAWNS.row(count(foes)));
+        rows.push(KING_DISTANCE.row(king.distance(enemy) as usize));
+        rows.push(OWN_PIECES.row(count(self.own & !(board.pawns | board.kings))));
+        rows.push(ENEMY_PIECES.row(count(them.own & !(board.pawns | board.kings))));
         let gap = (self.material - them.material).clamp(-5, 5);
-        rows.push(4936 + (gap + 5) as usize * 16 + count(board.pawns).min(15));
+        rows.push(MATERIAL_BY_PAWNS.row((gap + 5) as usize * 16 + count(board.pawns).min(15)));
         if profile == Profile::Rooks {
             self.rooks(board, them, king, enemy, rows);
         }
@@ -92,17 +92,23 @@ impl Side {
         let alignment = usize::from(file == other.file())
             | (usize::from(rank == other.rank()) << 1)
             | (usize::from(self.moves[3] & them.own & board.rooks != 0) << 2);
-        rows.push(5120 + king.distance(rook) as usize * 8 + enemy.distance(rook) as usize);
-        rows.push(5184 + 16 * rank as usize + cuts);
-        rows.push(5312 + 8 * rook.distance(other) as usize + alignment);
+        rows.push(
+            ROOK_KING_DISTANCE
+                .row(king.distance(rook) as usize * 8 + enemy.distance(rook) as usize),
+        );
+        rows.push(ROOK_CUTS.row(16 * rank as usize + cuts));
+        rows.push(ROOK_ALIGNMENT.row(8 * rook.distance(other) as usize + alignment));
         for sq in Bitboard(relative(self.pawns)) {
             let offset = sq.rank() as usize * 64;
             let distance = (file as usize).abs_diff(sq.file() as usize);
             let flags = usize::from(reach & (1u64 << sq as u32) != 0)
                 | (usize::from(rank < sq.rank()) << 1)
                 | (usize::from((enemy.file() > file) != (sq.file() > file)) << 2);
-            rows.push(5376 + offset + distance * 8 + flags);
-            rows.push(5888 + offset + rook.distance(sq) as usize * 8 + other.distance(sq) as usize);
+            rows.push(ROOK_PAWN_FILE.row(offset + distance * 8 + flags));
+            rows.push(
+                ROOK_PAWN_DISTANCE
+                    .row(offset + rook.distance(sq) as usize * 8 + other.distance(sq) as usize),
+            );
         }
     }
 }

@@ -23,7 +23,7 @@ impl Evaluator for Draw {
 
 #[cfg(test)]
 mod tests {
-    use crate::{bitboard::board, chess_evaluate, chess_init};
+    use crate::{bitboard::board, chess_evaluate, test_state};
 
     #[test]
     fn exact_draws_skip_training_and_score_zero_for_either_side() {
@@ -38,7 +38,7 @@ mod tests {
             let b = board(fen);
             assert_eq!(b.evaluator_id(), crate::EvaluatorId::Draw, "{fen}");
             for white in [true, false] {
-                assert_eq!(chess_evaluate(chess_init(), &b, white), 0, "{fen}");
+                assert_eq!(chess_evaluate(test_state(), &b, white), 0, "{fen}");
             }
         }
     }

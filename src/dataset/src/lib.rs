@@ -5,7 +5,7 @@ pub mod parquet;
 #[cfg(feature = "polars")]
 mod targets;
 #[cfg(feature = "polars")]
-pub use targets::{Targets, Task, directory_arg};
+pub use targets::{Targets, Task};
 
 #[cfg(feature = "polars")]
 pub use parquet::Config;

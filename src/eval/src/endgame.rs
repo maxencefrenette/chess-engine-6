@@ -98,14 +98,14 @@ impl Evaluator for OppositeBishopsPawn {
 
 #[cfg(test)]
 mod tests {
-    use crate::{Evaluator, EvaluatorId::*, bitboard::board, chess_init};
+    use crate::{Evaluator, EvaluatorId::*, bitboard::board, test_state};
 
     #[test]
     fn bare_king_can_capture_or_be_stalemated() {
         let loose = board("7k/6R1/8/8/8/8/8/K7");
         let guarded = board("5k2/6R1/7K/8/8/8/8/8");
         let stalemate = board("7k/5Q2/6K1/8/8/8/8/8");
-        let state = chess_init();
+        let state = test_state();
         assert_eq!(loose.evaluator_id(), LoneRook);
         assert_eq!(stalemate.evaluator_id(), LoneQueen);
         assert_eq!(state.eval(&loose, false), 0);
@@ -116,7 +116,7 @@ mod tests {
 
     #[test]
     fn rook_trade_or_free_rook() {
-        let state = chess_init();
+        let state = test_state();
         assert!(state.eval(&board("r6k/8/8/8/8/8/8/R6K"), true) > 0);
         assert_eq!(state.eval(&board("rk6/8/8/8/8/8/8/R6K"), true), 0);
         assert_eq!(state.eval(&board("r6k/8/8/8/K7/8/8/R7"), true), 0);
@@ -131,7 +131,7 @@ mod tests {
         let safe = board("2b4k/P7/8/8/8/8/8/2B4K");
         let guarded = board("7k/Pb6/8/8/8/8/8/2B4K");
         let black = board("2b4k/8/8/8/8/8/p7/2B4K");
-        let state = chess_init();
+        let state = test_state();
         assert_eq!(safe.evaluator_id(), OppositeBishopsPawn);
         assert!(state.eval(&safe, true) > 0);
         assert_eq!(state.eval(&safe, true), state.eval(&black, false));
@@ -144,7 +144,7 @@ mod tests {
         for fen in ["n6k/8/8/8/8/8/8/N6K", "b6k/8/8/8/8/8/8/N6K"] {
             let b = board(fen);
             assert_eq!(b.evaluator_id(), MinorDuel);
-            assert_eq!(chess_init().eval(&b, true), 0);
+            assert_eq!(test_state().eval(&b, true), 0);
         }
     }
 }

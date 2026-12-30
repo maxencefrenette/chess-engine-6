@@ -9,14 +9,18 @@ pub mod experiment;
 mod kpk;
 mod orchestrator;
 mod pawns;
-#[cfg(feature = "training")]
+#[cfg(any(test, feature = "runtime-weights"))]
 mod persistence;
 mod registry;
 mod rook_minor;
 #[cfg(feature = "scoring")]
 mod sample;
 mod see;
+#[cfg(feature = "training")]
+mod training;
 mod trees;
+#[cfg(feature = "training")]
+pub use training::TrainingConfig;
 
 pub use bitboard::EvalBoard;
 #[cfg(feature = "scoring")]
@@ -53,7 +57,12 @@ pub trait Evaluator: Send + Sync {
     fn eval(&self, board: &EvalBoard, white_to_move: bool) -> i32;
 
     #[cfg(feature = "training")]
-    fn train(&mut self, samples: &[Sample], limit: i32) -> anyhow::Result<TrainingLoss> {
+    fn train(
+        &mut self,
+        samples: &[Sample],
+        limit: i32,
+        _config: &TrainingConfig,
+    ) -> anyhow::Result<TrainingLoss> {
         let before = total_error(self, samples, limit);
         Ok(TrainingLoss {
             before,
@@ -61,8 +70,16 @@ pub trait Evaluator: Send + Sync {
         })
     }
 
-    #[cfg(feature = "training")]
-    fn load(&mut self, _path: &std::path::Path) -> anyhow::Result<()> {
+    #[cfg(any(test, feature = "runtime-weights"))]
+    fn load(&mut self, path: &std::path::Path) -> anyhow::Result<()> {
+        use anyhow::Context;
+        let bytes = std::fs::read(path).with_context(|| format!("reading {}", path.display()))?;
+        self.load_bytes(&bytes)
+            .with_context(|| format!("decoding {}", path.display()))
+    }
+
+    #[cfg(any(test, feature = "runtime-weights"))]
+    fn load_bytes(&mut self, _bytes: &[u8]) -> anyhow::Result<()> {
         Ok(())
     }
 
@@ -89,18 +106,6 @@ impl EvalState {
             EvaluatorId::Kpk => &*kpk::KPK,
         }
     }
-
-    #[cfg(feature = "training")]
-    pub fn instances(&mut self) -> impl Iterator<Item = (EvaluatorId, &mut dyn Evaluator)> {
-        EvaluatorId::trainable().zip(
-            self.general
-                .iter_mut()
-                .map(|h| h as &mut dyn Evaluator)
-                .chain(self.queenless.iter_mut().map(|h| h as &mut dyn Evaluator))
-                .chain([&mut self.rvb as &mut dyn Evaluator, &mut self.rvn])
-                .chain(self.pawns.iter_mut().map(|p| p as &mut dyn Evaluator)),
-        )
-    }
 }
 
 impl Evaluator for EvalState {
@@ -116,6 +121,12 @@ pub extern "C" fn chess_evaluate(state: &EvalState, board: &EvalBoard, white_to_
     #[cfg(feature = "experiment")]
     let score = experiment::perturb(board, white_to_move, score);
     score
+}
+
+#[cfg(test)]
+fn test_state() -> &'static EvalState {
+    static STATE: LazyLock<EvalState> = LazyLock::new(EvalState::empty);
+    &STATE
 }
 
 #[cfg(test)]

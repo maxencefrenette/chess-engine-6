@@ -5,11 +5,14 @@ edition.workspace = true
 publish = false
 
 [dependencies]
+blake3 = "1"
+chrono = { version = "0.4", default-features = false, features = ["std"] }
+clap = { version = "4", features = ["derive"] }
 anyhow = "1"
 chess-calibration = { path = "../calibration" }
 serde = { version = "1", features = ["derive"] }
 toml = { version = "0.9", default-features = false, features = ["parse", "display", "serde"] }
-chess-eval = { path = "../eval", features = ["training"] }
+chess-eval = { path = "../eval", features = ["runtime-weights"] }
 chess-dataset = { path = "../dataset", features = ["polars"] }
 
 [lints]

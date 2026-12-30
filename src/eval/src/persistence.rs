@@ -1,12 +1,13 @@
 //! Filesystem policy shared by all trainable evaluators.
 use crate::EvaluatorId;
-use anyhow::{Context, Result};
-use std::{
-    fs,
-    io::Write,
-    path::{Path, PathBuf},
+#[cfg(feature = "training")]
+use anyhow::Result;
+use std::path::{Path, PathBuf};
+#[cfg(feature = "training")]
+use {
+    std::{fs, io::Write},
+    tempfile::NamedTempFile,
 };
-use tempfile::NamedTempFile;
 
 impl EvaluatorId {
     pub fn weight_path(self, directory: &Path) -> PathBuf {
@@ -17,11 +18,12 @@ impl EvaluatorId {
 // Each evaluator supplies only its own encode and decode functions.
 macro_rules! weight_io {
     () => {
-        fn load(&mut self, path: &std::path::Path) -> anyhow::Result<()> {
-            *self = $crate::persistence::load(path, Self::decode)?;
+        fn load_bytes(&mut self, bytes: &[u8]) -> anyhow::Result<()> {
+            *self = Self::decode(bytes)?;
             Ok(())
         }
 
+        #[cfg(feature = "training")]
         fn save(&self, path: &std::path::Path) -> anyhow::Result<()> {
             $crate::persistence::save(&self.encode(), path)
         }
@@ -29,11 +31,7 @@ macro_rules! weight_io {
 }
 pub(super) use weight_io;
 
-pub(super) fn load<T>(path: &Path, decode: impl FnOnce(&[u8]) -> Result<T>) -> Result<T> {
-    let bytes = fs::read(path).with_context(|| format!("reading {}", path.display()))?;
-    decode(&bytes).with_context(|| format!("decoding {}", path.display()))
-}
-
+#[cfg(feature = "training")]
 pub(super) fn save(bytes: &[u8], path: &Path) -> Result<()> {
     let dir = path.parent().unwrap_or(Path::new("."));
     fs::create_dir_all(dir)?;
@@ -43,7 +41,7 @@ pub(super) fn save(bytes: &[u8], path: &Path) -> Result<()> {
     Ok(())
 }
 
-#[cfg(test)]
+#[cfg(all(test, feature = "training"))]
 mod tests {
     use super::*;
     use crate::{

@@ -30,7 +30,7 @@ struct Metadata {
 struct Entry<T> {
     id: T,
     metadata: Metadata,
-    #[cfg(not(feature = "training"))]
+    #[cfg(not(any(test, feature = "runtime-weights")))]
     weights: &'static [u8],
 }
 
@@ -42,7 +42,7 @@ macro_rules! registry {
         static $entries: &[Entry<$kind>] = &[$(Entry {
             id: $kind::$id,
             metadata: Metadata { name: $name, range: ($min, $max), families: $families },
-            #[cfg(not(feature="training"))]
+            #[cfg(not(any(test, feature="runtime-weights")))]
             weights: include_bytes!(concat!("../../../weights/", $name, ".bin")),
         }),+];
     };
@@ -251,11 +251,11 @@ fn models<T: Copy>(entries: &[Entry<T>], profile: impl Fn(T) -> Profile) -> Box<
         .iter()
         .map(|entry| {
             let profile = profile(entry.id);
-            #[cfg(feature = "training")]
+            #[cfg(any(test, feature = "runtime-weights"))]
             {
                 Activity::new(profile)
             }
-            #[cfg(not(feature = "training"))]
+            #[cfg(not(any(test, feature = "runtime-weights")))]
             {
                 Activity::decode(profile, entry.weights)
                     .unwrap_or_else(|e| panic!("invalid weights for {}: {e}", entry.metadata.name))
@@ -264,11 +264,33 @@ fn models<T: Copy>(entries: &[Entry<T>], profile: impl Fn(T) -> Profile) -> Box<
         .collect()
 }
 
-// Training can start before a new evaluator has a weight file. Load only
-// selected instances in the CLI. Inference still requires every weight file.
-#[cfg(feature = "training")]
+#[cfg(any(test, feature = "runtime-weights"))]
 impl EvalState {
-    pub fn for_training() -> Self {
+    pub fn instances(&mut self) -> impl Iterator<Item = (EvaluatorId, &mut dyn crate::Evaluator)> {
+        use crate::Evaluator;
+        use EvaluatorId::*;
+        fn family<'a, M: Evaluator, I: Copy + 'static>(
+            models: &'a mut [M],
+            registry: &'static [Entry<I>],
+            id: fn(I) -> EvaluatorId,
+        ) -> impl Iterator<Item = (EvaluatorId, &'a mut dyn Evaluator)> {
+            assert_eq!(models.len(), registry.len());
+            models
+                .iter_mut()
+                .enumerate()
+                .map(move |(i, model)| (id(registry[i].id), model as &mut dyn Evaluator))
+        }
+        family(&mut self.general, GENERAL_REGISTRY, General)
+            .chain(family(&mut self.queenless, QUEENLESS_REGISTRY, Queenless))
+            .chain([
+                (RookBishop, &mut self.rvb as &mut dyn Evaluator),
+                (RookKnight, &mut self.rvn),
+            ])
+            .chain(family(&mut self.pawns, PAWN_REGISTRY, Pawns))
+    }
+
+    /// Untrained models for selective loading or initialization.
+    pub fn empty() -> Self {
         Self {
             general: models(GENERAL_REGISTRY, |_| Profile::Attack),
             queenless: models(QUEENLESS_REGISTRY, QueenlessId::profile),
@@ -279,9 +301,9 @@ impl EvalState {
     }
 }
 
-#[cfg(feature = "training")]
+#[cfg(any(test, feature = "runtime-weights"))]
 pub(super) fn init() -> EvalState {
-    let mut state = EvalState::for_training();
+    let mut state = EvalState::empty();
     let weights = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../../weights");
     for (id, evaluator) in state.instances() {
         evaluator.load(&id.weight_path(&weights)).unwrap();
@@ -289,7 +311,7 @@ pub(super) fn init() -> EvalState {
     state
 }
 
-#[cfg(not(feature = "training"))]
+#[cfg(not(any(test, feature = "runtime-weights")))]
 pub(super) fn init() -> EvalState {
     EvalState {
         general: models(GENERAL_REGISTRY, |_| Profile::Attack),
@@ -314,6 +336,7 @@ pub(super) fn init() -> EvalState {
 
 #[cfg(test)]
 #[test]
+#[ignore = "requires local weights"]
 fn every_id_loads_its_registered_weights() {
     let state = init();
     let mut names = std::collections::HashSet::new();

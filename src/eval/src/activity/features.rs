@@ -8,6 +8,7 @@ use crate::{
 };
 use shakmaty::{Bitboard, Square, attacks};
 
+use super::layout::*;
 mod endgame;
 mod threats;
 
@@ -21,9 +22,9 @@ pub(crate) enum Profile {
 impl Profile {
     pub fn rows(self) -> usize {
         match self {
-            Self::Attack => 2176,
-            Self::Queenless => 5120,
-            Self::Rooks => 6400,
+            Self::Attack => PAWN_CONTACT.end,
+            Self::Queenless => MATERIAL_BY_PAWNS.end,
+            Self::Rooks => ROOK_PAWN_DISTANCE.end,
         }
     }
 }
@@ -139,8 +140,8 @@ impl Side {
                 | (usize::from(bit & supported != 0) << 1)
                 | (usize::from(bit & adjacent != 0) << 2)
                 | (usize::from(bit & blocked != 0) << 3);
-            rows.push(sq as usize ^ (pst & !56));
-            rows.push(768 + sq.rank() as usize * 16 + flags);
+            rows.push(PIECE_SQUARE.row(sq as usize ^ (pst & !56)));
+            rows.push(PAWN_FLAGS.row(sq.rank() as usize * 16 + flags));
         }
 
         let usable = !(own | pawn_attacks(other & board.pawns, !white));
@@ -153,10 +154,10 @@ impl Side {
                     moves[i] |= reachable;
                     twice |= all & reachable;
                     all |= reachable;
-                    rows.push(i * 128 + (sq as usize ^ pst));
+                    rows.push(PIECE_SQUARE.row(i * 128 + (sq as usize ^ pst)));
                     let mobility = count(reachable & usable);
                     let pressure = usize::from(reachable & enemy_zone != 0);
-                    rows.push(896 + (i - 1) * 64 + mobility + 32 * pressure);
+                    rows.push(MOBILITY.row((i - 1) * 64 + mobility + 32 * pressure));
                 }
             };
         if profile != Profile::Rooks {
@@ -167,7 +168,7 @@ impl Side {
         if profile == Profile::Attack {
             add(4, board.queens, 9, attacks::queen_attacks);
         }
-        rows.push(640 + (king as usize ^ pst));
+        rows.push(PIECE_SQUARE.row(5 * 128 + (king as usize ^ pst)));
         Self {
             white,
             own,
@@ -204,7 +205,7 @@ mod tests {
             let race = f.sides[0]
                 .as_slice()
                 .iter()
-                .find(|&&i| (3712..3968).contains(&i))
+                .find(|&&i| (RACE.start..RACE.end).contains(&usize::from(i)))
                 .unwrap();
             race & 8 != 0
         };
@@ -217,7 +218,11 @@ mod tests {
         let b = board("4k2q/6P1/8/8/8/8/8/4K3");
         let x = Features::extract(&b, true, Profile::Attack);
         assert_eq!(x.capture, 17);
-        assert!(x.sides[0].as_slice().contains(&(1856 + 15)));
+        assert!(
+            x.sides[0]
+                .as_slice()
+                .contains(&(CAPTURE_GAIN.row(15) as u16))
+        );
     }
 
     #[test]

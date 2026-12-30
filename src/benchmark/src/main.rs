@@ -1,9 +1,16 @@
-use anyhow::{Result, ensure};
+use anyhow::{Context, Result, ensure};
 use chess_calibration::Calibration;
-use chess_dataset::{Config, Mae, Split, Targets, Task, directory_arg};
+use chess_dataset::{Config, Mae, Split, Targets, Task};
 use chess_eval::{EvalBoard, EvalState, EvaluatorId, chess_evaluate};
+use clap::Parser;
 use serde::{Deserialize, Serialize};
-use std::{collections::HashMap, fs, hint::black_box, path::PathBuf, time::Instant};
+use std::{
+    collections::{BTreeMap, HashMap},
+    fs,
+    hint::black_box,
+    path::PathBuf,
+    time::Instant,
+};
 
 const BASELINE: &str = "results/benchmark/baseline.toml";
 
@@ -15,6 +22,40 @@ struct Baseline {
     validation_positions: usize,
     mae_cp: f64,
     eval_ns: f64,
+    provenance: Option<Provenance>, // Older baselines only stored metrics.
+}
+
+#[derive(Serialize, Deserialize)]
+struct Provenance {
+    commit: Option<String>,
+    created_utc: String,
+    weights: PathBuf,
+    weights_blake3: String,
+}
+
+impl Provenance {
+    fn capture(weights: PathBuf, files: BTreeMap<&str, blake3::Hash>) -> Self {
+        // Stable across paths and registry reorderings.
+        let mut hash = blake3::Hasher::new();
+        for (name, digest) in files {
+            hash.update(name.as_bytes());
+            hash.update(&[0]);
+            hash.update(digest.as_bytes());
+        }
+        let commit = std::process::Command::new("git")
+            .args(["rev-parse", "HEAD"])
+            .output()
+            .ok()
+            .filter(|out| out.status.success())
+            .map(|out| String::from_utf8_lossy(&out.stdout).trim().to_owned());
+        Self {
+            commit,
+            created_utc: chrono::DateTime::<chrono::Utc>::from(std::time::SystemTime::now())
+                .to_rfc3339(),
+            weights,
+            weights_blake3: hash.finalize().to_hex().to_string(),
+        }
+    }
 }
 
 impl Baseline {
@@ -87,29 +128,49 @@ fn report_breakdown(state: &EvalState, groups: HashMap<EvaluatorId, Group>, tota
     }
 }
 
-fn main() -> Result<()> {
-    let mut args: Vec<_> = std::env::args().skip(1).collect();
-    let weights = directory_arg(&mut args, "--weights")?.unwrap_or_else(|| "weights".into());
-    let breakdown = args.iter().any(|a| a == "--breakdown");
-    args.retain(|a| a != "--breakdown");
-    let full = args.is_empty();
-    let save = args.first().is_some_and(|a| a == "--save-baseline");
-    let targets = if save {
-        ensure!(args.len() == 1, "--save-baseline takes no evaluator names");
-        Targets::default()
-    } else {
-        let Some(targets) = Targets::from_args(Task::Benchmark, args.into_iter())? else {
-            return Ok(());
-        };
-        targets
-    };
+#[derive(Parser)]
+#[command(about = "Measure evaluation MAE and latency")]
+struct Args {
+    /// Load selected models from this directory.
+    #[arg(long, default_value = "weights", value_name = "DIR")]
+    weights: PathBuf,
+    /// Show error contributions and latency per evaluator.
+    #[arg(long)]
+    breakdown: bool,
+    /// Replace the local baseline using all evaluators.
+    #[arg(long, conflicts_with_all = ["evaluators", "list"])]
+    save_baseline: bool,
+    /// Print available evaluator names and exit.
+    #[arg(long, conflicts_with = "evaluators")]
+    list: bool,
+    /// Evaluator, family or phase names. Omit to select all.
+    evaluators: Vec<String>,
+}
 
+fn main() -> Result<()> {
+    let Args {
+        weights,
+        breakdown,
+        save_baseline: save,
+        list,
+        evaluators,
+    } = Args::parse();
+    let full = evaluators.is_empty();
+    let Some(targets) = Targets::select(Task::Benchmark, evaluators, list)? else {
+        return Ok(());
+    };
     let config = Config::load()?;
     let limit = config.mae.limit_cp;
-    let mut state = EvalState::for_training();
-    for (id, model) in state.instances() {
-        if targets.matches(id) {
-            model.load(&id.weight_path(&weights))?;
+    let mut state = EvalState::empty();
+    let mut files = BTreeMap::new();
+    for (id, model) in state.instances().filter(|(id, _)| targets.matches(*id)) {
+        let path = id.weight_path(&weights);
+        let bytes = fs::read(&path).with_context(|| format!("reading {}", path.display()))?;
+        model
+            .load_bytes(&bytes)
+            .with_context(|| format!("decoding {}", path.display()))?;
+        if save {
+            files.insert(id.name(), blake3::hash(&bytes));
         }
     }
     let mut training = Mae::default();
@@ -146,6 +207,7 @@ fn main() -> Result<()> {
         limit_cp: limit,
         validation_positions: positions.len(),
         mae_cp,
+        provenance: save.then(|| Provenance::capture(weights, files)),
         eval_ns: latency(&state, &positions),
     };
     println!(
@@ -162,6 +224,15 @@ fn main() -> Result<()> {
     } else if full && fs::exists(BASELINE)? {
         let old = toml::from_str(&fs::read_to_string(BASELINE)?)?;
         let (cp, ns) = current.changes(&old)?;
+        if let Some(p) = old.provenance {
+            println!(
+                "Baseline: {} at {}, {} ({})",
+                p.commit.as_deref().unwrap_or("unknown commit"),
+                p.created_utc,
+                p.weights.display(),
+                p.weights_blake3
+            );
+        }
         println!("Change vs baseline: {cp:+.3} cp, {ns:+.1} ns/eval");
         Calibration::load()?.report(cp, ns)?;
     }
@@ -171,6 +242,26 @@ fn main() -> Result<()> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn fingerprint_tracks_file_contents_and_ignores_directory() {
+        let capture = |dir: &str, contents: &[u8]| {
+            Provenance::capture(
+                dir.into(),
+                BTreeMap::from([("endgame/rvb", blake3::hash(contents))]),
+            )
+            .weights_blake3
+        };
+        let original = capture("weights", b"first");
+        assert_eq!(original, capture("results/copy", b"first"));
+        assert_ne!(original, capture("weights", b"second"));
+    }
+
+    #[test]
+    fn baseline_requires_all_evaluators() {
+        assert!(Args::try_parse_from(["benchmark", "endgame", "--save-baseline"]).is_err());
+        assert!(Args::try_parse_from(["benchmark", "--save-baseline", "--breakdown"]).is_ok());
+    }
 
     #[test]
     fn contributions_sum_to_selected_mae() {
@@ -190,6 +281,7 @@ mod tests {
             validation_positions: 42,
             mae_cp: 54.,
             eval_ns: 800.,
+            provenance: None,
         };
         let mut new: Baseline = toml::from_str(&toml::to_string(&old).unwrap()).unwrap();
         new.mae_cp -= 1.;

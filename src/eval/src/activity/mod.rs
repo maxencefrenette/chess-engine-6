@@ -4,6 +4,7 @@
 mod binary;
 mod features;
 mod layer;
+mod layout;
 #[cfg(feature = "training")]
 mod train;
 
@@ -37,7 +38,7 @@ pub(super) struct Activity {
 }
 
 impl Activity {
-    #[cfg(any(test, feature = "training"))]
+    #[cfg(any(test, feature = "runtime-weights"))]
     pub(crate) fn new(profile: Profile) -> Self {
         Self {
             profile,
@@ -94,13 +95,14 @@ impl Evaluator for Activity {
         &mut self,
         samples: &[crate::Sample],
         limit: i32,
+        config: &crate::TrainingConfig,
     ) -> anyhow::Result<crate::TrainingLoss> {
-        self.fit(samples, limit)
+        self.fit(samples, limit, &config.activity)
     }
 
-    #[cfg(feature = "training")]
-    fn load(&mut self, path: &std::path::Path) -> anyhow::Result<()> {
-        *self = crate::persistence::load(path, |bytes| Self::decode(self.profile, bytes))?;
+    #[cfg(any(test, feature = "runtime-weights"))]
+    fn load_bytes(&mut self, bytes: &[u8]) -> anyhow::Result<()> {
+        *self = Self::decode(self.profile, bytes)?;
         Ok(())
     }
 
@@ -113,12 +115,12 @@ impl Evaluator for Activity {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::{bitboard::board, registry};
+    use crate::{EvalState, bitboard::board};
 
     // Isolate one input so the test does not depend on learned correlations.
     fn bishop_pair() -> Activity {
         let mut model = Activity::new(Profile::Attack);
-        model.table[1840 + 2].0[0] = INPUT_SCALE as i16;
+        model.table[layout::BISHOPS.row(2)].0[0] = INPUT_SCALE as i16;
         model.hidden[0][0][0] = WEIGHT_SCALE as i16;
         model.hidden[WIDTH / 2][0][0] = -WEIGHT_SCALE as i16;
         model.hidden_bias[0] = 1.0;
@@ -129,7 +131,7 @@ mod tests {
 
     #[test]
     fn changing_bishop_pair_weights_only_affects_the_selected_route() {
-        let mut state = registry::init();
+        let mut state = EvalState::empty();
         let early = board("rnbqk1nr/pppppppp/8/8/8/8/PPPPPPPP/RNBQKB1R");
         let late = board("4k3/8/8/8/8/8/8/2B1KB2");
         let unchanged = state.eval(&early, true);

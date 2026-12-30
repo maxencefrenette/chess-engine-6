@@ -91,6 +91,7 @@ impl Evaluator for RookMinor {
         &mut self,
         samples: &[crate::Sample],
         limit: i32,
+        config: &crate::TrainingConfig,
     ) -> anyhow::Result<crate::TrainingLoss> {
         let mut cells = vec![Vec::new(); SIZE];
         for s in samples {
@@ -101,7 +102,7 @@ impl Evaluator for RookMinor {
         let before = crate::total_error(self, samples, limit);
         let mut candidate = self.clone();
         for (value, targets) in candidate.0.iter_mut().zip(&mut cells) {
-            if targets.len() >= 10 {
+            if targets.len() >= config.rook_minor.min_cell_samples {
                 let middle = targets.len() / 2;
                 *value = *targets.select_nth_unstable(middle).1;
             }
@@ -116,14 +117,14 @@ impl Evaluator for RookMinor {
         })
     }
 
-    #[cfg(feature = "training")]
+    #[cfg(any(test, feature = "runtime-weights"))]
     crate::persistence::weight_io!();
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::{EvaluatorId::*, bitboard::board, chess_init};
+    use crate::{EvaluatorId::*, bitboard::board};
 
     #[test]
     fn color_reversal_preserves_geometry() {
@@ -136,7 +137,8 @@ mod tests {
             assert_eq!(a.evaluator_id(), id);
             assert_eq!(b.evaluator_id(), id);
             assert_eq!(cell(&a, true), cell(&b, false));
-            assert_eq!(chess_init().eval(&a, true), chess_init().eval(&b, false));
+            let model = RookMinor(std::array::from_fn(|i| i as i16 + 1));
+            assert_eq!(model.eval(&a, true), model.eval(&b, false));
         }
     }
 
@@ -147,7 +149,9 @@ mod tests {
         let samples: Vec<_> = (0..11)
             .map(|i| crate::Sample::test("7k/4n3/8/8/8/8/R7/1K6 b", if i == 0 { -300 } else { -5 }))
             .collect();
-        let loss = table.train(&samples, 300).unwrap();
+        let loss = table
+            .train(&samples, 300, &crate::TrainingConfig::test())
+            .unwrap();
         assert!(loss.after < loss.before);
         assert_eq!(table.eval(&samples[0].board, true), 15);
         assert_eq!(table.eval(&samples[0].board, false), -15);

@@ -6,9 +6,12 @@ edition.workspace = true
 [features]
 scoring = []
 experiment = []
-training = ["scoring", "dep:polars-core", "dep:tempfile"]
+runtime-weights = []
+training = ["runtime-weights", "dep:serde", "dep:toml", "scoring", "dep:polars-core", "dep:tempfile"]
 
 [dependencies]
+serde = { version = "1", features = ["derive"], optional = true }
+toml = { version = "0.9", default-features = false, features = ["parse", "serde"], optional = true }
 tempfile = { version = "3", optional = true }
 polars-core = { version = "0.55.2", optional = true, default-features = false }
 anyhow = "1"
@@ -16,6 +19,8 @@ bytemuck = { version = "1", features = ["derive", "must_cast", "min_const_generi
 shakmaty = "0.30"
 
 [lib]
+# Rustdoc would also build the embedded engine for this crate, which has no doctests.
+doctest = false
 crate-type = ["rlib", "staticlib"]
 
 [lints]

@@ -1,6 +1,7 @@
 //! Fit symmetric gradient-boosted trees on search scores in engine units.
 //! Select splits on a rotating sample, then fit leaf values on every row.
 use super::*;
+use crate::training::PawnConfig;
 
 #[derive(Default, Clone, Copy)]
 struct Bin {
@@ -8,8 +9,8 @@ struct Bin {
     sum: i32,
 }
 impl Bin {
-    fn gain(self) -> f64 {
-        f64::from(self.sum).powi(2) / f64::from(self.count + 5)
+    fn gain(self, regularization: u32) -> f64 {
+        f64::from(self.sum).powi(2) / (f64::from(self.count) + f64::from(regularization))
     }
 }
 
@@ -21,11 +22,12 @@ fn split<const N: usize>(
     indices: &[usize],
     nodes: usize,
     round: usize,
+    config: &PawnConfig,
 ) -> (u8, i8) {
     const HISTOGRAM: usize = 33;
     let mut hist = vec![[Bin::default(); HISTOGRAM]; nodes * N];
     let mut totals = vec![Bin::default(); nodes];
-    let step = (rows.len() / 16000).max(1);
+    let step = (rows.len() / config.split_sample).max(1);
     for i in (round % step..rows.len()).step_by(step) {
         let (x, y) = &rows[i];
         let node = indices[i];
@@ -49,7 +51,8 @@ fn split<const N: usize>(
                     count: total.count - left.count,
                     sum: total.sum - left.sum,
                 };
-                gain[f][j] += left.gain() + right.gain();
+                gain[f][j] += left.gain(config.split_regularization)
+                    + right.gain(config.split_regularization);
             }
         }
     }
@@ -67,14 +70,14 @@ fn split<const N: usize>(
 }
 
 impl<const N: usize, const TREES: usize> Ensemble<N, TREES> {
-    pub(crate) fn fit(rows: Vec<([i8; N], i32)>) -> Self {
+    pub(crate) fn fit(rows: Vec<([i8; N], i32)>, config: &PawnConfig) -> Self {
         let mut candidate = Self::default();
         let mut scores = vec![0; rows.len()];
         let mut indices = vec![0; rows.len()];
         for (round, tree) in candidate.trees.iter_mut().enumerate() {
             indices.fill(0);
             for (depth, test) in tree.splits.iter_mut().enumerate() {
-                *test = split(&rows, &scores, &indices, 1 << depth, round);
+                *test = split(&rows, &scores, &indices, 1 << depth, round, config);
                 let (f, cut) = *test;
                 for ((x, _), i) in rows.iter().zip(&mut indices) {
                     *i = *i * 2 + usize::from(x[f as usize] > cut);
@@ -87,7 +90,9 @@ impl<const N: usize, const TREES: usize> Ensemble<N, TREES> {
                 sums[i] += i64::from(y - score);
             }
             for i in 0..LEAVES {
-                tree.values[i] = (0.28 * sums[i] as f64 / (count[i] + 8) as f64).round() as i16;
+                tree.values[i] = (config.learning_rate * sums[i] as f64
+                    / (f64::from(count[i]) + f64::from(config.leaf_regularization)))
+                .round() as i16;
             }
             for (score, &i) in scores.iter_mut().zip(&indices) {
                 *score += i32::from(tree.values[i]);
@@ -102,7 +107,7 @@ impl<const N: usize, const TREES: usize> Ensemble<N, TREES> {
         let mut last = 0;
         for (v, bin) in candidate.curve.iter_mut().zip(bins.iter_mut()) {
             let mid = bin.len() / 2;
-            if mid >= 10 {
+            if bin.len() >= config.min_bin_samples {
                 last = last.max(*bin.select_nth_unstable(mid).1 as i16);
             }
             *v = last;
@@ -124,7 +129,7 @@ mod tests {
                 ([0, x], if x == 0 { -200 } else { 200 })
             })
             .collect();
-        let model = Model::fit(rows);
+        let model = Model::fit(rows, &crate::TrainingConfig::test().pawns);
         let restored = Model::decode(b"TEST", &model.encode(b"TEST")).unwrap();
         assert_eq!(restored.score(&[0, 0]), -200);
         assert_eq!(restored.score(&[0, 1]), 200);

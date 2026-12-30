@@ -225,6 +225,7 @@ impl Evaluator for Pawns {
         &mut self,
         samples: &[crate::Sample],
         limit: i32,
+        config: &crate::TrainingConfig,
     ) -> anyhow::Result<crate::TrainingLoss> {
         let before = crate::total_error(self, samples, limit);
         let rows: Vec<_> = samples
@@ -237,7 +238,7 @@ impl Evaluator for Pawns {
                 )
             })
             .collect();
-        let candidate = Self(Ensemble::fit(rows));
+        let candidate = Self(Ensemble::fit(rows, &config.pawns));
         let after = crate::total_error(&candidate, samples, limit);
         if after < before {
             *self = candidate;
@@ -247,7 +248,7 @@ impl Evaluator for Pawns {
             after: before.min(after),
         })
     }
-    #[cfg(feature = "training")]
+    #[cfg(any(test, feature = "runtime-weights"))]
     crate::persistence::weight_io!();
 }
 
@@ -263,6 +264,13 @@ mod tests {
         assert_eq!((kpk_wins, race), (1, 2));
         let Side { kpk_wins, race, .. } = side(&b, true, false);
         assert_eq!((kpk_wins, race), (0, 8));
+    }
+
+    #[test]
+    fn color_reversal_preserves_pawn_features() {
+        let white = board("7k/8/8/2P5/8/5p2/8/K7");
+        let black = board("k7/8/5P2/8/2p5/8/8/7K");
+        assert_eq!(features(&white, true), features(&black, false));
     }
 
     #[test]

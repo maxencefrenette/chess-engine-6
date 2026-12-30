@@ -52,11 +52,11 @@ impl Side {
                 + usize::from(bit & minors == 0)
                 + usize::from(bit & rooks == 0)
                 + usize::from(bit & (rooks | them.moves[4]) == 0);
-            rows.push(1152 + piece(bit) * 80 + attacker * 16 + flags);
+            rows.push(ATTACKED.row(piece(bit) * 80 + attacker * 16 + flags));
         }
         for square in Bitboard(self.own & pinned) {
             let bit = 1u64 << square as u32;
-            rows.push(1632 + piece(bit) + 8 * usize::from(bit & them.twice != 0));
+            rows.push(PINNED.row(piece(bit) + 8 * usize::from(bit & them.twice != 0)));
         }
     }
 
@@ -93,41 +93,45 @@ impl Side {
             | (usize::from(bishop & safe != 0) << 1)
             | (usize::from(rook & safe != 0) << 2)
             | (usize::from(queen & safe != 0) << 3);
-        rows.push(1648 + count(checkers).min(2) + 3 * usize::from(pinned & them.own != 0));
+        rows.push(CHECKERS.row(count(checkers).min(2) + 3 * usize::from(pinned & them.own != 0)));
         if profile == Profile::Attack {
             let zone = them.moves[5];
             let expanded = zone | forward(zone, !self.white);
-            rows.push(1656 + count(zone & self.all));
-            rows.push(1672 + count(zone & !them.own & !self.all));
-            rows.push(1688 + count(expanded & self.all & !them.twice & !them.moves[0]));
-            rows.push(1704 + count(expanded & self.twice));
-            rows.push(1720 + count(king & self.pawns));
-            rows.push(1736 + count(self.diagonal | self.straight));
+            rows.push(ZONE_ATTACKS.row(count(zone & self.all)));
+            rows.push(ESCAPES.row(count(zone & !them.own & !self.all)));
+            rows.push(ZONE_PRESSURE.row(count(expanded & self.all & !them.twice & !them.moves[0])));
+            rows.push(ZONE_DOUBLE_ATTACKS.row(count(expanded & self.twice)));
+            rows.push(SHIELD.row(count(king & self.pawns)));
+            rows.push(KING_RAYS.row(count(self.diagonal | self.straight)));
             let half = orient(self.white)(0xffff_ffff_0000_0000);
-            rows.push(1768 + count(self.all & !them.all & half));
-            rows.push(1808 + count(self.twice & !them.twice & !them.moves[0] & them.all).min(31));
-            rows.push(2032 + count(safe & checks & them.own).min(7));
-            rows.push(2040 + count(safe & q & zone).min(7));
-            rows.push(2112 + count(safe & q).min(31));
+            rows.push(SPACE.row(count(self.all & !them.all & half)));
+            rows.push(
+                OVERLOADED.row(count(self.twice & !them.twice & !them.moves[0] & them.all).min(31)),
+            );
+            rows.push(CHECKING_CAPTURES.row(count(safe & checks & them.own).min(7)));
+            rows.push(QUEEN_CONTACT.row(count(safe & q & zone).min(7)));
+            rows.push(SAFE_QUEEN_MOVES.row(count(safe & q).min(31)));
         } else {
             self.ending(board, them, profile, rows);
         }
         let gap = self.material - them.material;
-        rows.push(1840 + count(self.own & board.bishops));
-        rows.push(1856 + (won as usize).min(15));
-        rows.push((1882 + gap.clamp(-10, 10)) as usize);
-        rows.push((1904 + (gap + won).clamp(-10, 10)) as usize);
-        rows.push(1916 + types);
-        rows.push(1932 + count(self.own & !self.all & !(board.pawns | board.kings)));
-        rows.push(1948 + count(safe & checks).min(15));
-        rows.push(1964 + count(self.pawns & !self.all));
-        rows.push(1980 + count(self.pawns));
-        rows.push(1996 + count(self.own | them.own));
-        rows.push(2048 + count(safe & (n | b)).min(31));
-        rows.push(2080 + count(safe & r).min(31));
+        rows.push(BISHOPS.row(count(self.own & board.bishops)));
+        rows.push(CAPTURE_GAIN.row((won as usize).min(15)));
+        rows.push(MATERIAL_GAP.row((10 + gap.clamp(-10, 10)) as usize));
+        rows.push(GAP_AFTER_CAPTURE.row((10 + (gap + won).clamp(-10, 10)) as usize));
+        rows.push(CHECK_TYPES.row(types));
+        rows.push(UNDEFENDED.row(count(self.own & !self.all & !(board.pawns | board.kings))));
+        rows.push(SAFE_CHECKS.row(count(safe & checks).min(15)));
+        rows.push(LOOSE_PAWNS.row(count(self.pawns & !self.all)));
+        rows.push(PAWN_COUNT.row(count(self.pawns)));
+        rows.push(PIECE_COUNT.row(count(self.own | them.own)));
+        rows.push(SAFE_MINOR_MOVES.row(count(safe & (n | b)).min(31)));
+        rows.push(SAFE_ROOK_MOVES.row(count(safe & r).min(31)));
         let free = forward(self.pawns, self.white) & !(self.own | them.own | them.all);
-        rows.push(2144 + count(pawn_attacks(free, self.white) & them.own & !board.pawns).min(7));
-        rows.push(2152 + count(p & them.pawns).min(7));
+        rows.push(
+            PAWN_FORKS.row(count(pawn_attacks(free, self.white) & them.own & !board.pawns).min(7)),
+        );
+        rows.push(PAWN_CONTACT.row(count(p & them.pawns).min(7)));
         won
     }
 

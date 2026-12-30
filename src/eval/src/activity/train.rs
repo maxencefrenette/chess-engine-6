@@ -8,7 +8,12 @@ use anyhow::Result;
 use bytemuck::{Pod, Zeroable};
 
 impl Activity {
-    pub(super) fn fit(&mut self, samples: &[Sample], limit: i32) -> Result<TrainingLoss> {
+    pub(super) fn fit(
+        &mut self,
+        samples: &[Sample],
+        limit: i32,
+        config: &crate::training::ActivityConfig,
+    ) -> Result<TrainingLoss> {
         if samples.is_empty() {
             return Ok(TrainingLoss {
                 before: 0,
@@ -23,12 +28,12 @@ impl Activity {
             });
         }
         let cold = self.output.iter().all(|&x| x == 0.0);
-        let mut rng = Random(624);
+        let mut rng = Random(config.seed);
         let mut network = Network::from_model(self);
         if cold {
             network.initialize(&mut rng);
         }
-        frame::optimize(&mut network, &data, limit, cold, &mut rng)?;
+        frame::optimize(&mut network, &data, limit, cold, &mut rng, config)?;
         let candidate = network.quantize(self.profile);
         let after = total_error(&candidate, samples, limit);
         if after < before {
@@ -272,13 +277,17 @@ mod tests {
             50,
         )];
         let before = total_error(&model, &samples, 300);
-        let loss = model.train(&samples, 300).unwrap();
+        let loss = model
+            .train(&samples, 300, &crate::TrainingConfig::test())
+            .unwrap();
         assert_eq!(loss.before, before);
         assert_eq!(loss.after, total_error(&model, &samples, 300));
         assert!(loss.after < loss.before);
         let before = model.encode();
         samples[0].search_cp = crate::sample::to_cp(model.eval(&samples[0].board, false), 300.);
-        let loss = model.train(&samples, 300).unwrap();
+        let loss = model
+            .train(&samples, 300, &crate::TrainingConfig::test())
+            .unwrap();
         assert_eq!(
             loss,
             TrainingLoss {

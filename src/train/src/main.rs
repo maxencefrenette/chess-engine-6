@@ -1,6 +1,9 @@
 use anyhow::{Context, Result, ensure};
-use chess_dataset::{Config, Mae, Split, Targets, Task, directory_arg};
-use chess_eval::{EvalState, Evaluator, EvaluatorId, Sample, TrainingLoss, total_error};
+use chess_dataset::{Config, Mae, Split, Targets, Task};
+use chess_eval::{
+    EvalState, Evaluator, EvaluatorId, Sample, TrainingConfig, TrainingLoss, total_error,
+};
+use clap::Parser;
 use rayon::prelude::*;
 use std::{collections::HashMap, path::Path};
 
@@ -17,7 +20,13 @@ struct Fit {
 }
 
 impl Samples {
-    fn fit(&self, path: &Path, model: &mut dyn Evaluator, limit: i32) -> Result<Fit> {
+    fn fit(
+        &self,
+        path: &Path,
+        model: &mut dyn Evaluator,
+        limit: i32,
+        config: &TrainingConfig,
+    ) -> Result<Fit> {
         let initialize = !path.try_exists()?;
         if !initialize {
             model.load(path)?;
@@ -29,7 +38,7 @@ impl Samples {
                 after: 0,
             }
         } else {
-            model.train(&self.training, limit)?
+            model.train(&self.training, limit, config)?
         };
         let after = if training.after < training.before {
             total_error(model, &self.validation, limit)
@@ -44,11 +53,30 @@ impl Samples {
     }
 }
 
+#[derive(Parser)]
+#[command(about = "Fit evaluator weights without overwriting existing files")]
+struct Args {
+    /// Output directory for new files.
+    #[arg(long, default_value = "weights", value_name = "DIR")]
+    weights: std::path::PathBuf,
+    /// Require starting weights from this directory. Defaults to weights/ when available.
+    #[arg(long, value_name = "DIR")]
+    from: Option<std::path::PathBuf>,
+    /// Print available evaluator names and exit.
+    #[arg(long, conflicts_with = "evaluators")]
+    list: bool,
+    /// Evaluator, family or phase names. Omit to select all.
+    evaluators: Vec<String>,
+}
+
 fn main() -> Result<()> {
-    let mut args: Vec<_> = std::env::args().skip(1).collect();
-    let output = directory_arg(&mut args, "--weights")?.unwrap_or_else(|| "weights".into());
-    let source = directory_arg(&mut args, "--from")?;
-    let Some(targets) = Targets::from_args(Task::Train, args.into_iter())? else {
+    let Args {
+        weights: output,
+        from: source,
+        list,
+        evaluators,
+    } = Args::parse();
+    let Some(targets) = Targets::select(Task::Train, evaluators, list)? else {
         return Ok(());
     };
     // Check the entire selection before scanning Parquet. The final save also
@@ -68,7 +96,8 @@ fn main() -> Result<()> {
     let source = source.as_deref().unwrap_or(Path::new("weights"));
     let config = Config::load()?;
     let limit = config.mae.limit_cp;
-    let mut state = EvalState::for_training();
+    let settings = TrainingConfig::load(Path::new("config/train.toml"))?;
+    let mut state = EvalState::empty();
     let mut buckets = HashMap::<EvaluatorId, Samples>::new();
     let mut training = Mae::default();
     let mut validation = Mae::default();
@@ -94,7 +123,7 @@ fn main() -> Result<()> {
         .collect();
     let results: Vec<_> = jobs
         .par_iter_mut()
-        .map(|(id, model, samples)| samples.fit(&id.weight_path(source), *model, limit))
+        .map(|(id, model, samples)| samples.fit(&id.weight_path(source), *model, limit, &settings))
         .collect::<Result<_>>()?;
     for ((id, evaluator, samples), fit) in jobs.into_iter().zip(results) {
         validation.add(
@@ -131,4 +160,21 @@ fn main() -> Result<()> {
     training.report("Training");
     validation.report("Validation");
     Ok(())
+}
+
+#[test]
+fn directory_flags_require_unique_values() {
+    for args in [
+        "--weights",
+        "--weights --from old",
+        "--weights one --weights two",
+        "--from",
+    ] {
+        assert!(
+            Args::try_parse_from(std::iter::once("train").chain(args.split_whitespace())).is_err()
+        );
+    }
+    let args = Args::try_parse_from(["train", "endgame", "--weights", "results/run-1"]).unwrap();
+    assert_eq!(args.evaluators, ["endgame"]);
+    assert_eq!(args.weights, Path::new("results/run-1"));
 }

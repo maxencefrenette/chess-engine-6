@@ -53,6 +53,7 @@ pub(super) fn optimize(
     limit: i32,
     cold: bool,
     rng: &mut Random,
+    config: &crate::training::ActivityConfig,
 ) -> Result<()> {
     let lists = data.column("indices")?.list()?;
     let values = lists.get_inner();
@@ -63,10 +64,15 @@ pub(super) fn optimize(
     let scale = data.column("scale")?.f32()?.cont_slice()?;
     let target = data.column("target")?.f32()?.cont_slice()?;
     let mut order: Vec<_> = (0..data.height()).collect();
-    let batch_size = (order.len() / 8).clamp(128, 8192);
+    let batch_size =
+        (order.len() / config.batches_per_epoch).clamp(config.min_batch, config.max_batch);
     let mut optimizer = Adam::new(net.table.len());
     let mut gradient = Network::zero(net.table.len());
-    let (epochs, rate) = if cold { (16, 0.002) } else { (2, 0.00012) };
+    let (epochs, rate) = if cold {
+        (config.cold_epochs, config.cold_rate)
+    } else {
+        (config.warm_epochs, config.warm_rate)
+    };
     for epoch in 0..epochs {
         rng.shuffle(&mut order);
         let lr = rate * (2.0 * (1.0 - epoch as f32 / epochs as f32)).min(1.0);

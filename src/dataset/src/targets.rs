@@ -2,22 +2,6 @@ use anyhow::{Result, ensure};
 use chess_eval::EvaluatorId;
 use polars::prelude::{Expr, col, lit};
 
-/// Extract a directory option before resolving positional evaluator names.
-pub fn directory_arg(args: &mut Vec<String>, flag: &str) -> Result<Option<std::path::PathBuf>> {
-    let Some(i) = args.iter().position(|arg| arg == flag) else {
-        return Ok(None);
-    };
-    args.remove(i);
-    ensure!(
-        args.get(i)
-            .is_some_and(|arg| !arg.is_empty() && !arg.starts_with('-')),
-        "{flag} requires a directory"
-    );
-    let dir = args.remove(i);
-    ensure!(!args.iter().any(|arg| arg == flag), "duplicate {flag}");
-    Ok(Some(dir.into()))
-}
-
 pub enum Task {
     Train,
     Benchmark,
@@ -27,19 +11,19 @@ pub enum Task {
 pub struct Targets(Vec<EvaluatorId>);
 
 impl Targets {
-    pub fn from_args(task: Task, args: impl Iterator<Item = String>) -> Result<Option<Self>> {
+    pub fn select(task: Task, names: Vec<String>, list: bool) -> Result<Option<Self>> {
         let mut available: Vec<_> = EvaluatorId::trainable().collect();
         if matches!(task, Task::Benchmark) {
             available.extend(EvaluatorId::FIXED);
         }
-        let mut selected = Vec::new();
-        for name in args {
-            if matches!(name.as_str(), "--list" | "--help" | "-h") {
-                for id in available {
-                    println!("{}", id.name());
-                }
-                return Ok(None);
+        if list {
+            for id in available {
+                println!("{}", id.name());
             }
+            return Ok(None);
+        }
+        let mut selected = Vec::new();
+        for name in names {
             for id in Self::resolve(&name, &available)? {
                 if !selected.contains(&id) {
                     selected.push(id);
@@ -131,26 +115,6 @@ mod tests {
         QueenlessId::*,
     };
     use polars::prelude::*;
-
-    #[test]
-    fn directory_flags_leave_evaluator_names_and_reject_ambiguous_paths() {
-        let mut args = ["endgame", "--weights", "results/run-1"]
-            .map(String::from)
-            .to_vec();
-        assert_eq!(
-            directory_arg(&mut args, "--weights").unwrap(),
-            Some("results/run-1".into())
-        );
-        assert_eq!(args, ["endgame"]);
-        for options in [
-            "--weights",
-            "--weights --from old",
-            "--weights one --weights two",
-        ] {
-            let mut args = options.split_whitespace().map(String::from).collect();
-            assert!(directory_arg(&mut args, "--weights").is_err());
-        }
-    }
 
     #[test]
     fn phases_select_only_their_own_weight_files() {
