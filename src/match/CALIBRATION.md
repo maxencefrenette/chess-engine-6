@@ -39,21 +39,22 @@ noise, and the latency cost depends on CPU and time control.
 ## Recalibrating
 
 ```sh
-mise run match-noise       # 0, 80, 160, 225 Stockfish internal units
+mise run match-study       # control and 14 noise conditions
 mise run match-latency     # 0, 800, 2000 ns
 ```
 
-Each command plays the same opening pairs at every level, reports Elo against
-full-strength Stockfish 19 and fits a slope against its zero level. Set `PAIRS`
-(default 100) and `PAIR_OFFSET` (default 0) to choose a slice of the book.
-Each engine uses 16 MiB of hash.
+Each command plays the same opening pairs at every level against full-strength
+Stockfish 19. Set `PAIRS` and `PAIR_OFFSET` to choose a slice of the book.
+Each engine uses 16 MiB of hash. A temporary copy of the evaluator binary
+keeps it fixed during the sweep. The measurements, engine hashes, opening
+lists and PGNs remain in `results/match/`.
 
 Set clocks in `config/eval.toml`.
 
 | Mise task | Time control |
 | --- | --- |
 | `match` | `stockfish.time_control` |
-| `match-noise`, `match-study` | `experiments.noise.time_control` |
+| `match-study` | `experiments.noise.time_control` |
 | `match-latency` | `experiments.latency.time_control` |
 
 All three default to `"3+0.03"` (seconds per game plus seconds per move).
@@ -61,23 +62,16 @@ Use `"3"` for no increment. The separate trace capture task uses
 `capture.movetime_ms` per search, defaulting to 220 ms. Saved matches and
 charts retain the clock recorded when the games were played.
 
-Explicit levels replace the defaults. To share one control between sweeps,
-run `mise run match-noise` followed by `mise run match-latency 800 2000`.
-Pass the six printed match directories to `mise run match-fit`. You can pool
-more slices by including all their directories in the same command. Use the
-same binaries, time control and opening set for every level.
+Pass explicit delays to replace the defaults, for example
+`mise run match-latency -- 0 500 1000`. Include zero for the control.
+To refit or pool latency runs, pass their directories to `mise run match-fit`.
+Use the same binaries, time control and opening set for every level.
 
-Noise is a uniform offset in the requested ±range, fixed per position and
-side to move. The noise command measures the actual WDL cross-entropy change on the Parquet
-validation split. The latency command times the busy wait including clock
-overhead. Both save measurements and PGNs under `results/match/`.
-
-The fit converts each level's mean score to Elo and subtracts the control's
-Elo. It fits each slope through zero, estimating standard errors by leaving
-out one opening at a time across all levels and both colors. Use the delay slope for
-`calibration.elo_per_eval_ns`. The uniform noise slope is a diagnostic.
-Use the multi-condition Theil–Sen slope from `mise run match-charts` for
-`calibration.elo_per_wdl_nat`.
+The latency fit uses the measured delay, including clock overhead. It fits
+the Elo change from the control through zero and estimates standard errors
+by leaving out one opening at a time across all levels and both colors.
+Use this slope for `calibration.elo_per_eval_ns`. Use the WDL Theil–Sen
+slope from `mise run match-charts` for `calibration.elo_per_wdl_nat`.
 
 ## Which test metric predicts Elo?
 

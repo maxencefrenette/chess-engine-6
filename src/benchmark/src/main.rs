@@ -11,6 +11,13 @@ const BASELINE: &str = "results/benchmark/baseline.toml";
 
 #[derive(Serialize, Deserialize)]
 struct Baseline {
+    #[serde(flatten)]
+    score: Score,
+    provenance: Provenance,
+}
+
+#[derive(Serialize, Deserialize)]
+struct Score {
     parquet: PathBuf,
     train_positions: usize,
     test_positions: usize,
@@ -19,7 +26,6 @@ struct Baseline {
     validation_positions: usize,
     wdl_nats: f64,
     eval_ns: f64,
-    provenance: Option<Provenance>, // Older baselines only stored metrics.
 }
 
 #[derive(Serialize, Deserialize)]
@@ -55,7 +61,7 @@ impl Provenance {
     }
 }
 
-impl Baseline {
+impl Score {
     fn changes(&self, old: &Self) -> Result<(f64, f64)> {
         ensure!(
             self.parquet == old.parquet
@@ -368,7 +374,7 @@ fn main() -> Result<()> {
         return Ok(());
     };
     let timed = if trace { &positions } else { &timing.boards };
-    let current = Baseline {
+    let current = Score {
         parquet: config.dataset.parquet,
         train_positions: config.dataset.train_positions,
         limit_cp: limit,
@@ -376,7 +382,6 @@ fn main() -> Result<()> {
         trace_blake3,
         validation_positions,
         wdl_nats,
-        provenance,
         eval_ns: measure(&state, timed, trace, fast),
     };
     if breakdown {
@@ -388,39 +393,44 @@ fn main() -> Result<()> {
         )?;
     }
     if full && !fast {
-        report_baseline(current, save)?;
+        report_baseline(current, provenance)?;
     }
     Ok(())
 }
 
-fn report_baseline(current: Baseline, save: bool) -> Result<()> {
-    if save {
+fn report_baseline(current: Score, provenance: Option<Provenance>) -> Result<()> {
+    if let Some(provenance) = provenance {
         fs::create_dir_all("results/benchmark")?;
-        fs::write(BASELINE, toml::to_string(&current)?)?;
+        fs::write(
+            BASELINE,
+            toml::to_string(&Baseline {
+                score: current,
+                provenance,
+            })?,
+        )?;
         println!("Saved {BASELINE}");
     } else if fs::exists(BASELINE)? {
-        let Ok(old) = toml::from_str(&fs::read_to_string(BASELINE)?) else {
+        let Ok(old) = toml::from_str::<Baseline>(&fs::read_to_string(BASELINE)?) else {
             println!(
                 "Skipping Elo estimate: incompatible baseline, use --save-baseline to refresh"
             );
             return Ok(());
         };
-        let (nats, ns) = match current.changes(&old) {
+        let (nats, ns) = match current.changes(&old.score) {
             Ok(delta) => delta,
             Err(reason) => {
                 println!("Skipping Elo estimate: {reason}");
                 return Ok(());
             }
         };
-        if let Some(p) = old.provenance {
-            println!(
-                "Baseline: {} at {}, {} ({})",
-                p.commit.as_deref().unwrap_or("unknown commit"),
-                p.created_utc,
-                p.weights.display(),
-                p.weights_blake3
-            );
-        }
+        let p = old.provenance;
+        println!(
+            "Baseline: {} at {}, {} ({})",
+            p.commit.as_deref().unwrap_or("unknown commit"),
+            p.created_utc,
+            p.weights.display(),
+            p.weights_blake3
+        );
         println!("Change vs baseline: {nats:+.7} nats, {ns:+.1} ns/eval");
         Calibration::load()?.report(nats, ns)?;
     }
@@ -477,7 +487,7 @@ mod tests {
 
     #[test]
     fn compare_matching_samples_new_minus_old() {
-        let old = Baseline {
+        let old = Score {
             parquet: "data/positions".into(),
             train_positions: 100,
             test_positions: 0,
@@ -486,9 +496,10 @@ mod tests {
             validation_positions: 42,
             wdl_nats: 0.75,
             eval_ns: 800.,
-            provenance: None,
         };
-        let mut new: Baseline = toml::from_str(&toml::to_string(&old).unwrap()).unwrap();
+        let stored = toml::to_string(&old).unwrap();
+        assert!(toml::from_str::<Baseline>(&stored).is_err());
+        let mut new: Score = toml::from_str(&stored).unwrap();
         new.wdl_nats -= 0.125;
         new.eval_ns += 100.;
         assert_eq!(new.changes(&old).unwrap(), (-0.125, 100.));

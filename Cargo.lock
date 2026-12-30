@@ -484,6 +484,7 @@ dependencies = [
  "chess-eval",
  "fastrand",
  "serde",
+ "tempfile",
  "toml",
  "zip",
 ]

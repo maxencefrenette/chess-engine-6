@@ -9,6 +9,7 @@ use std::{
 
 pub fn play(
     dir: &Path,
+    engine: &Path,
     baseline: &Path,
     clock: &str,
     cpus: &[String],
@@ -27,7 +28,9 @@ pub fn play(
         .env("CHESS_EVAL_NOISE", noise.to_string())
         .env("CHESS_EVAL_DELAY_NS", delay.to_string())
         .current_dir(dir)
-        .args(["-engine", "cmd=./Rust", "name=Rust"])
+        .arg("-engine")
+        .arg(format!("cmd={}", engine.display()))
+        .arg("name=Rust")
         .arg("-engine")
         .arg(format!("cmd={}", baseline.display()))
         .arg(format!("name={OPPONENT}"))

@@ -2,7 +2,7 @@ use anyhow::{Context, Result, ensure};
 
 #[derive(serde::Deserialize, serde::Serialize)]
 pub struct Run {
-    pub kind: Option<String>,
+    pub kind: String,
     pub noise: u32,
     pub delay_ns: u32,
     pub offset: usize,
@@ -66,18 +66,11 @@ impl Experiment {
             !matches!(kind, "compress" | "expand") || noise < 100,
             "expected a percentage below 100"
         );
-        Ok(match Self::new(noise, delay_ns)? {
-            Self::Noise(_, n) => Self::Noise(kind, n),
-            other => other,
-        })
-    }
-
-    pub fn new(noise: u32, delay_ns: u32) -> Result<Self> {
         ensure!(noise <= 3000, "noise amplitude exceeds 3000 engine units");
         ensure!(delay_ns <= 100_000, "delay exceeds 100000 ns");
         Ok(match (noise, delay_ns) {
             (0, 0) => Self::Control,
-            (n, 0) => Self::Noise("uniform", n),
+            (n, 0) => Self::Noise(kind, n),
             (0, n) => Self::Latency(n),
             _ => anyhow::bail!("vary only one input per match"),
         })
@@ -94,13 +87,9 @@ impl Experiment {
             }
             return Ok(runs);
         }
-        let defaults: &[u32] = match command {
-            "noise" => &[0, 80, 160, 225],
-            "latency" => &[0, 800, 2000],
-            _ => anyhow::bail!("expected noise or latency"),
-        };
+        ensure!(command == "latency", "expected latency or study");
         let levels = if args.is_empty() {
-            defaults.to_vec()
+            vec![0, 800, 2000]
         } else {
             args.iter()
                 .map(|s| s.parse::<u32>().context("expected a nonnegative integer"))
@@ -108,10 +97,7 @@ impl Experiment {
         };
         levels
             .into_iter()
-            .map(|n| match command {
-                "noise" => Self::new(n, 0),
-                _ => Self::new(0, n),
-            })
+            .map(|n| Self::named("uniform", 0, n))
             .collect()
     }
 
@@ -129,11 +115,15 @@ mod tests {
     use super::Experiment::{self, *};
 
     #[test]
-    fn study_measurements_round_trip_and_old_runs_still_parse() {
-        let legacy = "noise = 0\ndelay_ns = 0\noffset = 0\npairs = 24\n";
-        let old: super::Run = toml::from_str(legacy).unwrap();
-        assert!(old.measurement.sample.is_none());
-        let mut run = old;
+    fn study_measurements_round_trip() {
+        let mut run = super::Run {
+            kind: "rare".into(),
+            noise: 500,
+            delay_ns: 0,
+            offset: 0,
+            pairs: 24,
+            measurement: Default::default(),
+        };
         run.measurement.sample = Some(super::TestSample {
             test_positions: 100,
             test_blake3: "digest".into(),
@@ -148,16 +138,7 @@ mod tests {
     }
 
     #[test]
-    fn both_sweeps_share_one_control() {
-        assert_eq!(
-            Experiment::levels("noise", &[]).unwrap(),
-            [
-                Control,
-                Noise("uniform", 80),
-                Noise("uniform", 160),
-                Noise("uniform", 225)
-            ]
-        );
+    fn latency_levels() {
         assert_eq!(
             Experiment::levels("latency", &[]).unwrap(),
             [Control, Latency(800), Latency(2000)]
@@ -166,8 +147,8 @@ mod tests {
             Experiment::levels("latency", &["0".into(), "400".into()]).unwrap(),
             [Control, Latency(400)]
         );
-        assert!(Experiment::new(1, 1).is_err());
-        assert!(Experiment::levels("noise", &["-1".into()]).is_err());
+        assert!(Experiment::named("uniform", 1, 1).is_err());
+        assert!(Experiment::levels("latency", &["-1".into()]).is_err());
         assert!(Experiment::levels("latency", &["200000".into()]).is_err());
     }
 }

@@ -87,12 +87,11 @@ mod tests {
     }
 
     #[test]
-    fn standalone_checkpoint_accepts_legacy_bytes_and_checks_integrity() {
+    fn standalone_checkpoint_checks_integrity() {
         let dir = tempfile::tempdir().unwrap();
         let path = dir.path().join("rook.bin");
         let mut model = RookMinor::default();
         let raw = model.encode();
-        model.load_bytes(&raw).unwrap();
         model.save(&path).unwrap();
         let mut packed = fs::read(path).unwrap();
         model.load_bytes(&packed).unwrap();

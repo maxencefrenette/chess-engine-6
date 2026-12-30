@@ -594,7 +594,7 @@ fn every_id_loads_its_registered_weights() {
         let stored = std::fs::read(path).unwrap();
         assert_eq!(
             bytes,
-            crate::packed::unpack(&stored).unwrap().as_ref(),
+            crate::packed::unpack(&stored).unwrap().as_slice(),
             "{}",
             id.name()
         );

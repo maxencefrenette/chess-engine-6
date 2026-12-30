@@ -30,10 +30,3 @@ elo_per_wdl_nat = -358.012052
 
 # Stockfish 19 at UCI_Elo 3000, 3+0.03, Ryzen 7 3800X.
 elo_per_eval_ns = -0.05362
-elo_per_eval_ns_se = 0.01238
-opening_pairs = 162
-control_elo_vs_stockfish = -8.58
-latency = [
-    { requested_ns = 800, extra_ns = 863.0, elo_vs_stockfish = -69.54 },
-    { requested_ns = 2000, extra_ns = 2065.9, elo_vs_stockfish = -113.22 },
-]

@@ -18,8 +18,7 @@ fn mean(scores: &[f64], omit: Option<usize>) -> f64 {
     }
 }
 
-// Fit the change in Elo through the origin. Only one input varies per
-// match, so the two columns of the linear fit can be solved separately.
+// Fit the change in Elo against measured delay through the origin.
 fn slope(control: &[f64], arms: &[Arm], omit: Option<usize>) -> f64 {
     let base = elo(mean(control, omit));
     let mut xy = 0.;

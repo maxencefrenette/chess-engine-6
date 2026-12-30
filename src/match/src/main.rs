@@ -51,7 +51,6 @@ impl Evals {
         let noise = &self.experiments.noise;
         match command {
             "study" => (&noise.time_control, noise.opening_pairs),
-            "noise" => (&noise.time_control, 100),
             "latency" => (&self.experiments.latency.time_control, 100),
             _ => (&self.stockfish.time_control, 100),
         }
@@ -95,7 +94,6 @@ fn each_command_uses_its_configured_clock_even_for_control_games() {
     let config: Evals = toml::from_str(config).unwrap();
     for (command, clock, pairs) in [
         ("match", "1+0.01", 100),
-        ("noise", "2+0.02", 100),
         ("study", "2+0.02", 45),
         ("latency", "3+0.03", 100),
     ] {
@@ -167,7 +165,7 @@ fn main() -> Result<()> {
         [name, changes @ ..] if name == "estimate" => return estimate(changes),
         [name, dirs @ ..] if name == "charts" => return study::report(dirs),
         [name, dirs @ ..] if name == "fit" => return fit::report(dirs),
-        [name, values @ ..] if matches!(name.as_str(), "noise" | "latency" | "study") => {
+        [name, values @ ..] if matches!(name.as_str(), "latency" | "study") => {
             ensure!(
                 cfg!(feature = "calibration"),
                 "run mise run match-{name} or enable the calibration feature"
@@ -179,7 +177,7 @@ fn main() -> Result<()> {
         }
         [] => vec![None],
         _ => anyhow::bail!(
-            "usage: chess-match [history | metrics | study | charts [match directories ...] | noise [units ...] | latency [ns ...] | fit <match directories ...> | estimate [delta_wdl_nats delta_ns]]"
+            "usage: chess-match [history | metrics | study | charts [match directories ...] | latency [ns ...] | fit <latency directories ...> | estimate [delta_wdl_nats delta_ns]]"
         ),
     };
     play(experiments, args.first().map_or("match", String::as_str))
@@ -231,7 +229,9 @@ fn play(experiments: Vec<Option<Experiment>>, command: &str) -> Result<()> {
     let baseline = stockfish_path()?;
     let fens = openings(pairs, offset)?;
     let mut dirs = Vec::new();
-    let mut snapshot = None;
+    let snapshot = tempfile::tempdir_in("build")?;
+    let engine_path = snapshot.path().canonicalize()?.join("Rust");
+    fs::copy(engine, &engine_path)?;
     let compare = experiments.len() > 1 && experiments.contains(&Some(Experiment::Control));
     #[cfg(feature = "calibration")]
     let measurements = measure::inputs(&experiments)?;
@@ -244,16 +244,15 @@ fn play(experiments: Vec<Option<Experiment>>, command: &str) -> Result<()> {
             &fens,
             &cpus,
             &clock,
-            snapshot.as_deref().unwrap_or(Path::new(engine)),
+            &engine_path,
             offset,
             experiment,
         )?;
-        snapshot.get_or_insert_with(|| dir.join("Rust"));
         #[cfg(feature = "calibration")]
         if let Some(trial) = experiment {
             let (noise, delay_ns) = trial.values();
             let run = experiment::Run {
-                kind: Some(trial.kind().into()),
+                kind: trial.kind().into(),
                 noise,
                 delay_ns,
                 offset,
@@ -262,7 +261,15 @@ fn play(experiments: Vec<Option<Experiment>>, command: &str) -> Result<()> {
             };
             fs::write(dir.join("experiment.toml"), toml::to_string(&run)?)?;
         }
-        let summary = fastchess::play(&dir, &baseline, &clock, &cpus, pairs, experiment)?;
+        let summary = fastchess::play(
+            &dir,
+            &engine_path,
+            &baseline,
+            &clock,
+            &cpus,
+            pairs,
+            experiment,
+        )?;
         results::verify(&fs::read_to_string(dir.join("games.pgn"))?, &fens, &clock)?;
         fs::write(dir.join("summary.txt"), summary)?;
         println!("Verified {pairs} pairs in {}", dir.display());
@@ -299,17 +306,11 @@ fn prepare(
     let pairs = fens.len();
     println!("Match files: {}", dir.display());
     fs::write(dir.join("openings.epd"), fens.join("\n") + "\n")?;
-    // All levels of a sweep use the same large, immutable experiment binary.
-    if engine.starts_with(RESULTS) {
-        fs::hard_link(engine, dir.join("Rust"))?;
-    } else {
-        fs::copy(engine, dir.join("Rust"))?;
-    }
     let version = output(Command::new("fastchess").arg("-version"))?;
     let hashes = output(
         Command::new("sha256sum")
             .current_dir(&dir)
-            .arg("Rust")
+            .arg(engine)
             .arg(baseline)
             .arg("openings.epd"),
     )?;

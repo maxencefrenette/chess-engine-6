@@ -76,11 +76,6 @@ run = [
   "git submodule update --init --checkout -- vendor/books",
 ]
 
-[tasks.match-noise]
-description = "Measure Elo vs WDL cross-entropy with uniform evaluation noise [amplitudes in engine units]"
-depends = ["build-experiment"]
-run = "cargo run --quiet --release --locked -p chess-match --features calibration -- noise"
-
 [tasks.match-study]
 description = "Compare test metrics with Elo across seven noise types and regenerate charts"
 depends = ["build-experiment"]
@@ -100,7 +95,7 @@ depends = ["build-experiment"]
 run = "cargo run --quiet --release --locked -p chess-match --features calibration -- latency"
 
 [tasks.match-fit]
-description = "Fit Elo slopes from matching experiment directories"
+description = "Fit the latency slope from matching latency directories"
 run = "cargo run --quiet --locked -p chess-match -- fit"
 
 [tasks.match-estimate]
