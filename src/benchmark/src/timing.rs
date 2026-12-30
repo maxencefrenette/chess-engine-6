@@ -31,6 +31,17 @@ pub struct Timing {
     pub max: f64,
 }
 
+impl Timing {
+    pub fn scaled(self, share: f64) -> Self {
+        Self {
+            median: self.median * share,
+            mad: self.mad * share,
+            min: self.min * share,
+            max: self.max * share,
+        }
+    }
+}
+
 fn median(times: &mut [f64]) -> f64 {
     times.sort_by(f64::total_cmp);
     (times[times.len() / 2] + times[(times.len() - 1) / 2]) / 2.
@@ -60,10 +71,14 @@ pub fn latency(state: &EvalState, positions: &Positions, fast: bool) -> Timing {
 
 pub fn worker() -> Result<()> {
     let weights = std::env::args_os().nth(2).context("missing weights")?;
-    let expected = std::env::args().nth(3);
+    let expected = std::env::args().nth(3).filter(|s| !s.is_empty());
+    let selected: std::collections::BTreeSet<_> = std::env::args().skip(4).collect();
     let mut state = EvalState::empty();
     let mut files = std::collections::BTreeMap::new();
-    for (id, model) in state.instances() {
+    for (id, model) in state
+        .instances()
+        .filter(|(id, _)| selected.is_empty() || selected.contains(id.name()))
+    {
         let bytes = std::fs::read(super::weight_path(id, weights.as_ref())?)?;
         if expected.is_some() {
             files.insert(id.name(), blake3::hash(&bytes));
@@ -83,6 +98,13 @@ pub fn worker() -> Result<()> {
     input.read_exact(&mut data)?;
     let positions: Vec<_> = chess_benchmark::records(&data)?.collect();
     drop(data);
+    ensure!(
+        selected.is_empty()
+            || positions
+                .iter()
+                .all(|(board, _)| selected.contains(board.evaluator_id().name())),
+        "routing changed, run a full comparison"
+    );
     let mut out = std::io::stdout().lock();
     while input.read(&mut [0])? != 0 {
         out.write_all(&pass(&state, &positions).to_le_bytes())?;
@@ -135,6 +157,7 @@ pub fn paired(
     weights: &std::path::Path,
     positions: &Positions,
     baseline: &super::Provenance,
+    selected: &super::selection::Models,
 ) -> Result<Timing> {
     let exe = std::path::Path::new(super::REPLAY).join("benchmark");
     ensure!(
@@ -144,13 +167,16 @@ pub fn paired(
     let mut reference = Worker::start(
         Command::new(exe.canonicalize()?)
             .current_dir(super::REPLAY)
-            .args(["--timing-worker-v1", "weights", &baseline.weights_blake3]),
+            .args(["--timing-worker-v1", "weights", &baseline.weights_blake3])
+            .args(selected.keys()),
         positions,
     )?;
     let mut candidate = Worker::start(
         Command::new(std::env::current_exe()?)
             .arg("--timing-worker-v1")
-            .arg(weights),
+            .arg(weights)
+            .arg("")
+            .args(selected.keys()),
         positions,
     )?;
     #[cfg(target_os = "linux")]

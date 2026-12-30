@@ -1,4 +1,5 @@
 mod cost;
+mod selection;
 mod timing;
 use anyhow::{Context, Result, ensure};
 use chess_dataset::{Config, Targets, Task};
@@ -23,6 +24,7 @@ struct Baseline {
     #[serde(flatten)]
     score: Score,
     provenance: Provenance,
+    models: selection::Models,
 }
 
 #[derive(Serialize, Deserialize)]
@@ -109,6 +111,7 @@ fn aggregate(data: DataFrame, keys: &[&str]) -> PolarsResult<DataFrame> {
 struct TimingPositions {
     boards: Vec<(EvalBoard, bool)>,
     indices: Vec<Vec<usize>>,
+    hashes: Vec<blake3::Hasher>,
 }
 
 fn score(
@@ -119,6 +122,7 @@ fn score(
     breakdown: bool,
 ) -> Result<(DataFrame, TimingPositions)> {
     let models: Vec<_> = EvaluatorId::all().map(|id| state.evaluator(id)).collect();
+    let mut hashes = vec![blake3::Hasher::new(); models.len()];
     let mut boards = Vec::new();
     let mut indices = vec![Vec::new(); models.len()];
     let mut totals = DataFrame::empty();
@@ -132,6 +136,12 @@ fn score(
                 .zip(samples(&batch)?)
                 .map(|((id, valid), sample)| {
                     let i = id as usize;
+                    if valid {
+                        hashes[i]
+                            .update(bytemuck::bytes_of(&sample.board))
+                            .update(&[sample.white_to_move as u8])
+                            .update(&sample.search_cp.to_le_bytes());
+                    }
                     if valid && (!trace || breakdown) {
                         if breakdown {
                             indices[i].push(boards.len());
@@ -147,7 +157,14 @@ fn score(
         totals.vstack_mut_owned(aggregate(data, &["validation", "evaluator"])?)?;
         Ok(())
     })?;
-    Ok((totals, TimingPositions { boards, indices }))
+    Ok((
+        totals,
+        TimingPositions {
+            boards,
+            indices,
+            hashes,
+        },
+    ))
 }
 
 fn report(summary: &DataFrame, validation: bool) -> Result<Option<(usize, f64)>> {
@@ -252,6 +269,9 @@ struct Args {
     /// Show error contributions and latency per evaluator.
     #[arg(long)]
     breakdown: bool,
+    /// Select checkpoints that differ from the saved baseline. For code edits, name evaluators.
+    #[arg(long,conflicts_with_all=["evaluators","list","save_baseline"])]
+    changed: bool,
     /// Replace the local baseline using all evaluators.
     #[arg(long, conflicts_with_all = ["evaluators", "list"])]
     save_baseline: bool,
@@ -267,6 +287,7 @@ struct Models {
     sizes: Vec<usize>,
     training: Option<Training>,
     provenance: Option<Provenance>,
+    files: BTreeMap<&'static str, blake3::Hash>,
 }
 
 fn weight_path(id: EvaluatorId, weights: &Path) -> Result<PathBuf> {
@@ -318,7 +339,11 @@ fn load_models(targets: &Targets, weights: &Path, snapshot: Option<&Path>) -> Re
         let exe = dir.join("benchmark");
         fs::copy(std::env::current_exe()?, &exe)?;
         let digest = blake3::hash(&fs::read(&exe)?).to_hex().to_string();
-        Some(Provenance::capture(weights.to_owned(), files, digest))
+        Some(Provenance::capture(
+            weights.to_owned(),
+            files.clone(),
+            digest,
+        ))
     } else {
         None
     };
@@ -327,6 +352,7 @@ fn load_models(targets: &Targets, weights: &Path, snapshot: Option<&Path>) -> Re
         sizes,
         training: training.complete(),
         provenance,
+        files,
     })
 }
 
@@ -352,22 +378,35 @@ fn main() -> Result<()> {
     {
         return timing::worker();
     }
+    let mut args = Args::parse();
+    let full = args.evaluators.is_empty() && !args.changed;
+    let selection = if args.changed {
+        selection::changed(&args.weights)?
+    } else {
+        Targets::select(
+            Task::Benchmark,
+            std::mem::take(&mut args.evaluators),
+            args.list,
+        )?
+    };
+    if let Some(targets) = selection {
+        run(args, targets, full)?;
+    }
+    Ok(())
+}
+
+fn run(args: Args, targets: Targets, full: bool) -> Result<()> {
     let Args {
         weights,
-        breakdown,
         save_baseline: save,
-        list,
-        evaluators,
-        train_positions,
-        test_positions,
-        fast,
         trace,
         trace_only,
-    } = Args::parse();
-    let full = evaluators.is_empty();
-    let Some(targets) = Targets::select(Task::Benchmark, evaluators, list)? else {
-        return Ok(());
-    };
+        fast,
+        breakdown,
+        train_positions,
+        test_positions,
+        ..
+    } = args;
     let snapshot = if save {
         fs::create_dir_all("results/benchmark")?;
         Some(tempfile::tempdir_in("results/benchmark")?)
@@ -379,11 +418,12 @@ fn main() -> Result<()> {
         sizes,
         training,
         provenance,
+        files,
     } = load_models(&targets, &weights, snapshot.as_ref().map(|d| d.path()))?;
-    let (positions, trace_blake3) = if trace || trace_only {
+    let (positions, trace_blake3, trace_count) = if trace || trace_only {
         load_trace(&targets)?
     } else {
-        (vec![], None)
+        (vec![], None, 0)
     };
     if trace_only {
         measure(&state, &positions, true, fast);
@@ -392,7 +432,7 @@ fn main() -> Result<()> {
     let mut config = Config::sample(train_positions, test_positions)?;
     config.dataset.validation_only = fast;
     let limit = config.wdl.limit_cp;
-    let (totals, timing) = score(&config, &targets, &state, trace, breakdown)?;
+    let (totals, mut timing) = score(&config, &targets, &state, trace, breakdown)?;
     let summary = if totals.height() == 0 {
         DataFrame::empty()
     } else {
@@ -424,11 +464,16 @@ fn main() -> Result<()> {
         validation_positions,
         wdl_nats,
     };
-    if !full || fast || save || !compare(&current, &weights, timed)? {
+    let selected = if save || (!full && !fast) {
+        selection::summary(&targets, &totals, std::mem::take(&mut timing.hashes))?
+    } else {
+        BTreeMap::new()
+    };
+    if fast || save || !compare(&current, &weights, timed, &selected, trace_count)? {
         measure(&state, timed, trace, fast);
     }
     if let (Some(dir), Some(provenance)) = (snapshot, provenance) {
-        save_baseline(current, provenance, dir)?;
+        save_baseline(current, provenance, selected, files, dir)?;
     }
     if breakdown {
         report_breakdown(
@@ -441,8 +486,22 @@ fn main() -> Result<()> {
     Ok(())
 }
 
-fn save_baseline(score: Score, provenance: Provenance, dir: tempfile::TempDir) -> Result<()> {
-    let text = toml::to_string(&Baseline { score, provenance })?;
+fn save_baseline(
+    score: Score,
+    provenance: Provenance,
+    mut models: selection::Models,
+    files: BTreeMap<&str, blake3::Hash>,
+    dir: tempfile::TempDir,
+) -> Result<()> {
+    for (name, digest) in files {
+        models.get_mut(name).unwrap().weights = Some(digest.to_hex().to_string());
+    }
+    let baseline = Baseline {
+        score,
+        provenance,
+        models,
+    };
+    let text = toml::to_string(&baseline)?;
     let previous = tempfile::tempdir_in("results/benchmark")?;
     if fs::exists(REPLAY)? {
         fs::rename(REPLAY, previous.path().join("replay"))?;
@@ -453,27 +512,47 @@ fn save_baseline(score: Score, provenance: Provenance, dir: tempfile::TempDir) -
     Ok(())
 }
 
-type Trace = (Vec<(EvalBoard, bool)>, Option<String>);
+type Trace = (Vec<(EvalBoard, bool)>, Option<String>, usize);
 fn load_trace(targets: &Targets) -> Result<Trace> {
     let data = chess_benchmark::load()?;
-    let positions: Vec<_> = chess_benchmark::records(&data)?
+    let records = chess_benchmark::records(&data)?;
+    let count = records.len();
+    let positions: Vec<_> = records
         .filter(|(board, _)| targets.matches(board.evaluator_id()))
         .collect();
     ensure!(
         !positions.is_empty(),
         "no matching evaluations in the search trace"
     );
-    Ok((positions, Some(blake3::hash(&data).to_hex().to_string())))
+    Ok((
+        positions,
+        Some(blake3::hash(&data).to_hex().to_string()),
+        count,
+    ))
 }
 
-fn compare(current: &Score, weights: &Path, timed: &[(EvalBoard, bool)]) -> Result<bool> {
+fn compare(
+    current: &Score,
+    weights: &Path,
+    timed: &[(EvalBoard, bool)],
+    selected: &selection::Models,
+    trace_count: usize,
+) -> Result<bool> {
     if !fs::exists(BASELINE)? {
         return Ok(false);
     }
-    let Ok(old) = toml::from_str::<Baseline>(&fs::read_to_string(BASELINE)?) else {
+    let Ok(mut old) = toml::from_str::<Baseline>(&fs::read_to_string(BASELINE)?) else {
         println!("Skipping Elo estimate: incompatible baseline, use --save-baseline to refresh");
         return Ok(false);
     };
+    let mut share = 1.;
+    if !selected.is_empty() {
+        share = current.validation_positions as f64 / old.score.validation_positions as f64;
+        if let Err(reason) = old.restrict(selected) {
+            println!("Skipping Elo estimate: {reason}");
+            return Ok(false);
+        }
+    }
     let nats = match current.change(&old.score) {
         Ok(value) => value,
         Err(reason) => {
@@ -489,8 +568,25 @@ fn compare(current: &Score, weights: &Path, timed: &[(EvalBoard, bool)]) -> Resu
         p.weights.display(),
         p.weights_blake3
     );
-    let delta = timing::paired(weights, timed, p)?;
-    current.costs.compare(&old.score.costs, nats, delta)?;
+    let time_share = if trace_count > 0 {
+        timed.len() as f64 / trace_count as f64
+    } else {
+        share
+    };
+    if !selected.is_empty() {
+        println!(
+            "Projected overall impact assuming unchanged behavior elsewhere ({:.4}% validation, {:.4}% timing)",
+            share * 100.,
+            time_share * 100.
+        );
+    }
+    let delta = timing::paired(weights, timed, p, selected)?;
+    current.costs.compare(
+        &old.score.costs,
+        nats * share,
+        delta.scaled(time_share),
+        share,
+    )?;
     Ok(true)
 }
 
@@ -515,6 +611,9 @@ mod tests {
 
     #[test]
     fn baseline_requires_all_evaluators() {
+        for flag in ["--save-baseline", "KRvKN", "--list"] {
+            assert!(Args::try_parse_from(["benchmark", "--changed", flag]).is_err());
+        }
         assert!(Args::try_parse_from(["benchmark", "endgame", "--save-baseline"]).is_err());
         assert!(Args::try_parse_from(["benchmark", "--save-baseline", "--breakdown"]).is_ok());
     }

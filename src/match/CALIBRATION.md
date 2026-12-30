@@ -13,14 +13,30 @@ and copies the benchmark executable and all resolved weights into the adjacent
 `replay/` directory. Git ignores both. Saving again replaces the snapshot.
 Only use locally generated snapshots, since comparison executes the saved binary.
 
-Full comparisons warm up both versions and time six pairs on the same positions
+Comparisons warm up both versions and time six pairs on the same positions
 in the same order, alternating which version goes first. Each version runs in a
 separate worker. On Linux both workers use the same logical CPU for timing.
-Timing includes routing
-and excludes loading, Parquet reads and communication between processes. The
+Timing includes routing and excludes loading, Parquet reads and communication between processes. The
 latency contribution uses the median of the six candidate-minus-baseline differences.
 Standalone measurements use five passes. Fast mode takes one pass and skips comparison.
-Selecting specific evaluators also skips comparison.
+Use the same full baseline for targeted comparisons.
+
+```sh
+mise run benchmark -- --changed --weights results/trial
+mise run benchmark -- KRvKN KRvKB
+```
+
+`--changed` hashes the resolved checkpoints, including metadata and fallback
+files. Name evaluators, families or phases explicitly for code-only changes.
+Both workers load only the selected weights. The benchmark checks the selected
+validation positions against the saved per-evaluator fingerprints before scoring
+the change. Use a full comparison for routing changes or shared code.
+
+The projection assumes other evaluators are unchanged. WDL and weighted size
+use the selected fraction of validation positions. Latency uses that fraction
+or the selected fraction of trace calls with `--trace`. Training costs apply in
+full. Timing a subset changes cache behavior, so confirm close decisions with
+a full run.
 
 MAD is the median absolute deviation from the median. The benchmark flags changes
 within one paired MAD of zero or whose direction varies across pairs. The adjusted

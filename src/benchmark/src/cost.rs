@@ -27,7 +27,6 @@ impl Training {
 
     pub fn complete(self) -> Option<Self> {
         if self.missing > 0 {
-            println!("Training cost unavailable for {} checkpoints", self.missing);
             None
         } else {
             (self.warm + self.cold > 0).then_some(self)
@@ -87,7 +86,13 @@ impl Costs {
         }
     }
 
-    pub fn compare(&self, old: &Self, nats: f64, timing: crate::timing::Timing) -> Result<()> {
+    pub fn compare(
+        &self,
+        old: &Self,
+        nats: f64,
+        timing: crate::timing::Timing,
+        share: f64,
+    ) -> Result<()> {
         #[derive(Deserialize)]
         struct Config {
             penalties: Penalties,
@@ -109,7 +114,7 @@ impl Costs {
         row("Validation WDL (nats)", nats, accuracy);
         row("Latency (ns/eval)", timing.median, speed);
         println!("{:<26} {:>+25.4}", "Predicted Elo", adjusted);
-        for (label, rate, delta) in rates.changes(self, old) {
+        for (label, rate, delta) in rates.changes(self, old, share) {
             ensure!(
                 rate.is_finite() && rate >= 0.,
                 "invalid penalty for {label}"
@@ -147,7 +152,12 @@ impl Costs {
 }
 
 impl Penalties {
-    fn changes(&self, new: &Costs, old: &Costs) -> [(&'static str, f64, Option<f64>); 4] {
+    fn changes(
+        &self,
+        new: &Costs,
+        old: &Costs,
+        share: f64,
+    ) -> [(&'static str, f64, Option<f64>); 4] {
         let runs = new
             .training
             .as_ref()
@@ -157,7 +167,7 @@ impl Penalties {
             (
                 "Weighted MiB",
                 self.elo_per_weighted_mib,
-                Some(new.weighted_mib - old.weighted_mib),
+                Some((new.weighted_mib - old.weighted_mib) * share),
             ),
             (
                 "Evaluators",
@@ -232,10 +242,12 @@ mod tests {
         let mut new = costs(2);
         let changes = |new: &Costs| {
             rates
-                .changes(new, &old)
+                .changes(new, &old, 1.)
                 .map(|(_, rate, delta)| delta.map(|v| rate * v))
         };
         assert_eq!(changes(&new), [Some(-2.), Some(0.), Some(1.5), Some(4.)]);
+        let selected = rates.changes(&new, &old, 0.25).map(|(_, _, delta)| delta);
+        assert_eq!(selected, [Some(-0.25), Some(1.), Some(0.5), Some(1.)]);
         new.training.as_mut().unwrap().cold = 1;
         assert_eq!(&changes(&new)[2..], &[None, None]);
         new.training = None;

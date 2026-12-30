@@ -11,6 +11,11 @@ pub enum Task {
 pub struct Targets(Vec<EvaluatorId>);
 
 impl Targets {
+    pub fn exact(ids: Vec<EvaluatorId>) -> Self {
+        assert!(!ids.is_empty());
+        Self(ids)
+    }
+
     pub fn select(task: Task, names: Vec<String>, list: bool) -> Result<Option<Self>> {
         let mut available: Vec<_> = EvaluatorId::trainable().collect();
         if matches!(task, Task::Benchmark) {
