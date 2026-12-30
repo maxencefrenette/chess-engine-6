@@ -1,7 +1,7 @@
 //! Little-endian quantized tables followed by the floating-point readout.
 //! Change the version when changing feature order, scales or activations.
-use super::layout::{ALL, CONTACTS, KING_PIECE_SQUARE, LINK_COUNTS};
-use super::{Activity, HIDDEN, Profile, Row, WIDTH};
+use super::layout::{ALL, CHECKPOINT_LINKS, CONTACTS, KING_PIECE_SQUARE, LINK_COUNTS, LINKS};
+use super::{Activity, HIDDEN, Profile, Row, Rows, WIDTH};
 use anyhow::{Result, ensure};
 
 impl Profile {
@@ -36,9 +36,22 @@ impl Profile {
         spans.into_iter().flatten()
     }
 
+    // A profile omits whole attacker blocks. Within each retained block the
+    // same permutation applies, regardless of the preceding omitted blocks.
+    fn slots(self) -> impl Iterator<Item = (usize, usize)> {
+        self.row_ids().enumerate().map(move |(slot, id)| {
+            if self.has_contacts() && (CONTACTS.start..CONTACTS.end).contains(&id) {
+                let link = (id - CONTACTS.start) % LINKS;
+                (id, slot + usize::from(CHECKPOINT_LINKS[link]) - link)
+            } else {
+                (id, slot)
+            }
+        })
+    }
+
     // Both sides have equal non-pawn material. Cache its contribution for
     // each possible pair of pawn counts, keeping the original rows for training.
-    fn cache_duels(self, table: &mut Vec<Row>) {
+    fn cache_duels(self, table: &mut [Row]) {
         use super::layout::*;
         let Some(pieces) = self.cached_pieces() else {
             return;
@@ -62,7 +75,7 @@ impl Profile {
                 if self == Self::Minors {
                     add(SAFE_ROOK_MOVES.row(0));
                 }
-                table.push(sum);
+                table[self.rows() + us * 9 + them] = sum;
             }
         }
     }
@@ -93,27 +106,23 @@ impl Activity {
         let (fixed, floats) = data.split_at(2 * words);
         let (rows, fixed) = fixed.split_at(count * size_of::<Row>());
         let mut rows = rows.chunks_exact(size_of::<Row>());
-        let mut table = Vec::with_capacity(profile.table_len());
-        let mut ids = profile.row_ids().peekable();
+        let mut table = Rows::zeroed(profile.table_len())?;
+        let mut slots = profile.slots().peekable();
         for i in 0..profile.full_rows() {
             let present = bitmap[i / 8] & (1 << (i % 8)) != 0;
             let row = present.then(|| rows.next().unwrap());
-            if ids.next_if_eq(&i).is_some() {
-                table.push(match row {
-                    Some(bytes) => Row(bytemuck::pod_read_unaligned::<Row>(bytes)
-                        .0
-                        .map(i16::from_le)),
-                    None => Row([0; WIDTH]),
-                });
+            let slot = slots.next_if(|&(id, _)| id == i);
+            if let (Some(bytes), Some((_, index))) = (row, slot) {
+                table[index] = Row(bytemuck::pod_read_unaligned::<Row>(bytes)
+                    .0
+                    .map(i16::from_le));
             }
         }
         ensure!(
-            rows.len() == 0 && table.len() == profile.rows(),
+            rows.len() == 0 && slots.next().is_none(),
             "invalid activity layout"
         );
         profile.cache_duels(&mut table);
-        debug_assert_eq!(table.len(), profile.table_len());
-        let table = table.into_boxed_slice();
         let mut fixed = fixed
             .as_chunks::<2>()
             .0
@@ -152,7 +161,8 @@ impl Activity {
     pub(crate) fn encode(&self) -> Vec<u8> {
         let mut bytes = self.profile.header().to_vec();
         bytes.resize(8 + self.profile.full_rows().div_ceil(8), 0);
-        for (id, row) in self.profile.row_ids().zip(&self.table) {
+        for (id, slot) in self.profile.slots().take(self.table.len()) {
+            let row = &self.table[slot];
             if row.0 == [0; WIDTH] {
                 continue;
             }
@@ -195,11 +205,51 @@ mod tests {
     }
 
     #[test]
+    fn specialist_loads_contacts_in_checkpoint_order() {
+        use crate::activity::layout::LINK_INDEX;
+        use shakmaty::Square;
+
+        // In the file, a rook on a1 reaches b1 through h1 before a2.
+        let rook = LINK_COUNTS[..3].iter().sum::<usize>();
+        let id = CONTACTS.row(rook + 7);
+        let mut bytes = Activity::new(Profile::Attack).encode();
+        bytes[8 + id / 8] |= 1 << (id % 8);
+        let start = 8 + Profile::Attack.full_rows().div_ceil(8);
+        bytes.splice(start..start, [1; size_of::<Row>()]);
+
+        // A queen-and-rook model has no knight or bishop rows.
+        let model = Activity::decode(Profile::QueenRook, &bytes).unwrap();
+        let link = LINK_INDEX[3][Square::A1 as usize][Square::A2 as usize];
+        let slot = CONTACTS.row(usize::from(link) - LINK_COUNTS[1] - LINK_COUNTS[2]);
+        assert_eq!(model.table[slot].0, [0x0101; WIDTH]);
+        assert_eq!(model.encode(), bytes);
+    }
+
+    #[test]
+    fn each_profile_maps_checkpoint_rows_to_distinct_slots() {
+        use Profile::*;
+        for profile in [
+            Attack, NoQueen, Queens, QueenRook, QueenMinor, RookBishop, RookKnight, Queenless,
+            Minors, TwoEach, ThreeEach, Rooks,
+        ] {
+            let mut used = vec![false; profile.rows()];
+            for (id, slot) in profile.slots() {
+                if !profile.has_contacts() {
+                    assert_eq!(id, slot);
+                }
+                assert!(!used[slot], "{profile:?} duplicate slot {slot}");
+                used[slot] = true;
+            }
+            assert!(used.into_iter().all(|b| b));
+        }
+    }
+
+    #[test]
     fn only_nonzero_rows_are_written() {
         let profile = Profile::Attack;
         let mut model = Activity::new(profile);
         let empty = model.encode().len();
-        model.table = vec![Row([0; WIDTH]); profile.rows()].into();
+        model.table = Rows::zeroed(profile.rows()).unwrap();
         for id in [0, CONTACTS.start, CONTACTS.end - 1, profile.rows() - 1] {
             model.table[id].0[0] = id as i16 + 1;
         }

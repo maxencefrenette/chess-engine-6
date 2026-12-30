@@ -58,6 +58,10 @@ impl Profile {
         self.full_rows() - omitted(self.roles())
     }
 
+    pub(super) const fn has_contacts(self) -> bool {
+        self.full_rows() == SHELTER.end
+    }
+
     pub(super) const fn table_len(self) -> usize {
         self.rows()
             + if self.cached_pieces().is_some() {
@@ -83,7 +87,7 @@ impl Profile {
 trait Layout {
     const PROFILE: Profile;
     const MASK: u8 = Self::PROFILE.roles();
-    const ATTACK: bool = Self::PROFILE.full_rows() == SHELTER.end;
+    const ATTACK: bool = Self::PROFILE.has_contacts();
     const MINORS: bool = matches!(Self::PROFILE, Profile::Minors);
     const FOLD: bool = Self::PROFILE.cached_pieces().is_some();
     const ROOKS: bool = matches!(Self::PROFILE, Profile::Rooks);
@@ -440,14 +444,15 @@ mod tests {
     #[cfg(not(feature = "training"))]
     #[test]
     fn cached_material_matches_individual_training_rows() {
-        use crate::activity::{Activity, Row, WIDTH};
+        use crate::activity::{Activity, Row, Rows, WIDTH};
 
         fn check<L: Layout>(fen: &str) {
             let profile = L::PROFILE;
             let mut model = Activity::new(profile);
-            model.table = (0..profile.rows())
-                .map(|i| Row(std::array::from_fn(|j| ((i * 71 + j) % 137) as i16 - 68)))
-                .collect();
+            model.table = Rows::zeroed(profile.rows()).unwrap();
+            for (i, row) in model.table.iter_mut().enumerate() {
+                *row = Row(std::array::from_fn(|j| ((i * 71 + j) % 137) as i16 - 68));
+            }
             let bytes = model.encode();
             let loaded = Activity::decode(profile, &bytes).unwrap();
             assert_eq!(loaded.table.len(), profile.rows() + 81);

@@ -978,9 +978,27 @@ pub(super) fn init() -> EvalState {
             evaluator
                 .load_bytes(bytes)
                 .unwrap_or_else(|e| panic!("invalid weights for {}: {e}", id.name()));
+            #[cfg(target_os = "linux")]
+            release_checkpoint(bytes);
         }
     }
     state
+}
+
+// Only the decoded tables are used after startup. Let Linux drop the compressed
+// pages as each model loads, keeping peak memory close to steady state.
+#[cfg(all(target_os = "linux", not(any(test, feature = "runtime-weights"))))]
+fn release_checkpoint(bytes: &'static [u8]) {
+    use rustix::mm::{Advice, madvise};
+    let page = rustix::param::page_size();
+    let start = bytes.as_ptr().align_offset(page);
+    let len = bytes.len().saturating_sub(start) / page * page;
+    if len > 0 {
+        // SAFETY: These are whole pages of immutable include_bytes! data in
+        // the executable. A later read would fault in the same bytes.
+        let ptr = bytes[start..].as_ptr().cast_mut().cast();
+        let _ = unsafe { madvise(ptr, len, Advice::LinuxDontNeed) };
+    }
 }
 
 #[test]

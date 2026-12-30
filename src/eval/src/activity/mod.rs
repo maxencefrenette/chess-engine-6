@@ -24,11 +24,59 @@ const INITIAL_BASE: [f32; 2] = [1.0, 0.75];
 #[repr(C, align(64))]
 struct Row([i16; WIDTH]);
 
+// Each evaluator owns a zero-filled anonymous mapping. Only pages touched
+// while loading weights need physical storage. Row IDs remain direct offsets.
+#[derive(Default)]
+struct Rows(Option<memmap2::MmapMut>);
+
+impl Rows {
+    fn zeroed(len: usize) -> std::io::Result<Self> {
+        if len == 0 {
+            return Ok(Self::default());
+        }
+        let bytes = memmap2::MmapMut::map_anon(len * size_of::<Row>())?;
+        Ok(Self(Some(bytes)))
+    }
+
+    fn from_rows(rows: impl ExactSizeIterator<Item = Row>) -> std::io::Result<Self> {
+        let mut table = Self::zeroed(rows.len())?;
+        for (dst, row) in table.iter_mut().zip(rows) {
+            if row.0 != [0; WIDTH] {
+                *dst = row;
+            }
+        }
+        Ok(table)
+    }
+}
+
+impl std::ops::Deref for Rows {
+    type Target = [Row];
+
+    #[inline]
+    fn deref(&self) -> &[Row] {
+        self.0.as_deref().map_or(&[], bytemuck::cast_slice)
+    }
+}
+
+impl std::ops::DerefMut for Rows {
+    fn deref_mut(&mut self) -> &mut [Row] {
+        self.0
+            .as_deref_mut()
+            .map_or(&mut [], bytemuck::cast_slice_mut)
+    }
+}
+
+impl Clone for Rows {
+    fn clone(&self) -> Self {
+        Self::from_rows(self.iter().copied()).expect("allocating activity rows")
+    }
+}
+
 #[derive(Clone)]
 #[repr(align(128))]
 pub(super) struct Activity {
     profile: Profile,
-    table: Box<[Row]>,
+    table: Rows,
     bias: Row,
     cross: Row,
     // Consecutive inputs share a multiply-add instruction. The two views
@@ -46,7 +94,7 @@ impl Activity {
         Self {
             profile,
             // An empty table represents all zeros until this route is loaded or trained.
-            table: Box::default(),
+            table: Rows::default(),
             bias: Row([0; WIDTH]),
             cross: Row([0; WIDTH]),
             hidden: [[[0; 2]; HIDDEN]; WIDTH],
@@ -58,14 +106,16 @@ impl Activity {
     }
 
     fn residual(&self, features: &Features) -> f32 {
+        // Validate the mapped slice once, outside the accumulation loop.
+        let table: &[Row] = &self.table;
         #[cfg(any(test, feature = "runtime-weights"))]
-        if self.table.is_empty() {
+        if table.is_empty() {
             return 0.;
         }
         let mut sums = [Row([0; WIDTH]); 2];
         for (sum, side) in sums.iter_mut().zip(&features.sides) {
             for &id in side.as_slice() {
-                let weights = &self.table[usize::from(id)].0;
+                let weights = &table[usize::from(id)].0;
                 for (x, &w) in sum.0.iter_mut().zip(weights) {
                     *x = x.saturating_add(w);
                 }
@@ -132,7 +182,7 @@ mod tests {
     // Isolate one input so the test does not depend on learned correlations.
     fn bishop_pair() -> Activity {
         let mut model = Activity::new(Profile::Attack);
-        model.table = vec![Row([0; WIDTH]); model.profile.rows()].into_boxed_slice();
+        model.table = Rows::zeroed(model.profile.rows()).unwrap();
         model.table[layout::BISHOPS.row(2)].0[0] = INPUT_SCALE as i16;
         model.hidden[0][0][0] = WEIGHT_SCALE as i16;
         model.hidden[WIDTH / 2][0][0] = -WEIGHT_SCALE as i16;

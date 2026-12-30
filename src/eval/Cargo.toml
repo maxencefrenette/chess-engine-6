@@ -20,7 +20,11 @@ tempfile = { version = "3", optional = true }
 polars-core = { version = "0.55.2", optional = true, default-features = false }
 anyhow = "1"
 bytemuck = { version = "1", features = ["derive", "must_cast", "min_const_generics"] }
+memmap2 = "0.9"
 shakmaty = "0.30"
+
+[target.'cfg(target_os = "linux")'.dependencies]
+rustix = { version = "1", features = ["mm", "param"] }
 
 [lib]
 # Rustdoc would also build the embedded engine for this crate, which has no doctests.

@@ -29,7 +29,7 @@ impl Activity {
             network.initialize(&mut rng);
         }
         frame::optimize(&mut network, &data, limit, cold, &mut rng, config)?;
-        let candidate = network.quantize(self.profile);
+        let candidate = network.quantize(self.profile)?;
         let after = total_error(&candidate, samples, limit)?;
         if after < before {
             *self = candidate;
@@ -70,7 +70,7 @@ impl Network {
         let input = |x: i16| f32::from(x) / INPUT_SCALE as f32;
         let weight = |x: i16| f32::from(x) / WEIGHT_SCALE as f32;
         let mut net = Self::zero(model.profile.rows());
-        for (row, fixed) in net.table.iter_mut().zip(&model.table) {
+        for (row, fixed) in net.table.iter_mut().zip(model.table.iter()) {
             *row = fixed.0.map(input);
         }
         net.dense.bias = model.bias.0.map(input);
@@ -85,13 +85,13 @@ impl Network {
         net
     }
 
-    fn quantize(&self, profile: Profile) -> Activity {
+    fn quantize(&self, profile: Profile) -> Result<Activity> {
         let input = |x: f32| (x * INPUT_SCALE as f32).round() as i16;
         let weight = |x: f32| (x * WEIGHT_SCALE as f32).round() as i16;
         let hidden = self.dense.hidden.as_flattened();
-        Activity {
+        Ok(Activity {
             profile,
-            table: self.table.iter().map(|row| Row(row.map(input))).collect(),
+            table: Rows::from_rows(self.table.iter().map(|row| Row(row.map(input))))?,
             bias: Row(self.dense.bias.map(input)),
             cross: Row(self.dense.cross.map(weight)),
             hidden: std::array::from_fn(|i| {
@@ -101,7 +101,7 @@ impl Network {
             output: self.dense.output,
             offset: self.dense.offset,
             base: self.dense.base,
-        }
+        })
     }
 
     fn initialize(&mut self, rng: &mut Random) {
@@ -388,8 +388,8 @@ mod tests {
     fn unmodified_weights_survive_training_conversion() {
         let mut net = Network::zero(Profile::Queenless.rows());
         net.initialize(&mut Random(10));
-        let model = net.quantize(Profile::Queenless);
-        let copied = Network::from_model(&model).quantize(model.profile);
+        let model = net.quantize(Profile::Queenless).unwrap();
+        let copied = Network::from_model(&model).quantize(model.profile).unwrap();
         assert_eq!(model.encode(), copied.encode());
     }
 }

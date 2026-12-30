@@ -146,3 +146,16 @@ index b05e8e8cf648b00ffe672a26ae3a2966e8d4bfab..2d060bf8adf99dd97d89198830247265
 +    ss << "Stockfish Rust " << version << std::setfill('0');
 
      if constexpr (version == "dev")
+diff --git a/src/nnue/network.h b/src/nnue/network.h
+index 4bcae5276a8938b27c2b82f1e260b9af92fa6812..a10819728dcddf0016a388ca4e1f2f600e1b3947 100644
+--- a/src/nnue/network.h
++++ b/src/nnue/network.h
+@@ -94,6 +94,6 @@ class Network {
+     bool write_parameters(std::ostream&, const std::string&) const;
+
+-    // Input feature converter
+-    FeatureTransformer featureTransformer;
++    // NNUE is disabled. Keep the unused transformer out of NUMA replicas.
++    inline static FeatureTransformer featureTransformer;
+
+     // Evaluation function

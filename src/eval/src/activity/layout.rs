@@ -96,9 +96,11 @@ pub(super) const PAWN_STATE: Table = KING_PIECE_SQUARE.next(64 * 64);
 pub(super) const SHELTER: Table = PAWN_STATE.next(4 * 512);
 const _: () = assert!(SHELTER.end <= 1 << u16::BITS);
 
-// Order by attacking role, origin and destination, with pawns facing north.
+// Group reversible attacks by destination so unused contacts cluster on
+// empty pages. Our king is always on files a-d after reflection. Group
+// those origins together too. Training keeps its seeded checkpoint order.
 pub(super) static LINK_INDEX: [[[u16; 64]; 64]; 6] = {
-    use shakmaty::{Bitboard, Color, Role, attacks};
+    use shakmaty::{Bitboard, Color, Role, Square, attacks};
 
     let mut table = [[[u16::MAX; 64]; 64]; 6];
     let mut next = 0;
@@ -106,10 +108,21 @@ pub(super) static LINK_INDEX: [[[u16; 64]; 64]; 6] = {
     while role < Role::ALL.len() {
         let start = next;
         let piece = Role::ALL[role].of(Color::White);
-        let mut origins = Bitboard::FULL;
-        while let Some(from) = origins.pop_front() {
+        let transpose =
+            !cfg!(feature = "training") && !matches!(piece.role, Role::Pawn | Role::King);
+        let mut i = 0;
+        while i < 64 {
+            let from = if !cfg!(feature = "training") && matches!(piece.role, Role::King) {
+                let file = i % 4 + 4 * (i / 32);
+                let rank = i / 4 % 8;
+                Square::new(file + 8 * rank)
+            } else {
+                Square::new(i)
+            };
+            i += 1;
             let mut targets = attacks::attacks(from, piece, Bitboard::EMPTY);
             while let Some(to) = targets.pop_front() {
+                let (from, to) = if transpose { (to, from) } else { (from, to) };
                 table[role][from as usize][to as usize] = next;
                 next += 1;
             }
@@ -119,6 +132,24 @@ pub(super) static LINK_INDEX: [[[u16; 64]; 64]; 6] = {
     }
     assert!(next as usize == LINKS);
     table
+};
+
+// Checkpoints always store links in attacking role, origin, destination order.
+// This permutation is only needed when reading or writing a checkpoint.
+pub(super) static CHECKPOINT_LINKS: [u16; LINKS] = {
+    let mut order = [0; LINKS];
+    let mut n = 0;
+    let mut i = 0;
+    let entries = LINK_INDEX.as_flattened().as_flattened();
+    while i < entries.len() {
+        if entries[i] != u16::MAX {
+            order[n] = entries[i];
+            n += 1;
+        }
+        i += 1;
+    }
+    assert!(n == LINKS);
+    order
 };
 
 pub(super) const PAWN_RANK_DISTANCE: Table = PAWN_CONTACT.next(1024);
