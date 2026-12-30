@@ -3,7 +3,7 @@
 use crate::{
     EvalBoard, EvaluatorId,
     HceId::{self, *},
-    draw,
+    PawnId, draw,
 };
 
 impl EvalBoard {
@@ -61,10 +61,18 @@ impl EvalBoard {
             (self.white & pieces).count_ones() == 1 && (self.black & pieces).count_ones() == 1
         };
         let id = if self.rooks == 0 && minors == 0 {
-            if self.pawns.is_power_of_two() {
+            if count == 3 {
                 return Some(EvaluatorId::Kpk);
             }
-            Pawns
+            return Some(EvaluatorId::Pawns(match count - 2 {
+                2 => PawnId::Two,
+                3 => PawnId::Three,
+                4 => PawnId::Four,
+                5 => PawnId::Five,
+                6 => PawnId::Six,
+                7 | 8 => PawnId::SevenEight,
+                _ => PawnId::NinePlus,
+            }));
         } else if minors == 0 && one_each(self.rooks) {
             match self.pawns.count_ones() {
                 1 => Rooks1P,

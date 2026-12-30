@@ -371,8 +371,11 @@ fn blocked_rook_cannot_support_a_passer() {
 #[test]
 fn routes_only_multi_pawn_endings() {
     for (fen, expected) in [
-        ("7k/8/8/8/8/8/PP6/K7", Route(Pawns)),
-        ("7k/pppppppp/8/8/8/8/PPPPPPPP/K7", Route(Pawns)),
+        ("7k/8/8/8/8/8/PP6/K7", EvaluatorId::Pawns(PawnId::Two)),
+        (
+            "7k/pppppppp/8/8/8/8/PPPPPPPP/K7",
+            EvaluatorId::Pawns(PawnId::NinePlus),
+        ),
         ("7k/8/8/8/8/8/P7/K7", EvaluatorId::Kpk),
         ("7k/8/8/8/8/8/PP6/KN6", Route(UnequalWideRookless2P)),
     ] {

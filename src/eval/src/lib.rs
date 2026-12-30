@@ -11,6 +11,7 @@ mod features;
 mod hce;
 mod kpk;
 mod orchestrator;
+mod pawns;
 mod registry;
 mod rook_minor;
 #[cfg(feature = "scoring")]
@@ -26,7 +27,7 @@ pub use bitboard::EvalBoard;
 pub use sample::{Sample, total_error};
 
 use hce::Hce;
-pub use registry::{EvaluatorId, HceId, MaterialFamily};
+pub use registry::{EvaluatorId, HceId, MaterialFamily, PawnId};
 use std::sync::LazyLock;
 
 /// Opaque to C++. Rust owns the evaluator instances for the process lifetime.
@@ -35,6 +36,7 @@ pub struct EvalState {
     hce: Box<[Hce]>,
     rvb: rook_minor::RookMinor,
     rvn: rook_minor::RookMinor,
+    pawns: Box<[pawns::Pawns]>,
 }
 
 #[unsafe(no_mangle)]
@@ -79,6 +81,7 @@ impl EvalState {
             EvaluatorId::Hce(id) => &self.hce[id as usize],
             EvaluatorId::RookBishop => &self.rvb,
             EvaluatorId::RookKnight => &self.rvn,
+            EvaluatorId::Pawns(id) => &self.pawns[id as usize],
             EvaluatorId::LoneRook => &endgame::LoneMajor::<false>,
             EvaluatorId::LoneQueen => &endgame::LoneMajor::<true>,
             EvaluatorId::RookDuel => &endgame::RookDuel,
@@ -95,7 +98,8 @@ impl EvalState {
             self.hce
                 .iter_mut()
                 .map(|h| h as &mut dyn Evaluator)
-                .chain([&mut self.rvb as &mut dyn Evaluator, &mut self.rvn]),
+                .chain([&mut self.rvb as &mut dyn Evaluator, &mut self.rvn])
+                .chain(self.pawns.iter_mut().map(|p| p as &mut dyn Evaluator)),
         )
     }
 }

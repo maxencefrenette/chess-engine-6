@@ -1,4 +1,4 @@
-//! Stable CLI names and weight paths. HceId indices are internal to this build.
+//! Stable CLI names and weight paths. Evaluator indices are internal to this build.
 use crate::{EvalState, hce::Hce};
 use MaterialFamily::*;
 
@@ -26,26 +26,26 @@ struct Metadata {
     families: &'static [MaterialFamily],
 }
 
-struct Entry {
-    id: HceId,
+struct Entry<T> {
+    id: T,
     metadata: Metadata,
     weights: &'static [u8],
 }
 
 macro_rules! registry {
-    ($($id:ident => ($name:literal, $min:literal, $max:literal, $families:expr)),+ $(,)?) => {
+    ($kind:ident, $entries:ident, $($id:ident => ($name:literal, $min:literal, $max:literal, $families:expr)),+ $(,)?) => {
         #[derive(Clone, Copy, Debug, Eq, PartialEq, Hash)]
-        pub enum HceId { $($id),+ }
+        pub enum $kind { $($id),+ }
 
-        static REGISTRY: &[Entry] = &[$(Entry {
-            id: HceId::$id,
+        static $entries: &[Entry<$kind>] = &[$(Entry {
+            id: $kind::$id,
             metadata: Metadata { name: $name, range: ($min, $max), families: $families },
             weights: include_bytes!(concat!("../../../weights/", $name, ".bin")),
         }),+];
     };
 }
 
-registry! {
+registry! { HceId, REGISTRY,
     OpeningEqualPawns => ("openings/25-32-queens-and-minors-equal-pawns", 25, 32, GENERAL),
     OpeningUnequalPawns => ("openings/25-32-queens-and-minors-unequal-pawns", 25, 32, GENERAL),
     OpeningEqualMaterial => ("openings/25-32-equal-material", 25, 32, GENERAL),
@@ -103,7 +103,6 @@ registry! {
     EqualWideMinor0To1PQ => ("endgame/equal-gap4plus-minor-0-1pq", 3, 8, SMALL),
     EqualWideMinor2PlusPQ => ("endgame/equal-gap4plus-minor-2pluspq", 3, 8, SMALL),
 
-    Pawns => ("endgame/pawns", 4, 18, &[Pawns]),
     Rooks1P => ("endgame/rooks-1p", 5, 5, &[Rooks]),
     Rooks2P => ("endgame/rooks-2p", 6, 6, &[Rooks]),
     Rooks3P => ("endgame/rooks-3p", 7, 7, &[Rooks]),
@@ -118,9 +117,20 @@ registry! {
     Knights => ("endgame/nvn", 5, 20, &[Knights]),
 }
 
+registry! { PawnId, PAWN_REGISTRY,
+    Two => ("endgame/pawns-2", 4, 4, &[Pawns]),
+    Three => ("endgame/pawns-3", 5, 5, &[Pawns]),
+    Four => ("endgame/pawns-4", 6, 6, &[Pawns]),
+    Five => ("endgame/pawns-5", 7, 7, &[Pawns]),
+    Six => ("endgame/pawns-6", 8, 8, &[Pawns]),
+    SevenEight => ("endgame/pawns-7-8", 9, 10, &[Pawns]),
+    NinePlus => ("endgame/pawns-9plus", 11, 18, &[Pawns]),
+}
+
 /// cbindgen:ignore
 #[derive(Clone, Copy, Debug, Eq, PartialEq, Hash)]
 pub enum EvaluatorId {
+    Pawns(PawnId),
     RookBishop,
     RookKnight,
     Draw,
@@ -150,10 +160,12 @@ impl EvaluatorId {
             .iter()
             .map(|entry| Self::Hce(entry.id))
             .chain([Self::RookBishop, Self::RookKnight])
+            .chain(PAWN_REGISTRY.iter().map(|e| Self::Pawns(e.id)))
     }
 
     fn metadata(self) -> &'static Metadata {
         match self {
+            Self::Pawns(id) => &PAWN_REGISTRY[id as usize].metadata,
             Self::RookBishop => &Metadata {
                 name: "endgame/rvb",
                 range: (4, 4),
@@ -224,6 +236,13 @@ pub(super) fn init() -> EvalState {
         .collect();
     EvalState {
         hce,
+        pawns: PAWN_REGISTRY
+            .iter()
+            .map(|entry| {
+                crate::pawns::Pawns::decode(entry.weights)
+                    .unwrap_or_else(|e| panic!("invalid weights for {}: {e}", entry.metadata.name))
+            })
+            .collect(),
         rvb: crate::rook_minor::RookMinor::decode(include_bytes!(
             "../../../weights/endgame/rvb.bin"
         ))
@@ -240,6 +259,11 @@ pub(super) fn init() -> EvalState {
 fn every_id_loads_its_registered_weights() {
     let state = init();
     let mut names = std::collections::HashSet::new();
+    for entry in PAWN_REGISTRY {
+        let id = EvaluatorId::Pawns(entry.id);
+        assert!(names.insert(id.name()));
+        assert_eq!(state.pawns[entry.id as usize].encode(), entry.weights);
+    }
     for entry in REGISTRY {
         let id = EvaluatorId::Hce(entry.id);
         assert!(names.insert(id.name()));
