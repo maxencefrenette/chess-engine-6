@@ -105,7 +105,7 @@ fn routes_hce_by_count_and_material() {
         ("r3k2r/8/8/8/8/8/PP6/R3K2R", Route(UnequalWideWithRook2P)),
         ("r3k2r/8/8/8/8/8/P7/R3K2R", Route(UnequalClose0To1PQ)),
         ("4k2r/8/8/8/8/8/8/3QK3", Route(EqualWideNoMinor0To1PQ)),
-        ("4k2r/8/8/8/8/8/8/3BK3", Route(Equal0P)),
+        ("4k2r/8/8/8/8/8/8/3BK3", EvaluatorId::RookBishop),
         (
             "rnb1kbnr/pppppppp/8/8/8/8/PPPPPPPP/RNBQKBN1",
             Route(OpeningUnequalMaterial),
@@ -280,7 +280,7 @@ fn promoted_queens_use_supplied_material() {
 fn selects_one_minor_per_side_with_pawns() {
     for (fen, name) in [
         ("2b4k/8/8/8/8/8/P7/4KB2", "endgame/bvb-same"),
-        ("2b4k/8/8/8/8/8/P7/2B1K3", "endgame/bvb-opposite"),
+        ("2b4k/8/8/8/8/8/P7/2B1K3", "endgame/bvb-opposite-1p"),
         ("2b4k/8/8/8/8/8/P7/1N2K3", "endgame/bvn"),
         ("1n5k/8/8/8/8/8/P7/2B1K3", "endgame/bvn"),
         ("1n5k/8/8/8/8/8/P7/1N2K3", "endgame/nvn"),
@@ -333,7 +333,7 @@ fn requires_one_rook_each_and_at_least_one_pawn() {
     for (fen, expected) in [
         ("4k2r/8/8/8/8/8/P7/R3K3", Route(Rooks1P)),
         ("4k2r/pppppppp/8/8/8/8/PPPPPPPP/R3K3", Route(Rooks8PlusP)),
-        ("4k2r/8/8/8/8/8/8/R3K3", Route(Equal0P)),
+        ("4k2r/8/8/8/8/8/8/R3K3", EvaluatorId::RookDuel),
         ("4k3/8/8/8/8/8/P7/R3K2R", Route(UnequalWideWithRook1P)),
         ("4k2r/8/8/8/8/8/P7/RN2K3", Route(UnequalWideWithRook1P)),
     ] {

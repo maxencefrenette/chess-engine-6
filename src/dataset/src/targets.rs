@@ -14,7 +14,7 @@ impl Targets {
     pub fn from_args(task: Task) -> Result<Option<Self>> {
         let mut available: Vec<_> = EvaluatorId::trainable().collect();
         if matches!(task, Task::Benchmark) {
-            available.extend([EvaluatorId::Draw, EvaluatorId::Kpk]);
+            available.extend(EvaluatorId::FIXED);
         }
         let mut selected = Vec::new();
         for name in std::env::args().skip(1) {

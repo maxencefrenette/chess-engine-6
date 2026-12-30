@@ -113,7 +113,7 @@ registry! {
     Rooks7P => ("endgame/rooks-7p", 11, 11, &[Rooks]),
     Rooks8PlusP => ("endgame/rooks-8pplus", 12, 20, &[Rooks]),
     BishopsSame => ("endgame/bvb-same", 5, 20, &[Bishops]),
-    BishopsOpposite => ("endgame/bvb-opposite", 5, 20, &[Bishops]),
+    BishopsOpposite => ("endgame/bvb-opposite", 6, 20, &[Bishops]),
     BishopKnight => ("endgame/bvn", 5, 20, &[BishopKnight]),
     Knights => ("endgame/nvn", 5, 20, &[Knights]),
 }
@@ -121,18 +121,74 @@ registry! {
 /// cbindgen:ignore
 #[derive(Clone, Copy, Debug, Eq, PartialEq, Hash)]
 pub enum EvaluatorId {
+    RookBishop,
+    RookKnight,
     Draw,
+    LoneRook,
+    LoneQueen,
+    RookDuel,
+    MinorDuel,
+    OppositeBishopsPawn,
     Kpk,
     Hce(HceId),
 }
 
 impl EvaluatorId {
+    /// cbindgen:ignore
+    pub const FIXED: &[Self] = &[
+        Self::Draw,
+        Self::Kpk,
+        Self::LoneRook,
+        Self::LoneQueen,
+        Self::RookDuel,
+        Self::MinorDuel,
+        Self::OppositeBishopsPawn,
+    ];
+
     pub fn trainable() -> impl Iterator<Item = Self> {
-        REGISTRY.iter().map(|entry| Self::Hce(entry.id))
+        REGISTRY
+            .iter()
+            .map(|entry| Self::Hce(entry.id))
+            .chain([Self::RookBishop, Self::RookKnight])
     }
 
     fn metadata(self) -> &'static Metadata {
         match self {
+            Self::RookBishop => &Metadata {
+                name: "endgame/rvb",
+                range: (4, 4),
+                families: &[Other],
+            },
+            Self::RookKnight => &Metadata {
+                name: "endgame/rvn",
+                range: (4, 4),
+                families: &[Other],
+            },
+            Self::LoneRook => &Metadata {
+                name: "endgame/krvk",
+                range: (3, 3),
+                families: &[Other],
+            },
+            Self::LoneQueen => &Metadata {
+                name: "endgame/kqvk",
+                range: (3, 3),
+                families: &[Other],
+            },
+            Self::RookDuel => &Metadata {
+                name: "endgame/rvr",
+                range: (4, 4),
+                families: &[Rooks],
+            },
+            Self::MinorDuel => &Metadata {
+                name: "endgame/minor-duel",
+                range: (4, 4),
+                families: &[Knights, BishopKnight],
+            },
+            Self::OppositeBishopsPawn => &Metadata {
+                name: "endgame/bvb-opposite-1p",
+                range: (5, 5),
+                families: &[Bishops],
+            },
             Self::Draw => &Metadata {
                 name: "draw",
                 range: (2, 20),
@@ -166,7 +222,17 @@ pub(super) fn init() -> EvalState {
                 .unwrap_or_else(|e| panic!("invalid weights for {}: {e}", entry.metadata.name))
         })
         .collect();
-    EvalState { hce }
+    EvalState {
+        hce,
+        rvb: crate::rook_minor::RookMinor::decode(include_bytes!(
+            "../../../weights/endgame/rvb.bin"
+        ))
+        .unwrap(),
+        rvn: crate::rook_minor::RookMinor::decode(include_bytes!(
+            "../../../weights/endgame/rvn.bin"
+        ))
+        .unwrap(),
+    }
 }
 
 #[cfg(test)]

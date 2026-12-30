@@ -4,6 +4,7 @@ mod binary;
 mod bitboard;
 mod calibration;
 mod draw;
+mod endgame;
 #[cfg(feature = "experiment")]
 pub mod experiment;
 mod features;
@@ -11,6 +12,7 @@ mod hce;
 mod kpk;
 mod orchestrator;
 mod registry;
+mod rook_minor;
 #[cfg(feature = "scoring")]
 mod sample;
 mod see;
@@ -31,6 +33,8 @@ use std::sync::LazyLock;
 #[derive(Clone)]
 pub struct EvalState {
     hce: Box<[Hce]>,
+    rvb: rook_minor::RookMinor,
+    rvn: rook_minor::RookMinor,
 }
 
 #[unsafe(no_mangle)]
@@ -73,6 +77,13 @@ impl EvalState {
     pub fn evaluator(&self, id: EvaluatorId) -> &dyn Evaluator {
         match id {
             EvaluatorId::Hce(id) => &self.hce[id as usize],
+            EvaluatorId::RookBishop => &self.rvb,
+            EvaluatorId::RookKnight => &self.rvn,
+            EvaluatorId::LoneRook => &endgame::LoneMajor::<false>,
+            EvaluatorId::LoneQueen => &endgame::LoneMajor::<true>,
+            EvaluatorId::RookDuel => &endgame::RookDuel,
+            EvaluatorId::MinorDuel => &endgame::MinorDuel,
+            EvaluatorId::OppositeBishopsPawn => &endgame::OppositeBishopsPawn,
             EvaluatorId::Draw => &draw::Draw,
             EvaluatorId::Kpk => &*kpk::KPK,
         }
@@ -80,7 +91,12 @@ impl EvalState {
 
     #[cfg(feature = "training")]
     pub fn instances(&mut self) -> impl Iterator<Item = (EvaluatorId, &mut dyn Evaluator)> {
-        EvaluatorId::trainable().zip(self.hce.iter_mut().map(|h| h as &mut dyn Evaluator))
+        EvaluatorId::trainable().zip(
+            self.hce
+                .iter_mut()
+                .map(|h| h as &mut dyn Evaluator)
+                .chain([&mut self.rvb as &mut dyn Evaluator, &mut self.rvn]),
+        )
     }
 }
 

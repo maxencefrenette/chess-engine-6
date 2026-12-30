@@ -15,7 +15,7 @@ impl EvalBoard {
         if count >= 25 {
             return EvaluatorId::Hce(self.opening());
         }
-        if let Some(id) = self.specialized_endgame() {
+        if let Some(id) = self.specialized_endgame(count) {
             return id;
         }
         let gap = self.material_gap();
@@ -26,8 +26,34 @@ impl EvalBoard {
         })
     }
 
-    fn specialized_endgame(&self) -> Option<EvaluatorId> {
-        if self.queens != 0 || self.pawns == 0 || !self.standard_kings_and_pawns() {
+    fn pawnless(&self, count: u32) -> Option<EvaluatorId> {
+        if count > 4 || !self.standard_kings_and_pawns() {
+            return None;
+        }
+        if count == 3 {
+            return Some(if self.rooks != 0 {
+                EvaluatorId::LoneRook
+            } else {
+                EvaluatorId::LoneQueen
+            });
+        }
+        if self.queens != 0 || self.white.count_ones() != 2 || self.black.count_ones() != 2 {
+            return None;
+        }
+        match self.rooks.count_ones() {
+            2 => Some(EvaluatorId::RookDuel),
+            1 if self.bishops != 0 => Some(EvaluatorId::RookBishop),
+            1 => Some(EvaluatorId::RookKnight),
+            0 if self.knights != 0 => Some(EvaluatorId::MinorDuel),
+            _ => None,
+        }
+    }
+
+    fn specialized_endgame(&self, count: u32) -> Option<EvaluatorId> {
+        if self.pawns == 0 {
+            return self.pawnless(count);
+        }
+        if self.queens != 0 || !self.standard_kings_and_pawns() {
             return None;
         }
         let minors = self.bishops | self.knights;
@@ -54,7 +80,12 @@ impl EvalBoard {
             match self.bishops.count_ones() {
                 0 => Knights,
                 1 => BishopKnight,
-                _ if (self.bishops & 0x55aa_55aa_55aa_55aa).count_ones() == 1 => BishopsOpposite,
+                _ if (self.bishops & 0x55aa_55aa_55aa_55aa).count_ones() == 1 => {
+                    if count == 5 {
+                        return Some(EvaluatorId::OppositeBishopsPawn);
+                    }
+                    BishopsOpposite
+                }
                 _ => BishopsSame,
             }
         } else {

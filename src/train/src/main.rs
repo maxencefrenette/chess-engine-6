@@ -20,7 +20,7 @@ fn main() -> Result<()> {
     let mut training = Mae::default();
     let mut validation = Mae::default();
     config.for_each_sample(&targets, |id, split, sample| {
-        if matches!(id, EvaluatorId::Draw | EvaluatorId::Kpk) {
+        if EvaluatorId::FIXED.contains(&id) {
             let error = sample.residual(state.evaluator(id), limit).unsigned_abs();
             match split {
                 Split::Training => training.add(1, error, Some(error)),
