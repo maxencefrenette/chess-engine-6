@@ -29,7 +29,7 @@ fn routes_openings_and_preserves_color_symmetry() {
 #[cfg(feature = "training")]
 #[test]
 fn opening_training_reduces_clipped_error() {
-    let mut opening = Hce::default();
+    let mut opening = Activity::new(activity::Profile::Attack);
     let samples = [Sample::test(
         "rnbqkbnr/pppppppp/8/8/4P3/8/PPPP1PPP/RNBQKBNR b",
         50,
@@ -210,36 +210,6 @@ fn routes_material_endings_by_pawns_queens_and_minors() {
 }
 
 #[test]
-fn bishop_pair_override_only_affects_its_bucket() {
-    let mut state = registry::init();
-    let early = board("rnbqk1nr/pppppppp/8/8/8/8/PPPPPPPP/RNBQKB1R");
-    let late = board("4k3/8/8/8/8/8/8/2B1KB2");
-    for expert in state.hce[UnequalWideRookless0P as usize].experts.iter_mut() {
-        expert.calibration = Default::default();
-    }
-    let before = chess_evaluate(&state, &late, true);
-    let unchanged = chess_evaluate(&state, &early, true);
-    let other_side = chess_evaluate(&state, &late, false);
-    for expert in state.hce[UnequalWideRookless0P as usize].experts.iter_mut() {
-        expert.weights.bishop_pair += 50;
-    }
-    assert_eq!(chess_evaluate(&state, &late, false), other_side - 50);
-    assert_eq!(chess_evaluate(&state, &late, true), before + 50);
-    assert_eq!(chess_evaluate(&state, &early, true), unchanged);
-}
-
-#[test]
-fn bishop_pairs_cancel() {
-    let mut state = registry::init();
-    let both = board("rnb1kbnr/pppppppp/8/8/8/8/PPPPPPPP/RNB1KBNR");
-    let before = chess_evaluate(&state, &both, true);
-    for expert in state.hce[OpeningEqualMaterial as usize].experts.iter_mut() {
-        expert.weights.bishop_pair += 50;
-    }
-    assert_eq!(chess_evaluate(&state, &both, true), before);
-}
-
-#[test]
 fn mirrored_positions_score_equally() {
     let state = chess_init();
     let a = board("4k3/3p4/8/1P6/3N4/8/8/4K3 w - - 0 1");
@@ -264,20 +234,6 @@ fn king_prefers_safety_early_and_activity_late() {
     let home = board("6kr/7p/8/3P4/8/8/8/R5K1");
     let center = board("6kr/7p/8/3P4/3K4/8/8/R7");
     assert!(state.eval(&home, true) < state.eval(&center, true));
-}
-
-#[test]
-fn promoted_queens_use_supplied_material() {
-    let mut state = registry::init();
-    let b = board("4k3/8/8/8/8/8/QQ6/4K3 w - - 0 1");
-    for expert in state.hce[UnequalWideRookless0P as usize].experts.iter_mut() {
-        expert.calibration = Default::default();
-    }
-    let before = chess_evaluate(&state, &b, true);
-    for expert in state.hce[UnequalWideRookless0P as usize].experts.iter_mut() {
-        expert.weights.material[4] += 100;
-    }
-    assert_eq!(chess_evaluate(&state, &b, true), before + 200);
 }
 
 #[test]
@@ -326,7 +282,7 @@ fn color_reversal_preserves_minor_scores() {
 #[test]
 fn cached_training_improves_the_actual_score() {
     use crate::{Sample, total_error};
-    let mut minor = crate::hce::Hce::default();
+    let mut minor = Activity::new(activity::Profile::Queenless);
     let samples = [Sample::test("1n5k/8/8/8/8/8/PP6/1N2K3 w", 150)];
     let initial = total_error(&minor, &samples, 300);
     let loss = minor.train(&samples, 300).unwrap();
@@ -359,23 +315,6 @@ fn color_reversal_preserves_rooks_scores() {
         chess_init().eval(&white, true),
         chess_init().eval(&black, false)
     );
-}
-
-#[test]
-fn blocked_rook_cannot_support_a_passer() {
-    let mut rooks = chess_init().queenless[Rooks2P as usize].clone();
-    for expert in rooks.experts.iter_mut() {
-        expert.calibration = Default::default();
-    }
-    let clear = board("4k2r/6p1/8/1P6/8/8/8/1R2K3");
-    let blocked = board("4k2r/6p1/8/1P6/8/1K6/8/1R6");
-    let before = rooks.eval(&clear, true);
-    let other = rooks.eval(&blocked, true);
-    for expert in rooks.experts.iter_mut() {
-        expert.weights.passer_rook_behind += 100;
-    }
-    assert_eq!(rooks.eval(&clear, true), before + 100);
-    assert_eq!(rooks.eval(&blocked, true), other);
 }
 
 #[test]

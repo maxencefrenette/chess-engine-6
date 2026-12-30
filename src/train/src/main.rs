@@ -1,12 +1,48 @@
 use anyhow::{Context, Result};
 use chess_dataset::{Config, Mae, Split, Targets, Task};
-use chess_eval::{EvalState, EvaluatorId, Sample, total_error};
+use chess_eval::{EvalState, Evaluator, EvaluatorId, Sample, TrainingLoss, total_error};
+use rayon::prelude::*;
 use std::collections::HashMap;
 
 #[derive(Default)]
 struct Samples {
     training: Vec<Sample>,
     validation: Vec<Sample>,
+}
+
+struct Fit {
+    training: TrainingLoss,
+    validation: TrainingLoss,
+    initialize: bool,
+}
+
+impl Samples {
+    fn fit(&self, id: EvaluatorId, model: &mut dyn Evaluator, limit: i32) -> Result<Fit> {
+        let path = id.weight_path();
+        let initialize = !path.try_exists()?;
+        if !initialize {
+            model.load(&path)?;
+        }
+        let before = total_error(model, &self.validation, limit);
+        let training = if self.training.is_empty() {
+            TrainingLoss {
+                before: 0,
+                after: 0,
+            }
+        } else {
+            model.train(&self.training, limit)?
+        };
+        let after = if training.after < training.before {
+            total_error(model, &self.validation, limit)
+        } else {
+            before
+        };
+        Ok(Fit {
+            training,
+            validation: TrainingLoss { before, after },
+            initialize,
+        })
+    }
 }
 
 fn main() -> Result<()> {
@@ -34,32 +70,35 @@ fn main() -> Result<()> {
             Split::Validation => samples.validation.push(sample),
         }
     })?;
-    for (id, evaluator) in state.instances() {
-        let Some(samples) = buckets.remove(&id) else {
-            continue;
-        };
-        let name = id.name();
-        let path = id.weight_path();
-        let initialize = !path.try_exists()?;
-        if !initialize {
-            evaluator.load(&path)?;
-        }
-        let held_out = total_error(evaluator, &samples.validation, limit);
-        let mut final_validation = held_out;
+    // Fit independent routes concurrently, then save and report in registry order.
+    let mut jobs: Vec<_> = state
+        .instances()
+        .filter_map(|(id, model)| buckets.remove(&id).map(|samples| (id, model, samples)))
+        .collect();
+    let results: Vec<_> = jobs
+        .par_iter_mut()
+        .map(|(id, model, samples)| samples.fit(*id, *model, limit))
+        .collect::<Result<_>>()?;
+    for ((id, evaluator, samples), fit) in jobs.into_iter().zip(results) {
+        validation.add(
+            samples.validation.len(),
+            fit.validation.before,
+            Some(fit.validation.after),
+        );
         let n = samples.training.len();
         if n == 0 {
-            validation.add(samples.validation.len(), held_out, Some(held_out));
             continue;
         }
-        let loss = evaluator.train(&samples.training, limit)?;
+        let name = id.name();
+        let initialize = fit.initialize;
+        let loss = fit.training;
         training.add(n, loss.before, Some(loss.after));
         if initialize || loss.after < loss.before {
+            let path = id.weight_path();
             evaluator
                 .save(&path)
                 .with_context(|| format!("saving {}", path.display()))?;
-            final_validation = total_error(evaluator, &samples.validation, limit);
         }
-        validation.add(samples.validation.len(), held_out, Some(final_validation));
         println!(
             "{name} ({n} positions): {:.3} -> {:.3} cp  {}",
             loss.before as f64 / n as f64,

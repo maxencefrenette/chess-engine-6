@@ -1,7 +1,6 @@
 //! Stable CLI names and weight paths. Evaluator indices are internal to this build.
 use crate::EvalState;
-#[cfg(not(feature = "training"))]
-use crate::hce::{Hce, Queenless};
+use crate::activity::{Activity, Profile};
 use MaterialFamily::*;
 
 /// Material classes that can contain positions for an evaluator.
@@ -235,17 +234,44 @@ impl EvaluatorId {
     }
 }
 
+impl QueenlessId {
+    fn profile(self) -> Profile {
+        use QueenlessId::*;
+        match self {
+            Rooks1P | Rooks2P | Rooks3P | Rooks4P | Rooks5P | Rooks6P | Rooks7P | Rooks8PlusP => {
+                Profile::Rooks
+            }
+            _ => Profile::Queenless,
+        }
+    }
+}
+
+fn models<T: Copy>(entries: &[Entry<T>], profile: impl Fn(T) -> Profile) -> Box<[Activity]> {
+    entries
+        .iter()
+        .map(|entry| {
+            let profile = profile(entry.id);
+            #[cfg(feature = "training")]
+            {
+                Activity::new(profile)
+            }
+            #[cfg(not(feature = "training"))]
+            {
+                Activity::decode(profile, entry.weights)
+                    .unwrap_or_else(|e| panic!("invalid weights for {}: {e}", entry.metadata.name))
+            }
+        })
+        .collect()
+}
+
 // Training can start before a new evaluator has a weight file. Load only
 // selected instances in the CLI. Inference still requires every weight file.
 #[cfg(feature = "training")]
 impl EvalState {
     pub fn for_training() -> Self {
         Self {
-            queenless: QUEENLESS_REGISTRY
-                .iter()
-                .map(|_| Default::default())
-                .collect(),
-            hce: REGISTRY.iter().map(|_| Default::default()).collect(),
+            hce: models(REGISTRY, |_| Profile::Attack),
+            queenless: models(QUEENLESS_REGISTRY, QueenlessId::profile),
             pawns: PAWN_REGISTRY.iter().map(|_| Default::default()).collect(),
             rvb: Default::default(),
             rvn: Default::default(),
@@ -270,22 +296,9 @@ pub(super) fn init() -> EvalState {
 
 #[cfg(not(feature = "training"))]
 pub(super) fn init() -> EvalState {
-    let hce = REGISTRY
-        .iter()
-        .map(|entry| {
-            Hce::decode(entry.weights)
-                .unwrap_or_else(|e| panic!("invalid weights for {}: {e}", entry.metadata.name))
-        })
-        .collect();
     EvalState {
-        hce,
-        queenless: QUEENLESS_REGISTRY
-            .iter()
-            .map(|entry| {
-                Queenless::decode(entry.weights)
-                    .unwrap_or_else(|e| panic!("invalid weights for {}: {e}", entry.metadata.name))
-            })
-            .collect(),
+        hce: models(REGISTRY, |_| Profile::Attack),
+        queenless: models(QUEENLESS_REGISTRY, QueenlessId::profile),
         pawns: PAWN_REGISTRY
             .iter()
             .map(|entry| {

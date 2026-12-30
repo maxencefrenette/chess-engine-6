@@ -46,13 +46,18 @@ pub(super) fn save(bytes: &[u8], path: &Path) -> Result<()> {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::{Evaluator, hce::Hce, pawns::Pawns, rook_minor::RookMinor};
+    use crate::{
+        Evaluator,
+        activity::{Activity, Profile},
+        pawns::Pawns,
+        rook_minor::RookMinor,
+    };
 
     #[test]
     fn initializes_nested_paths_and_replaces_files_without_leaving_temps() {
         let dir = tempfile::tempdir().unwrap();
         let path = dir.path().join("endgame/model.bin");
-        let first = Hce::default();
+        let first = Activity::new(Profile::Attack);
         first.save(&path).unwrap();
         assert_eq!(fs::read(&path).unwrap(), first.encode());
 

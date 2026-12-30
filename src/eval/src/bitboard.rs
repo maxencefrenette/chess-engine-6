@@ -17,18 +17,6 @@ pub(super) fn orient(white: bool) -> impl Fn(u64) -> u64 {
     move |bits| if white { bits } else { bits.swap_bytes() }
 }
 
-pub(super) const CENTRALITY: [i32; 64] = {
-    let mut table = [0; 64];
-    let mut i = 0;
-    while i < 64 {
-        let x = (i % 8) as i32;
-        let y = (i / 8) as i32;
-        table[i] = (if x < 4 { x } else { 7 - x }) + (if y < 4 { y } else { 7 - y }) - 3;
-        i += 1;
-    }
-    table
-};
-
 pub(super) fn pawn_attacks(pawns: u64, white: bool) -> u64 {
     let relative = orient(white);
     let pawns = relative(pawns);

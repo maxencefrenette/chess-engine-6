@@ -1,0 +1,103 @@
+//! Little-endian quantized tables followed by the floating-point readout.
+//! Change the version when changing feature order, scales or activations.
+use super::{Activity, HIDDEN, Profile, Row, WIDTH};
+use anyhow::{Result, ensure};
+
+impl Profile {
+    fn header(self) -> [u8; 8] {
+        let kind = match self {
+            Self::Attack => b'A',
+            Self::Queenless => b'E',
+            Self::Rooks => b'R',
+        };
+        [b'A', b'C', b'T', b'1', kind, WIDTH as u8, HIDDEN as u8, 0]
+    }
+}
+
+impl Activity {
+    pub(crate) fn decode(profile: Profile, bytes: &[u8]) -> Result<Self> {
+        let header = profile.header();
+        let words = WIDTH * (profile.rows() + 2 + HIDDEN * 2);
+        let size = header.len() + 2 * words + 4 * (2 * HIDDEN + 1);
+        ensure!(
+            bytes.len() == size,
+            "expected {size} bytes, got {}",
+            bytes.len()
+        );
+        ensure!(bytes.starts_with(&header), "incompatible activity weights");
+        let (fixed, floats) = bytes[header.len()..].split_at(2 * words);
+        let mut fixed = fixed
+            .as_chunks::<2>()
+            .0
+            .iter()
+            .map(|&v| i16::from_le_bytes(v));
+        let mut row = || Row(std::array::from_fn(|_| fixed.next().unwrap()));
+        let table = (0..profile.rows()).map(|_| row()).collect();
+        let bias = row();
+        let cross = row();
+        let hidden = std::array::from_fn(|_| {
+            std::array::from_fn(|_| std::array::from_fn(|_| fixed.next().unwrap()))
+        });
+        let mut floats = floats
+            .as_chunks::<4>()
+            .0
+            .iter()
+            .map(|&v| f32::from_le_bytes(v));
+        ensure!(
+            floats.clone().all(f32::is_finite),
+            "non-finite activity weights"
+        );
+        let mut read = || floats.next().unwrap();
+        Ok(Self {
+            profile,
+            table,
+            bias,
+            cross,
+            hidden,
+            hidden_bias: std::array::from_fn(|_| read()),
+            output: std::array::from_fn(|_| read()),
+            offset: read(),
+        })
+    }
+
+    #[cfg(any(test, feature = "training"))]
+    pub(crate) fn encode(&self) -> Vec<u8> {
+        let mut bytes = self.profile.header().to_vec();
+        for row in self.table.iter().chain([&self.bias, &self.cross]) {
+            bytes.extend(row.0.into_iter().flat_map(i16::to_le_bytes));
+        }
+        let hidden = self.hidden.as_flattened().as_flattened();
+        bytes.extend(hidden.iter().flat_map(|v| v.to_le_bytes()));
+        for vector in [&self.hidden_bias[..], &self.output, &[self.offset]] {
+            bytes.extend(vector.iter().flat_map(|v| v.to_le_bytes()));
+        }
+        bytes
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn rejects_corrupt_or_mismatched_weights() {
+        let mut bytes = Profile::Attack.header().to_vec();
+        let words = WIDTH * (Profile::Attack.rows() + 2 + HIDDEN * 2);
+        bytes.resize(bytes.len() + words * 2 + 4 * (2 * HIDDEN + 1), 0);
+        assert_eq!(
+            Activity::decode(Profile::Attack, &bytes).unwrap().encode(),
+            bytes
+        );
+        assert!(Activity::decode(Profile::Queenless, &bytes).is_err());
+        for i in 0..8 {
+            bytes[i] ^= 1;
+            assert!(Activity::decode(Profile::Attack, &bytes).is_err());
+            bytes[i] ^= 1;
+        }
+        let end = bytes.len() - 4;
+        bytes[end..].copy_from_slice(&f32::NAN.to_le_bytes());
+        assert!(Activity::decode(Profile::Attack, &bytes).is_err());
+        bytes.pop();
+        assert!(Activity::decode(Profile::Attack, &bytes).is_err());
+    }
+}

@@ -1,5 +1,4 @@
-//! Route by board geometry and material alone. Tactical expert selection
-//! stays in HCE, where the attack maps are already available.
+//! Route by board geometry and material alone, independently of the trained weights.
 use crate::{
     EvalBoard, EvaluatorId,
     HceId::{self, *},

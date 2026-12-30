@@ -6,14 +6,13 @@ edition.workspace = true
 [features]
 scoring = []
 experiment = []
-training = ["scoring", "dep:nalgebra", "dep:polars-core", "dep:tempfile"]
+training = ["scoring", "dep:polars-core", "dep:tempfile"]
 
 [dependencies]
 tempfile = { version = "3", optional = true }
 polars-core = { version = "0.55.2", optional = true, default-features = false }
 anyhow = "1"
 bytemuck = { version = "1", features = ["derive", "must_cast", "min_const_generics"] }
-nalgebra = { version = "0.34", optional = true, default-features = false, features = ["std"] }
 shakmaty = "0.30"
 
 [lib]

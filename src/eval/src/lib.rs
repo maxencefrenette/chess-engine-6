@@ -1,14 +1,11 @@
 //! Static evaluation in Stockfish internal units, from the side to move.
 
-mod binary;
+mod activity;
 mod bitboard;
-mod calibration;
 mod draw;
 mod endgame;
 #[cfg(feature = "experiment")]
 pub mod experiment;
-mod features;
-mod hce;
 mod kpk;
 mod orchestrator;
 mod pawns;
@@ -19,25 +16,21 @@ mod rook_minor;
 #[cfg(feature = "scoring")]
 mod sample;
 mod see;
-mod tables;
-#[cfg(feature = "training")]
-mod train;
 mod trees;
-mod weights;
 
 pub use bitboard::EvalBoard;
 #[cfg(feature = "scoring")]
 pub use sample::{Sample, total_error};
 
-use hce::Hce;
+use activity::Activity;
 pub use registry::{EvaluatorId, HceId, MaterialFamily, PawnId, QueenlessId};
 use std::sync::LazyLock;
 
 /// Opaque to C++. Rust owns the evaluator instances for the process lifetime.
 #[derive(Clone)]
 pub struct EvalState {
-    hce: Box<[Hce]>,
-    queenless: Box<[hce::Queenless]>,
+    hce: Box<[Activity]>,
+    queenless: Box<[Activity]>,
     rvb: rook_minor::RookMinor,
     rvn: rook_minor::RookMinor,
     pawns: Box<[pawns::Pawns]>,
@@ -56,7 +49,7 @@ pub struct TrainingLoss {
     pub after: u64,
 }
 
-pub trait Evaluator: Sync {
+pub trait Evaluator: Send + Sync {
     fn eval(&self, board: &EvalBoard, white_to_move: bool) -> i32;
 
     #[cfg(feature = "training")]
