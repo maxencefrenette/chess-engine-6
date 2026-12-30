@@ -10,7 +10,7 @@ fn routes_openings_and_preserves_color_symmetry() {
     for (fen, id) in [
         (
             "rnbqkbnr/pppppppp/8/8/8/8/PPPPPPPP/RNBQKBNR",
-            OpeningEqualPawns,
+            OpeningEqualPawnsFullMinors,
         ),
         (
             "rnbqkb1r/ppppp3/8/8/8/8/PPPPPP2/RNBQKB1R",
@@ -51,7 +51,7 @@ fn routes_general_by_count_and_material() {
     for (fen, expected) in [
         (
             "rnb1kbnr/pppppppp/8/8/8/8/PPPPPPPP/RNB1KBNR",
-            Route(OpeningEqualMaterial),
+            Route(OpeningEqualMaterialQueenless),
         ), // 30
         (
             "r1bqkb1r/ppppp3/8/8/8/8/PPPPPP2/RNBQKBNR",
@@ -59,11 +59,11 @@ fn routes_general_by_count_and_material() {
         ), // 25
         (
             "rnbqkbnr/pppp4/8/8/8/8/PPPP4/RNBQKBNR",
-            Route(Mid23To24CloseTwoQueens),
+            Route(Mid23To24Close2Q4R),
         ), // 24
         (
             "rnbqkbnr/ppppp3/8/8/8/8/PPP5/RNBQKBNR",
-            Route(Mid21To24WideTwoQueens),
+            Route(Mid21To24Wide2Q4R),
         ),
         (
             "2kr3r/pppppppp/8/8/8/8/PPPPPPPP/R4RK1",
@@ -83,7 +83,7 @@ fn routes_general_by_count_and_material() {
         ), // 20
         (
             "rnbqkbnr/pppp4/8/8/8/8/P7/RNBQKBNR",
-            Route(Mid21To24WideTwoQueens),
+            Route(Mid21To24Wide2Q4R),
         ), // 21
         (
             "rnbqkbnr/8/8/8/8/8/P7/RNBQKBNR",
@@ -119,6 +119,10 @@ fn routes_general_by_count_and_material() {
             "rnb1kbnr/pppppppp/8/8/8/8/PPPPPPPP/RNBQKBN1",
             Route(OpeningUnequalMaterial),
         ),
+        (
+            "rnb1kbnr/pppppppp/8/8/8/8/PPPPPPPP/RNB1KBN1",
+            Route(OpeningUnequalMaterialQueenless),
+        ),
     ] {
         let b = board(fen);
         assert_eq!(b.evaluator_id(), expected, "{fen}");
@@ -127,6 +131,58 @@ fn routes_general_by_count_and_material() {
             state.evaluator(expected).eval(&b, true),
             "{fen}"
         );
+    }
+}
+
+#[test]
+fn distinguishes_material_within_a_piece_count_bucket() {
+    use EvaluatorId::Queenless;
+    for (fen, id) in [
+        (
+            "rnbqkbnr/pppppppp/8/8/8/8/PPPPPPP1/RNBQKBNR",
+            Route(OpeningUnequalPawnsFullMinors),
+        ),
+        (
+            "rnbqkb1r/pppppppp/8/8/8/8/PPPPPPPP/RNBQKB1R",
+            Route(OpeningEqualPawns),
+        ),
+        (
+            "r2qk3/pppppp2/8/8/8/8/PPPPPP2/R2QK3",
+            Route(Mid17To18Close2Q2R),
+        ),
+        (
+            "r2bk3/pppppp2/8/8/8/8/PPPPPP2/R2BK3",
+            Route(Mid17To18CloseOther2R),
+        ),
+        (
+            "r2bk3/pp6/8/8/8/8/PP6/R2BK3",
+            Queenless(End9To10CloseOneRookEach),
+        ),
+        (
+            "1n1bk3/pp6/8/8/8/8/PP6/1N1BK3",
+            Queenless(End9To10CloseNoMajors),
+        ),
+        (
+            "r2bk3/pppp4/8/8/8/8/P7/R2BK3",
+            Queenless(End9To12WideOddOneRookEach),
+        ),
+        (
+            "3qk3/pppp4/8/8/8/8/P7/3QK3",
+            Route(End9To12WideOddQueenDuel),
+        ),
+        (
+            "3qk3/pppp4/8/8/8/8/PP6/3QK3",
+            Route(End9To12WideEvenQueenDuel),
+        ),
+    ] {
+        let b = board(fen);
+        assert_eq!(b.evaluator_id(), id, "{fen}");
+        let reversed = EvalBoard {
+            white: b.black,
+            black: b.white,
+            ..b
+        };
+        assert_eq!(reversed.evaluator_id(), id, "{fen}");
     }
 }
 
@@ -235,7 +291,7 @@ fn king_prefers_safety_early_and_activity_late() {
     // passed pawns now contribute alongside the king's square.
     let home = board("r1bq1rk1/pppp1ppp/2n2n2/2b1p3/2B1P3/2N2N2/PPPP1PPP/R1BQ1RK1");
     let center = board("r1bq1rk1/pppp1ppp/2n2n2/2b1p3/2B1P3/2NK1N2/PPPP1PPP/R1BQ1R2");
-    assert_eq!(home.evaluator_id(), Route(OpeningEqualPawns));
+    assert_eq!(home.evaluator_id(), Route(OpeningEqualPawnsFullMinors));
     assert!(state.eval(&home, true) > state.eval(&center, true));
     let home = board("6kr/7p/8/3P4/8/8/8/R5K1");
     let center = board("6kr/7p/8/3P4/3K4/8/8/R7");

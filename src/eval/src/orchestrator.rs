@@ -58,9 +58,6 @@ impl EvalBoard {
             return None;
         }
         let minors = self.bishops | self.knights;
-        let one_each = |pieces: u64| {
-            (self.white & pieces).count_ones() == 1 && (self.black & pieces).count_ones() == 1
-        };
         let id = if self.rooks == 0 && minors == 0 {
             if count == 3 {
                 return Some(EvaluatorId::Kpk);
@@ -74,7 +71,7 @@ impl EvalBoard {
                 7 | 8 => PawnId::SevenEight,
                 _ => PawnId::NinePlus,
             }));
-        } else if minors == 0 && one_each(self.rooks) {
+        } else if minors == 0 && self.one_each(self.rooks) {
             match self.pawns.count_ones() {
                 1 => Rooks1P,
                 2 => Rooks2P,
@@ -85,7 +82,7 @@ impl EvalBoard {
                 7 => Rooks7P,
                 _ => Rooks8PlusP,
             }
-        } else if self.rooks == 0 && one_each(minors) {
+        } else if self.rooks == 0 && self.one_each(minors) {
             match self.bishops.count_ones() {
                 0 => Knights,
                 1 => BishopKnight,
@@ -103,10 +100,12 @@ impl EvalBoard {
         Some(EvaluatorId::Queenless(id))
     }
 
+    fn one_each(&self, pieces: u64) -> bool {
+        (pieces & self.white).is_power_of_two() && (pieces & self.black).is_power_of_two()
+    }
+
     fn standard_kings_and_pawns(&self) -> bool {
-        self.pawns & 0xff00_0000_0000_00ff == 0
-            && (self.white & self.kings).is_power_of_two()
-            && (self.black & self.kings).is_power_of_two()
+        self.pawns & 0xff00_0000_0000_00ff == 0 && self.one_each(self.kings)
     }
 
     fn opening(&self) -> GeneralId {
@@ -116,60 +115,120 @@ impl EvalBoard {
                 (side & self.queens).is_power_of_two() && (side & minors).count_ones() >= 3
             })
         {
-            if (self.white & self.pawns).count_ones() == (self.black & self.pawns).count_ones() {
-                OpeningEqualPawns
-            } else {
-                OpeningUnequalPawns
+            let equal =
+                (self.white & self.pawns).count_ones() == (self.black & self.pawns).count_ones();
+            match (equal, minors.count_ones() == 8) {
+                (true, true) => OpeningEqualPawnsFullMinors,
+                (false, true) => OpeningUnequalPawnsFullMinors,
+                (true, false) => OpeningEqualPawns,
+                (false, false) => OpeningUnequalPawns,
             }
-        } else if self.material_gap() == 0 {
-            OpeningEqualMaterial
         } else {
-            OpeningUnequalMaterial
+            match (self.material_gap() == 0, self.queens == 0) {
+                (true, true) => OpeningEqualMaterialQueenless,
+                (false, true) => OpeningUnequalMaterialQueenless,
+                (true, false) => OpeningEqualMaterial,
+                (false, false) => OpeningUnequalMaterial,
+            }
         }
     }
 
     fn middlegame(&self, count: u32, gap: u32) -> GeneralId {
         let two_queens = self.queens.count_ones() == 2;
-        let pair = if gap >= 2 {
-            if count <= 20 {
-                [Mid17To20WideOther, Mid17To20WideTwoQueens]
+        let rooks = self.rooks.count_ones();
+        if gap >= 2 {
+            return match (count, two_queens, rooks) {
+                (17..=20, true, 2) => Mid17To20Wide2Q2R,
+                (17..=20, true, _) => Mid17To20WideTwoQueens,
+                (17..=20, false, _) => Mid17To20WideOther,
+                (_, true, 2) => Mid21To24Wide2Q2R,
+                (_, true, 4) => Mid21To24Wide2Q4R,
+                (_, true, _) => Mid21To24WideTwoQueens,
+                (_, false, _) => Mid21To24WideOther,
+            };
+        }
+        if self.kings_on_home_flanks() {
+            return if two_queens {
+                MidFlanksCloseTwoQueens
             } else {
-                [Mid21To24WideOther, Mid21To24WideTwoQueens]
-            }
-        } else if self.kings_on_home_flanks() {
-            [MidFlanksCloseOther, MidFlanksCloseTwoQueens]
-        } else {
-            match count {
-                17 | 18 => [Mid17To18CloseOther, Mid17To18CloseTwoQueens],
-                19 | 20 => [Mid19To20CloseOther, Mid19To20CloseTwoQueens],
-                21 | 22 => [Mid21To22CloseOther, Mid21To22CloseTwoQueens],
-                _ => [Mid23To24CloseOther, Mid23To24CloseTwoQueens],
-            }
-        };
-        pair[usize::from(two_queens)]
+                MidFlanksCloseOther
+            };
+        }
+        match (count, two_queens, rooks) {
+            (17 | 18, true, 2) => Mid17To18Close2Q2R,
+            (17 | 18, true, _) => Mid17To18CloseTwoQueens,
+            (17 | 18, false, 2) => Mid17To18CloseOther2R,
+            (17 | 18, false, _) => Mid17To18CloseOther,
+            (19 | 20, true, 2) => Mid19To20Close2Q2R,
+            (19 | 20, true, _) => Mid19To20CloseTwoQueens,
+            (19 | 20, false, 2) => Mid19To20CloseOther2R,
+            (19 | 20, false, _) => Mid19To20CloseOther,
+            (21 | 22, true, 2) => Mid21To22Close2Q2R,
+            (21 | 22, true, _) => Mid21To22CloseTwoQueens,
+            (21 | 22, false, _) => Mid21To22CloseOther,
+            (_, true, 2) => Mid23To24Close2Q2R,
+            (_, true, 4) => Mid23To24Close2Q4R,
+            (_, true, _) => Mid23To24CloseTwoQueens,
+            (_, false, _) => Mid23To24CloseOther,
+        }
     }
 
     fn endgame(&self, count: u32, gap: u32) -> EvaluatorId {
-        let (queenless, queens) = if gap < 2 {
-            match count {
-                9 | 10 => (End9To10CloseQueenless, End9To10CloseQueens),
-                11 | 12 => (End11To12CloseQueenless, End11To12CloseQueens),
-                13 | 14 => (End13To14CloseQueenless, End13To14CloseQueens),
-                _ => (End15To16CloseQueenless, End15To16CloseQueens),
+        if gap < 2 {
+            let bucket = ((count - 9) / 2) as usize;
+            if self.queens != 0 {
+                return EvaluatorId::General(
+                    [
+                        End9To10CloseQueens,
+                        End11To12CloseQueens,
+                        End13To14CloseQueens,
+                        End15To16CloseQueens,
+                    ][bucket],
+                );
             }
-        } else {
-            match count {
-                9 | 11 => (End9To12WideOddQueenless, End9To12WideOddQueens),
-                10 | 12 => (End9To12WideEvenQueenless, End9To12WideEvenQueens),
-                13 | 15 => (End13To16WideOddQueenless, End13To16WideOddQueens),
-                _ => (End13To16WideEvenQueenless, End13To16WideEvenQueens),
-            }
-        };
-        if self.queens == 0 {
-            EvaluatorId::Queenless(queenless)
-        } else {
-            EvaluatorId::General(queens)
+            let models = if self.rooks == 0 {
+                [
+                    End9To10CloseNoMajors,
+                    End11To12CloseNoMajors,
+                    End13To14CloseNoMajors,
+                    End15To16CloseNoMajors,
+                ]
+            } else if self.one_each(self.rooks) {
+                [
+                    End9To10CloseOneRookEach,
+                    End11To12CloseOneRookEach,
+                    End13To14CloseOneRookEach,
+                    End15To16CloseOneRookEach,
+                ]
+            } else {
+                [
+                    End9To10CloseQueenless,
+                    End11To12CloseQueenless,
+                    End13To14CloseQueenless,
+                    End15To16CloseQueenless,
+                ]
+            };
+            return EvaluatorId::Queenless(models[bucket]);
         }
+        if self.queens == 0 {
+            return EvaluatorId::Queenless(match count {
+                9 | 11 if self.one_each(self.rooks) => End9To12WideOddOneRookEach,
+                10 | 12 if self.one_each(self.rooks) => End9To12WideEvenOneRookEach,
+                9 | 11 => End9To12WideOddQueenless,
+                10 | 12 => End9To12WideEvenQueenless,
+                13 | 15 => End13To16WideOddQueenless,
+                _ => End13To16WideEvenQueenless,
+            });
+        }
+        let duel = self.rooks | self.bishops | self.knights == 0 && self.one_each(self.queens);
+        EvaluatorId::General(match count {
+            9 | 11 if duel => End9To12WideOddQueenDuel,
+            10 | 12 if duel => End9To12WideEvenQueenDuel,
+            9 | 11 => End9To12WideOddQueens,
+            10 | 12 => End9To12WideEvenQueens,
+            13 | 15 => End13To16WideOddQueens,
+            _ => End13To16WideEvenQueens,
+        })
     }
 
     // Equal refers to piece count per side. P counts pawns, PQ includes queens.
