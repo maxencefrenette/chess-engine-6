@@ -291,6 +291,7 @@ struct Args {
 struct Models {
     state: EvalState,
     sizes: Vec<usize>,
+    uncompressed_bytes: u64,
     training: Option<Training>,
     provenance: Option<Provenance>,
     files: BTreeMap<&'static str, blake3::Hash>,
@@ -313,6 +314,7 @@ fn load_models(targets: &Targets, weights: &Path, snapshot: Option<&Path>) -> Re
     );
     let mut overrides = 0;
     let mut state = EvalState::empty();
+    let mut uncompressed_bytes = 0;
     let mut sizes = vec![0; EvaluatorId::all().count()];
     let mut files = BTreeMap::new();
     let mut training = Training::default();
@@ -326,6 +328,7 @@ fn load_models(targets: &Targets, weights: &Path, snapshot: Option<&Path>) -> Re
             .load_bytes(&bytes)
             .with_context(|| format!("decoding {}", path.display()))?;
         sizes[id.index()] = bytes.len();
+        uncompressed_bytes += chess_eval::uncompressed_weight_bytes(&bytes)?;
         training.add(metadata);
         if let Some(dir) = snapshot {
             let output = id.weight_path(&dir.join("weights"));
@@ -356,6 +359,7 @@ fn load_models(targets: &Targets, weights: &Path, snapshot: Option<&Path>) -> Re
     Ok(Models {
         state,
         sizes,
+        uncompressed_bytes,
         training: training.nonempty(),
         provenance,
         files,
@@ -422,6 +426,7 @@ fn run(args: Args, targets: Targets, full: bool) -> Result<()> {
     let Models {
         state,
         sizes,
+        uncompressed_bytes,
         training,
         provenance,
         files,
@@ -465,7 +470,7 @@ fn run(args: Args, targets: Targets, full: bool) -> Result<()> {
     let timed = if trace { &positions } else { &boards };
     let costs = Costs {
         weighted_mib: weighted_mib(&rows, &sizes, validation_positions),
-        evaluators: EvaluatorId::all().filter(|&id| targets.matches(id)).count(),
+        uncompressed_bytes,
         training,
     };
     costs.report();
@@ -660,7 +665,7 @@ mod tests {
             wdl_nats: 0.75,
             costs: Costs {
                 weighted_mib: 1.,
-                evaluators: 5,
+                uncompressed_bytes: 1234,
                 training: None,
             },
         };

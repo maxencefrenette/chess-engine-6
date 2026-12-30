@@ -75,6 +75,7 @@ impl Baseline {
         let mut count = 0;
         let mut error = 0.;
         let mut bytes = 0.;
+        let mut uncompressed_bytes = 0;
         let mut training = Training::default();
         let mut files = BTreeMap::new();
         for (name, model) in selected {
@@ -96,6 +97,7 @@ impl Baseline {
                 )?;
                 files.insert(name.as_str(), blake3::Hash::from_hex(hash)?);
                 bytes += entry.count as f64 * data.len() as f64;
+                uncompressed_bytes += chess_eval::uncompressed_weight_bytes(&data)?;
                 training.add(TrainingMetadata::read(&data)?);
             }
         }
@@ -105,7 +107,7 @@ impl Baseline {
         self.score.wdl_nats = error / count as f64;
         self.score.costs = Costs {
             weighted_mib: bytes / count as f64 / 1048576.,
-            evaluators: selected.len(),
+            uncompressed_bytes,
             training: training.nonempty(),
         };
         Ok(())

@@ -10,6 +10,8 @@ mod kpk;
 mod orchestrator;
 mod packed;
 pub use packed::TrainingMetadata;
+#[cfg(any(test, feature = "runtime-weights"))]
+pub use packed::uncompressed_weight_bytes;
 #[cfg(feature = "training")]
 pub use persistence::Checkpoint;
 mod pawns;

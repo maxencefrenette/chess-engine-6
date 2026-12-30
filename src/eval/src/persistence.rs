@@ -91,6 +91,11 @@ mod tests {
         let original = fs::read(&path).unwrap();
         assert!(original.len() < first.encode().len());
         assert_eq!(
+            crate::uncompressed_weight_bytes(&original).unwrap(),
+            first.encode().len() as u64
+        );
+        assert!(crate::uncompressed_weight_bytes(&original[..20]).is_err());
+        assert_eq!(
             crate::packed::unpack(&original).unwrap(),
             (META, first.encode())
         );

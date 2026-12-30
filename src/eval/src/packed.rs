@@ -36,6 +36,19 @@ impl TrainingMetadata {
     }
 }
 
+/// Serialized weights before compression, excluding the training header.
+#[cfg(any(test, feature = "runtime-weights"))]
+pub fn uncompressed_weight_bytes(bytes: &[u8]) -> Result<u64> {
+    bytes
+        .get(HEADER..)
+        .and_then(|frame| {
+            zstd::zstd_safe::get_frame_content_size(frame)
+                .ok()
+                .flatten()
+        })
+        .ok_or_else(|| Error::new(ErrorKind::InvalidData, "missing uncompressed weight size"))
+}
+
 pub fn unpack(bytes: &[u8]) -> Result<(TrainingMetadata, Vec<u8>)> {
     let metadata = TrainingMetadata::read(bytes)?;
     // At most 65536 rows of 128 bytes plus the dense layer.

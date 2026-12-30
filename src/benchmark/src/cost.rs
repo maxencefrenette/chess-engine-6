@@ -34,7 +34,7 @@ impl Training {
 #[derive(Serialize, Deserialize)]
 pub struct Costs {
     pub weighted_mib: f64,
-    pub evaluators: usize,
+    pub uncompressed_bytes: u64,
     pub training: Option<Training>,
 }
 
@@ -44,14 +44,15 @@ struct Penalties {
     elo_per_weighted_mib: f64,
     elo_per_training_minute: f64,
     elo_per_million_positions: f64,
-    elo_per_evaluator: f64,
+    elo_per_uncompressed_gib: f64,
 }
 
 impl Costs {
     pub fn report(&self) {
         println!(
-            "Weighted size: {:.4} MiB ({} evaluators)",
-            self.weighted_mib, self.evaluators
+            "Weighted size: {:.4} MiB, total uncompressed: {:.4} MiB",
+            self.weighted_mib,
+            self.uncompressed_bytes as f64 / 1048576.
         );
         if let Some(run) = &self.training {
             println!(
@@ -147,9 +148,12 @@ impl Penalties {
                 Some((new.weighted_mib - old.weighted_mib) * share),
             ),
             (
-                "Evaluators",
-                self.elo_per_evaluator,
-                Some(new.evaluators as f64 - old.evaluators as f64),
+                "Uncompressed GiB",
+                self.elo_per_uncompressed_gib,
+                Some(
+                    (new.uncompressed_bytes as f64 - old.uncompressed_bytes as f64)
+                        / (1u64 << 30) as f64,
+                ),
             ),
             (
                 "Training minutes",
@@ -191,11 +195,11 @@ mod tests {
             elo_per_weighted_mib: 2.,
             elo_per_training_minute: 3.,
             elo_per_million_positions: 4.,
-            elo_per_evaluator: 0.,
+            elo_per_uncompressed_gib: 0.5,
         };
         let costs = |n| Costs {
             weighted_mib: 4. - n as f64,
-            evaluators: n,
+            uncompressed_bytes: (n as u64) << 29,
             training: Some(Training {
                 elapsed_ns: 30_000_000_000 * n as u64,
                 positions: 1_000_000 * n as u64,
@@ -210,9 +214,9 @@ mod tests {
                 .changes(new, &old, 1.)
                 .map(|(_, rate, delta)| delta.map(|v| rate * v))
         };
-        assert_eq!(changes(&new), [Some(-2.), Some(0.), Some(1.5), Some(4.)]);
+        assert_eq!(changes(&new), [Some(-2.), Some(0.25), Some(1.5), Some(4.)]);
         let selected = rates.changes(&new, &old, 0.25).map(|(_, _, delta)| delta);
-        assert_eq!(selected, [Some(-0.25), Some(1.), Some(0.5), Some(1.)]);
+        assert_eq!(selected, [Some(-0.25), Some(0.5), Some(0.5), Some(1.)]);
         new.training.as_mut().unwrap().cold = 1;
         assert_eq!(&changes(&new)[2..], &[None, None]);
         new.training = None;
