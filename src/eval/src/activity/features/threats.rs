@@ -119,9 +119,13 @@ impl Side {
             self.ending::<L>(board, them, rows);
         }
         let gap = self.material - them.material;
-        rows.push(BISHOPS.row(count(self.own & board.bishops)));
+        if !(L::FOLD && L::ROOKS) {
+            rows.push(BISHOPS.row(count(self.own & board.bishops)));
+        }
         rows.push(CAPTURE_GAIN.row((won as usize).min(15)));
-        rows.push(MATERIAL_GAP.row((10 + gap.clamp(-10, 10)) as usize));
+        if L::ATTACK {
+            rows.push(MATERIAL_GAP.row((10 + gap.clamp(-10, 10)) as usize));
+        }
         rows.push(GAP_AFTER_CAPTURE.row((10 + (gap + won).clamp(-10, 10)) as usize));
         if L::ATTACK {
             return won;
@@ -134,10 +138,12 @@ impl Side {
         rows.push(UNDEFENDED.row(count(self.own & !self.all & !(board.pawns | board.kings))));
         rows.push(SAFE_CHECKS.row(count(safe & checks).min(15)));
         rows.push(LOOSE_PAWNS.row(count(self.pawns & !self.all)));
-        rows.push(PAWN_COUNT.row(count(self.pawns)));
-        rows.push(PIECE_COUNT.row(count(self.own | them.own)));
-        rows.push(SAFE_MINOR_MOVES.row(count(safe & (n | b)).min(31)));
-        rows.push(SAFE_ROOK_MOVES.row(count(safe & r).min(31)));
+        if !(L::FOLD && L::ROOKS) {
+            rows.push(SAFE_MINOR_MOVES.row(count(safe & (n | b)).min(31)));
+        }
+        if !(L::FOLD && L::MINORS) {
+            rows.push(SAFE_ROOK_MOVES.row(count(safe & r).min(31)));
+        }
         let free = forward(self.pawns, self.white) & !(self.own | them.own | them.all);
         rows.push(
             PAWN_FORKS.row(count(pawn_attacks(free, self.white) & them.own & !board.pawns).min(7)),

@@ -53,12 +53,21 @@ impl Side {
         }
 
         rows.push(PASSERS.row(count(passers)));
-        rows.push(ENEMY_PAWNS.row(count(foes)));
         rows.push(KING_DISTANCE.row(distance(king, enemy)));
-        rows.push(OWN_PIECES.row(count(self.own & !(board.pawns | board.kings))));
-        rows.push(ENEMY_PIECES.row(count(them.own & !(board.pawns | board.kings))));
-        let gap = (self.material - them.material).clamp(-5, 5);
-        rows.push(MATERIAL_BY_PAWNS.row((gap + 5) as usize * 16 + count(board.pawns).min(15)));
+        if L::FOLD {
+            rows.push(L::PROFILE.rows() + count(pawns) * 9 + count(foes));
+        } else {
+            let pieces = !(board.pawns | board.kings);
+            for row in material_rows(
+                count(pawns),
+                count(foes),
+                count(self.own & pieces),
+                count(them.own & pieces),
+                self.material - them.material,
+            ) {
+                rows.push(row);
+            }
+        }
         if L::ROOKS {
             self.rooks(board, them, king, enemy, rows);
         }

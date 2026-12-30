@@ -76,7 +76,16 @@ pub(super) const fn links(mask: u8) -> usize {
     n
 }
 
+// Each king bucket contains a piece-square table per non-king role.
+pub(super) const fn roles_per_bucket(mask: u8) -> usize {
+    mask.count_ones() as usize - 1
+}
+
 pub(super) const fn omitted(mask: u8) -> usize {
+    omitted_contacts(mask) + 24 * 64 * (5 - roles_per_bucket(mask))
+}
+
+pub(super) const fn omitted_contacts(mask: u8) -> usize {
     12 * LINKS - 2 * mask.count_ones() as usize * links(mask)
 }
 
@@ -130,6 +139,26 @@ pub(super) const ROOK_CUTS: Table = ROOK_KING_DISTANCE.next(128);
 pub(super) const ROOK_ALIGNMENT: Table = ROOK_CUTS.next(64);
 pub(super) const ROOK_PAWN_FILE: Table = ROOK_ALIGNMENT.next(512);
 pub(super) const ROOK_PAWN_DISTANCE: Table = ROOK_PAWN_FILE.next(512);
+
+// Shared by live feature extraction and the per-model pawn-count cache.
+#[inline]
+pub(super) fn material_rows(
+    us: usize,
+    them: usize,
+    own: usize,
+    enemy: usize,
+    gap: i32,
+) -> [usize; 7] {
+    [
+        ENEMY_PAWNS.row(them),
+        OWN_PIECES.row(own),
+        ENEMY_PIECES.row(enemy),
+        MATERIAL_BY_PAWNS.row((gap.clamp(-5, 5) + 5) as usize * 16 + (us + them).min(15)),
+        MATERIAL_GAP.row((10 + gap.clamp(-10, 10)) as usize),
+        PAWN_COUNT.row(us),
+        PIECE_COUNT.row(2 + own + enemy + us + them),
+    ]
+}
 
 #[test]
 fn tables_keep_their_expected_offsets() {

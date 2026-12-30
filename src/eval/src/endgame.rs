@@ -7,8 +7,9 @@ use shakmaty::{Bitboard, File, Rank, Square, attacks};
 
 pub(super) struct LoneMajor<const QUEEN: bool>;
 pub(super) struct MajorDuel<const QUEEN: bool>;
-pub(super) struct RookPlusMinor<const BISHOP: bool>;
+pub(super) struct MajorPlusMinor<const QUEEN: bool, const BISHOP: bool>;
 pub(super) struct LikelyDraw;
+pub(super) struct Conversion<const QUEEN: bool>;
 pub(super) struct OppositeBishopsPawn;
 
 impl<const QUEEN: bool> Evaluator for LoneMajor<QUEEN> {
@@ -95,7 +96,7 @@ impl<const QUEEN: bool> Evaluator for MajorDuel<QUEEN> {
     }
 }
 
-impl<const BISHOP: bool> Evaluator for RookPlusMinor<BISHOP> {
+impl<const QUEEN: bool, const BISHOP: bool> Evaluator for MajorPlusMinor<QUEEN, BISHOP> {
     fn eval(&self, b: &EvalBoard, white: bool) -> i32 {
         let extra = b.bishops | b.knights;
         let us = if b.white & extra != 0 {
@@ -104,12 +105,12 @@ impl<const BISHOP: bool> Evaluator for RookPlusMinor<BISHOP> {
             b.black
         };
         let attacking = (b.white == us) == white;
-        if attacking && wins_major::<false>(b, us) {
+        if attacking && wins_major::<QUEEN>(b, us) {
             return 1800;
         }
-        // Both endings usually draw. The bishop poses more winning
-        // chances when the stronger king can box its counterpart in.
-        let pressure = if BISHOP {
+        // A rook and bishop can press when the weaker king is boxed in.
+        // A defending queen usually has enough counterplay with checks.
+        let pressure = if BISHOP && !QUEEN {
             let defender = square(b.kings & !us);
             let edge = edge_distance(defender);
             let close = defender.distance(square(b.kings & us)) <= 2;
@@ -122,6 +123,72 @@ impl<const BISHOP: bool> Evaluator for RookPlusMinor<BISHOP> {
             16
         };
         if attacking { pressure } else { -pressure }
+    }
+}
+
+// The material edge is already decisive in these quiet endings. Keep a
+// gradient for progress, without assigning a tablebase or mate score.
+impl<const QUEEN: bool> Evaluator for Conversion<QUEEN> {
+    fn eval(&self, board: &EvalBoard, white: bool) -> i32 {
+        let balance = board.material_balance();
+        let ahead = balance > 0;
+        let us = if ahead { board.white } else { board.black };
+        let edge = edge_distance(square(board.kings & !us));
+        let base = if QUEEN { 540 } else { 605 };
+        let score = base + 16 * balance.abs() - 10 * edge as i32;
+        if ahead == white { score } else { -score }
+    }
+}
+
+impl EvalBoard {
+    // Keep the full model for checks, attacked pieces, advancing enemy
+    // pawns and positions where the weaker side still has a queen.
+    pub(super) fn conversion(&self, balance: i32) -> Option<crate::EvaluatorId> {
+        let white = balance > 0;
+        let (us, them) = if white {
+            (self.white, self.black)
+        } else {
+            (self.black, self.white)
+        };
+        if self.pawns == 0
+            || them & self.queens != 0
+            || us & (self.queens | self.rooks) == 0
+            || !self.standard_kings_and_pawns()
+        {
+            return None;
+        }
+        let pawns = them & self.pawns;
+        if orient(!white)(pawns) >> 40 != 0 {
+            return None;
+        }
+        let pieces = us & !self.pawns;
+        let zone = attacks::king_attacks(square(them & self.kings)).0;
+        if pieces & (zone | pawn_attacks(pawns, !white)) != 0 {
+            return None;
+        }
+        let occupied = Bitboard(us | them);
+        for knight in Bitboard(them & self.knights) {
+            if attacks::knight_attacks(knight).0 & pieces != 0 {
+                return None;
+            }
+        }
+        for bishop in Bitboard(them & self.bishops) {
+            if attacks::bishop_attacks(bishop, occupied).0 & pieces != 0 {
+                return None;
+            }
+        }
+        for rook in Bitboard(them & self.rooks) {
+            if attacks::rook_attacks(rook, occupied).0 & pieces != 0 {
+                return None;
+            }
+        }
+        if self.queens != 0 && balance.abs() >= 7 {
+            Some(crate::EvaluatorId::QueenConversion)
+        } else if self.queens == 0 {
+            Some(crate::EvaluatorId::RookConversion)
+        } else {
+            None
+        }
     }
 }
 
@@ -288,17 +355,55 @@ mod tests {
     }
 
     #[test]
-    fn rook_and_minor_can_win_the_rook_or_apply_pressure() {
+    fn major_and_minor_can_win_the_major_or_apply_pressure() {
         let state = test_state();
-        let bishop = board("7k/8/8/3r4/8/1B6/8/R3K3");
-        let knight = board("7k/8/8/3r4/8/2N5/8/R3K3");
-        for (b, id) in [(bishop, KRBvKR), (knight, KRNvKR)] {
+        for (fen, id) in [
+            ("7k/8/8/3r4/8/1B6/8/R3K3", KRBvKR),
+            ("7k/8/8/3r4/8/2N5/8/R3K3", KRNvKR),
+            ("7k/8/8/3q4/8/1B6/8/1Q2K3", KQBvKQ),
+            ("7k/8/8/3q4/8/2N5/8/1Q2K3", KQNvKQ),
+        ] {
+            let b = board(fen);
             assert_eq!(b.evaluator_id(), id);
             assert!(state.eval(&b, true) > 1000);
             assert!((-100..0).contains(&state.eval(&b, false)));
         }
         let stalemate = board("3k4/6R1/3N4/4r3/4K3/8/8/8");
         assert!(state.eval(&stalemate, true) < 100);
+    }
+
+    #[test]
+    fn quiet_conversions_favor_the_side_with_the_material_edge() {
+        for (fen, id, white) in [
+            ("6k1/8/8/8/8/8/P7/3QK3", QueenConversion, true),
+            ("3qk3/p7/8/8/8/8/8/6K1", QueenConversion, false),
+            ("6k1/8/8/8/8/8/P7/3RK3", RookConversion, true),
+            ("3rk3/p7/8/8/8/8/8/6K1", RookConversion, false),
+        ] {
+            let b = board(fen);
+            assert_eq!(b.evaluator_id(), id);
+            let score = test_state().eval(&b, white);
+            assert!(score > 0);
+            assert_eq!(test_state().eval(&b, !white), -score);
+        }
+    }
+
+    #[test]
+    fn counterplay_keeps_the_full_evaluator() {
+        for fen in [
+            "6k1/8/8/8/8/8/p7/3QK3",     // promotion
+            "6k1/8/8/8/2p5/3Q4/8/4K3",   // pawn attacks the queen
+            "6k1/8/8/8/8/2n5/P7/3QK3",   // knight fork
+            "6k1/8/8/8/6b1/8/P7/3QK3",   // bishop attacks the queen
+            "4r1k1/8/8/8/8/8/PPP5/3QK3", // check
+            "q5k1/8/8/8/8/8/PP6/R2QK3",  // queen counterplay
+            "6k1/p7/8/8/8/8/P7/3RK3",    // only a rook ahead
+        ] {
+            assert!(
+                !matches!(board(fen).evaluator_id(), QueenConversion | RookConversion),
+                "{fen}"
+            );
+        }
     }
 
     #[test]
@@ -363,10 +468,18 @@ mod tests {
 
     #[test]
     fn minor_duels_are_heuristic_draws() {
-        for fen in ["n6k/8/8/8/8/8/8/N6K", "b6k/8/8/8/8/8/8/N6K"] {
+        for (fen, id) in [
+            ("n6k/8/8/8/8/8/8/N6K", MinorDuel),
+            ("b6k/8/8/8/8/8/8/N6K", MinorDuel),
+            ("7k/8/8/8/8/8/8/NN5K", KNNvK),
+            ("b6k/8/8/8/8/8/8/BB5K", KBBvKB),
+            ("b6k/8/8/8/8/8/8/BN5K", KBNvKB),
+            ("n6k/8/8/8/8/8/8/BN5K", KBNvKN),
+        ] {
             let b = board(fen);
-            assert_eq!(b.evaluator_id(), MinorDuel);
+            assert_eq!(b.evaluator_id(), id);
             assert_eq!(test_state().eval(&b, true), 0);
+            assert_eq!(test_state().eval(&b, false), 0);
         }
     }
 }

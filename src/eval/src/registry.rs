@@ -52,7 +52,38 @@ macro_rules! registry {
     };
 }
 
-registry! { GeneralId, GENERAL_REGISTRY,
+// Keep exact pawn counts, partition bounds and weight paths in one place.
+// Unlisted balances continue to use their family evaluator.
+macro_rules! activity_registry {
+    (@name $class:ident) => { stringify!($class) };
+    (@name $class:ident $label:literal) => { $label };
+    ($kind:ident, $entries:ident, $($id:ident => $metadata:tt,)* ;
+     $(exact $method:ident ($path:literal, $key:expr, $pieces:literal) {
+         $(($x:literal, $y:literal) => $class:ident $(: $label:literal)?,)+
+     })+) => {
+        registry! { $kind, $entries,
+            $($id => $metadata,)*
+            $($($class => (concat!("endgame/", $path, "/", activity_registry!(@name $class $($label)?)),
+                           $pieces + $x + $y, $pieces + $x + $y, &[$key]),)+)+
+        }
+
+        impl $kind {
+            $(pub(super) fn $method(pawns: (u32, u32)) -> Option<Self> {
+                const ROUTES: [[Option<$kind>; 9]; 9] = {
+                    let mut routes = [[None; 9]; 9];
+                    $(
+                        assert!(routes[$x][$y].is_none());
+                        routes[$x][$y] = Some($kind::$class);
+                    )+
+                    routes
+                };
+                ROUTES[pawns.0 as usize][pawns.1 as usize]
+            })+
+        }
+    };
+}
+
+activity_registry! { GeneralId, GENERAL_REGISTRY,
     OpeningEqualPawns => ("openings/25-32-queens-and-minors-equal-pawns", 25, 32, ANY_MATERIAL),
     OpeningEqualPawnsOppositeFlanks => ("openings/25-32-queens-and-minors-equal-pawns-opposite-flanks", 25, 32, ANY_MATERIAL),
     OpeningEqualPawnsFullMinors => ("openings/25-32-8m-equal-pawns", 25, 32, ANY_MATERIAL),
@@ -151,6 +182,20 @@ registry! { GeneralId, GENERAL_REGISTRY,
     MidFlanksCloseOther => ("middlegame/17-24-gap0-1-flanks-other", 17, 24, ANY_MATERIAL),
     MidOppositeFlanksCloseOther => ("middlegame/17-24-gap0-1-opposite-flanks-other", 17, 24, ANY_MATERIAL),
 
+    Mid17To18CloseNoQueen => ("middlegame/17-18-gap0-1-noq", 17, 18, ANY_MATERIAL),
+    Mid17To18CloseNoQueen2R => ("middlegame/17-18-gap0-1-noq2r", 17, 18, ANY_MATERIAL),
+    Mid19To20CloseNoQueen => ("middlegame/19-20-gap0-1-noq", 19, 20, ANY_MATERIAL),
+    Mid19To20CloseNoQueen2R => ("middlegame/19-20-gap0-1-noq2r", 19, 20, ANY_MATERIAL),
+    Mid21To22CloseNoQueen => ("middlegame/21-22-gap0-1-noq", 21, 22, ANY_MATERIAL),
+    Mid23To24CloseNoQueen => ("middlegame/23-24-gap0-1-noq", 23, 24, ANY_MATERIAL),
+    Mid17To20WideNoQueen => ("middlegame/17-20-gap2plus-noq", 17, 20, ANY_MATERIAL),
+    Mid21To24WideNoQueen => ("middlegame/21-24-gap2plus-noq", 21, 24, ANY_MATERIAL),
+    Mid17To20FlanksCloseNoQueen2R => ("middlegame/17-20-gap0-1-flanks-noq2r", 17, 20, ANY_MATERIAL),
+    Mid17To20FlanksCloseNoQueen4R => ("middlegame/17-20-gap0-1-flanks-noq4r", 17, 20, ANY_MATERIAL),
+    Mid21To24FlanksCloseNoQueen4R => ("middlegame/21-24-gap0-1-flanks-noq4r", 21, 24, ANY_MATERIAL),
+    MidFlanksCloseNoQueen => ("middlegame/17-24-gap0-1-flanks-noq", 17, 24, ANY_MATERIAL),
+    MidOppositeFlanksCloseNoQueen => ("middlegame/17-24-gap0-1-opposite-flanks-noq", 17, 24, ANY_MATERIAL),
+
     End9To10CloseQueens => ("endgame/09-10-gap0-1-queens", 9, 10, ANY_MATERIAL),
     End11To12CloseQueens => ("endgame/11-12-gap0-1-queens", 11, 12, ANY_MATERIAL),
     End13To14CloseQueens => ("endgame/13-14-gap0-1-queens", 13, 14, ANY_MATERIAL),
@@ -161,38 +206,6 @@ registry! { GeneralId, GENERAL_REGISTRY,
     End9To12WideOddQueenDuel => ("endgame/09-12-gap2plus-odd-qvq", 9, 12, &[QUEENS]),
     End13To16WideEvenQueens => ("endgame/13-16-gap2plus-even-queens", 13, 16, ANY_MATERIAL),
     End13To16WideOddQueens => ("endgame/13-16-gap2plus-odd-queens", 13, 16, ANY_MATERIAL),
-
-    KRPvKB => ("endgame/rvb/KRPvKB", 5, 5, &[0x0100_0010]),
-    KRPvKBP => ("endgame/rvb/KRPvKBP", 6, 6, &[0x0100_0010]),
-    KRPPvKBP => ("endgame/rvb/KRPPvKBP", 7, 7, &[0x0100_0010]),
-    KBPPvKRP => ("endgame/rvb/KBPPvKRP", 7, 7, &[0x0100_0010]),
-    KRPPvKBPP => ("endgame/rvb/KRPPvKBPP", 8, 8, &[0x0100_0010]),
-    KRPvKNP => ("endgame/rvn/KRPvKNP", 6, 6, &[0x0100_0001]),
-    KNPPvKR => ("endgame/rvn/KNPPvKR", 6, 6, &[0x0100_0001]),
-    KNPPvKRP => ("endgame/rvn/KNPPvKRP", 7, 7, &[0x0100_0001]),
-    KRPPvKNPP => ("endgame/rvn/KRPPvKNPP", 8, 8, &[0x0100_0001]),
-    KRBPvKR => ("endgame/rbvr/KRBPvKR", 6, 6, &[0x0110_0100]),
-    KRBPvKRP => ("endgame/rbvr/KRBPvKRP", 7, 7, &[0x0110_0100]),
-    KRBPPvKR => ("endgame/rbvr/KRBPPvKR", 7, 7, &[0x0110_0100]),
-    KRBPvKRPP => ("endgame/rbvr/KRBPvKRPP", 8, 8, &[0x0110_0100]),
-    KRBPPvKRP => ("endgame/rbvr/KRBPPvKRP", 8, 8, &[0x0110_0100]),
-    KRNPvKR => ("endgame/rnvr/KRNPvKR", 6, 6, &[0x0101_0100]),
-    KRNPvKRP => ("endgame/rnvr/KRNPvKRP", 7, 7, &[0x0101_0100]),
-    KRNPPvKR => ("endgame/rnvr/KRNPPvKR", 7, 7, &[0x0101_0100]),
-    KRNPvKRPP => ("endgame/rnvr/KRNPvKRPP", 8, 8, &[0x0101_0100]),
-    KRNPPvKRP => ("endgame/rnvr/KRNPPvKRP", 8, 8, &[0x0101_0100]),
-
-    KQPvKQ => ("endgame/queens/KQPvKQ", 5, 5, &[QUEENS]),
-    KQPPvKQ => ("endgame/queens/KQPPvKQ", 6, 6, &[QUEENS]),
-    KQPvKQP => ("endgame/queens/KQPvKQP", 6, 6, &[QUEENS]),
-    KQPPvKQP => ("endgame/queens/KQPPvKQP", 7, 7, &[QUEENS]),
-    KQPPPvKQP => ("endgame/queens/KQPPPvKQP", 8, 8, &[QUEENS]),
-    KQPPvKQPP => ("endgame/queens/KQPPvKQPP", 8, 8, &[QUEENS]),
-    KQPPPvKQPP => ("endgame/queens/KQPPPvKQPP", 9, 9, &[QUEENS]),
-    KQPPPPvKQPP => ("endgame/queens/KQPPPPvKQPP", 10, 10, &[QUEENS]),
-    KQPPPvKQPPP => ("endgame/queens/KQPPPvKQPPP", 10, 10, &[QUEENS]),
-    KQPPPPvKQPPP => ("endgame/queens/KQPPPPvKQPPP", 11, 11, &[QUEENS]),
-    KQPPPPPvKQPPPPP => ("endgame/queens/KQPPPPPvKQPPPPP", 14, 14, &[QUEENS]),
 
     UnequalWideRookless0P => ("endgame/unequal-gap2plus-rookless-0p", 3, 8, ANY_MATERIAL),
     UnequalWideRookless1P => ("endgame/unequal-gap2plus-rookless-1p", 3, 8, ANY_MATERIAL),
@@ -213,45 +226,135 @@ registry! { GeneralId, GENERAL_REGISTRY,
     EqualWideNoMinor2PlusPQ => ("endgame/equal-gap4plus-no-minor-2pluspq", 3, 8, ANY_MATERIAL),
     EqualWideMinor0To1PQ => ("endgame/equal-gap4plus-minor-0-1pq", 3, 8, ANY_MATERIAL),
     EqualWideMinor2PlusPQ => ("endgame/equal-gap4plus-minor-2pluspq", 3, 8, ANY_MATERIAL),
+    ;
+    exact queens ("queens", QUEENS, 4) {
+        (1, 0) => KQPvKQ,
+        (2, 0) => KQPPvKQ,
+        (1, 1) => KQPvKQP,
+        (3, 0) => KQPPPvKQ,
+        (2, 1) => KQPPvKQP,
+        (3, 1) => KQPPPvKQP,
+        (2, 2) => KQPPvKQPP,
+        (3, 2) => KQPPPvKQPP,
+        (4, 2) => KQPPPPvKQPP,
+        (3, 3) => KQPPPvKQPPP,
+        (4, 3) => KQPPPPvKQPPP,
+        (5, 3) => KQPPPPPvKQPPP,
+        (4, 4) => KQPPPPvKQPPPP,
+        (5, 4) => KQPPPPPvKQPPPP,
+        (5, 5) => KQPPPPPvKQPPPPP,
+        (6, 5) => KQPPPPPPvKQPPPPP,
+    }
+    exact bvk ("bvk", 0x0010_0000, 3) {
+        (1, 0) => KBPvK,
+        (1, 1) => KBPvKP,
+        (0, 2) => KPPvKB,
+        (2, 1) => KBPPvKP,
+        (1, 2) => KPPvKBP,
+        (2, 2) => KBPPvKPP,
+        (1, 3) => KPPPvKBP,
+        (3, 2) => KBPPPvKPP,
+        (2, 3) => KPPPvKBPP,
+    }
+    exact nvk ("nvk", 0x0001_0000, 3) {
+        (1, 1) => KNPvKP,
+        (0, 2) => KPPvKN,
+        (2, 1) => KNPPvKP,
+        (1, 2) => KPPvKNP,
+        (2, 2) => KNPPvKPP,
+        (1, 3) => KPPPvKNP,
+        (2, 3) => KPPPvKNPP,
+    }
+    exact rvk ("rvk", 0x0100_0000, 3) {
+        (0, 2) => KPPvKR,
+        (1, 2) => KRPvKPP,
+        (0, 3) => KPPPvKR,
+        (2, 2) => KRPPvKPP,
+        (1, 3) => KPPPvKRP,
+        (2, 3) => KRPPvKPPP,
+    }
+    exact qnvqn ("qnvqn", 0x1001_1001, 6) {
+        (4, 3) => KQNPPPPvKQNPPP,
+        (4, 4) => KQNPPPPvKQNPPPP,
+        (5, 4) => KQNPPPPPvKQNPPPP,
+    }
+    exact qbvqb ("qbvqb", 0x1010_1010, 6) {
+        (3, 2) => KQBPPPvKQBPP,
+        (3, 3) => KQBPPPvKQBPPP,
+        (4, 3) => KQBPPPPvKQBPPP,
+        (4, 4) => KQBPPPPvKQBPPPP,
+        (5, 4) => KQBPPPPPvKQBPPPP,
+        (5, 5) => KQBPPPPPvKQBPPPPP,
+    }
+    exact qrvqr ("qrvqr", 0x1100_1100, 6) {
+        (3, 2) => KQRPPPvKQRPP,
+        (4, 2) => KQRPPPPvKQRPP,
+        (3, 3) => KQRPPPvKQRPPP,
+        (4, 3) => KQRPPPPvKQRPPP,
+        (5, 3) => KQRPPPPPvKQRPPP,
+        (4, 4) => KQRPPPPvKQRPPPP,
+        (5, 4) => KQRPPPPPvKQRPPPP,
+        (5, 5) => KQRPPPPPvKQRPPPPP,
+    }
+    exact qvr ("qvr", 0x1000_0100, 4) {
+        (0, 1) => KRPvKQ,
+        (1, 1) => KRPvKQP,
+        (0, 2) => KRPPvKQ,
+        (2, 1) => KQPPvKRP,
+        (1, 2) => KRPPvKQP,
+        (2, 2) => KRPPvKQPP,
+        (3, 2) => KQPPPvKRPP,
+    }
+    exact qbvqn ("qbvqn", 0x1010_1001, 6) {
+        (2, 3) => KQNPPPvKQBPP,
+        (3, 3) => KQNPPPvKQBPPP,
+        (4, 3) => KQBPPPPvKQNPPP,
+        (3, 4) => KQNPPPPvKQBPPP,
+        (4, 4) => KQNPPPPvKQBPPPP,
+        (5, 4) => KQBPPPPPvKQNPPPP,
+        (4, 5) => KQNPPPPPvKQBPPPP,
+        (5, 5) => KQNPPPPPvKQBPPPPP,
+    }
+    exact rvb ("rvb", 0x0100_0010, 4) {
+        (1, 0) => KRPvKB,
+        (2, 0) => KRPPvKB,
+        (1, 1) => KRPvKBP,
+        (0, 2) => KBPPvKR,
+        (2, 1) => KRPPvKBP,
+        (1, 2) => KBPPvKRP,
+        (3, 1) => KRPPPvKBP,
+        (2, 2) => KRPPvKBPP,
+        (1, 3) => KBPPPvKRP,
+    }
+    exact rvn ("rvn", 0x0100_0001, 4) {
+        (1, 0) => KRPvKN,
+        (1, 1) => KRPvKNP,
+        (0, 2) => KNPPvKR,
+        (2, 1) => KRPPvKNP,
+        (1, 2) => KNPPvKRP,
+        (2, 2) => KRPPvKNPP,
+        (1, 3) => KNPPPvKRP,
+    }
+    exact rbvr ("rbvr", 0x0110_0100, 5) {
+        (1, 0) => KRBPvKR,
+        (2, 0) => KRBPPvKR,
+        (1, 1) => KRBPvKRP,
+        (0, 2) => KRPPvKRB,
+        (2, 1) => KRBPPvKRP,
+        (1, 2) => KRBPvKRPP,
+        (0, 3) => KRPPPvKRB,
+    }
+    exact rnvr ("rnvr", 0x0101_0100, 5) {
+        (1, 0) => KRNPvKR,
+        (2, 0) => KRNPPvKR,
+        (1, 1) => KRNPvKRP,
+        (0, 2) => KRPPvKRN,
+        (2, 1) => KRNPPvKRP,
+        (1, 2) => KRNPvKRPP,
+    }
 }
 
-// Keep exact pawn counts, partition bounds and weight paths in one place.
-// Unlisted balances continue to use their family evaluator.
-macro_rules! queenless_registry {
-    ($($id:ident => $metadata:tt,)* ;
-     $(exact $method:ident ($path:literal, $key:literal) {
-         $(($x:literal, $y:literal) => $class:ident: $label:literal,)+
-     })+
-     $(split $parent:ident ($folder:literal, $family:ident) {
-         $(($a:literal, $b:literal) => $child:ident: $name:literal,)+
-     })+) => {
-        registry! { QueenlessId, QUEENLESS_REGISTRY,
-            $($id => $metadata,)*
-            $($($class => (concat!("endgame/", $path, "/", $label),
-                           6 + $x + $y, 6 + $x + $y, &[$key]),)+)+
-            $($($child => (concat!("endgame/", $folder, "/", $name),
-                           4 + $a + $b, 4 + $a + $b, &[$family]),)+)+
-        }
-
-        impl QueenlessId {
-            $(pub(super) fn $method(pawns: (u32, u32)) -> Option<Self> {
-                match pawns {
-                    $(($x, $y) => Some(Self::$class),)+
-                    _ => None,
-                }
-            })+
-
-            pub(super) fn by_pawns(self, pawns: (u32, u32)) -> Self {
-                match (self, pawns) {
-                    $($( (Self::$parent, ($a, $b)) => Self::$child, )+)+
-                    _ => self,
-                }
-            }
-        }
-    };
-}
-
-queenless_registry! {
+activity_registry! { QueenlessId, QUEENLESS_REGISTRY,
     End9To10CloseQueenless => ("endgame/09-10-gap0-1-queenless", 9, 10, ANY_MATERIAL),
     End9To10CloseOneRookEach => ("endgame/09-10-gap0-1-1r-each-noq", 9, 10, ANY_MATERIAL),
     End9To10CloseNoMajors => ("endgame/09-10-gap0-1-no-majors", 9, 10, ANY_MATERIAL),
@@ -270,22 +373,10 @@ queenless_registry! {
     End9To12WideOddOneRookEach => ("endgame/09-12-gap2plus-odd-1r-each-noq", 9, 12, ANY_MATERIAL),
     End13To16WideEvenQueenless => ("endgame/13-16-gap2plus-even-queenless", 13, 16, ANY_MATERIAL),
     End13To16WideOddQueenless => ("endgame/13-16-gap2plus-odd-queenless", 13, 16, ANY_MATERIAL),
-    KRPvKR => ("endgame/rooks/KRPvKR", 5, 5, &[ROOKS]),
-    KRPPvKR => ("endgame/rooks/KRPPvKR", 6, 6, &[ROOKS]),
-    KRPPPvKR => ("endgame/rooks/KRPPPvKR", 7, 7, &[ROOKS]),
-    KRPPPPvKR => ("endgame/rooks/KRPPPPvKR", 8, 8, &[ROOKS]),
     Rooks5P => ("endgame/rooks-5p", 9, 9, &[ROOKS]),
     Rooks6P => ("endgame/rooks-6p", 10, 10, &[ROOKS]),
     Rooks7P => ("endgame/rooks-7p", 11, 11, &[ROOKS]),
     Rooks8PlusP => ("endgame/rooks-8pplus", 12, 20, &[ROOKS]),
-    KRPvKRP => ("endgame/rooks/KRPvKRP", 6, 6, &[ROOKS]),
-    KRPPvKRP => ("endgame/rooks/KRPPvKRP", 7, 7, &[ROOKS]),
-    KRPPvKRPP => ("endgame/rooks/KRPPvKRPP", 8, 8, &[ROOKS]),
-    KRPPPvKRP => ("endgame/rooks/KRPPPvKRP", 8, 8, &[ROOKS]),
-    KRPPPvKRPPP => ("endgame/rooks/KRPPPvKRPPP", 10, 10, &[ROOKS]),
-    KRPPPPvKRPP => ("endgame/rooks/KRPPPPvKRPP", 10, 10, &[ROOKS]),
-    KRPPPPvKRPPP => ("endgame/rooks/KRPPPPvKRPPP", 11, 11, &[ROOKS]),
-    KRPPPPvKRPPPP => ("endgame/rooks/KRPPPPvKRPPPP", 12, 12, &[ROOKS]),
 
     BishopsSame => ("endgame/bvb-same", 5, 20, &[BISHOPS]),
     BishopsOpposite => ("endgame/bvb-opposite", 6, 20, &[BISHOPS]),
@@ -293,57 +384,191 @@ queenless_registry! {
     Knights => ("endgame/nvn", 5, 20, &[KNIGHTS]),
     ;
 
-    exact rbvrb_opposite ("rbvrb-opposite", 0x0110_0110) {
-        (1, 1) => KRBPvKRBP: "KRBPvKRBP",
-        (2, 1) => KRBPPvKRBP: "KRBPPvKRBP",
-        (3, 1) => KRBPPPvKRBP: "KRBPPPvKRBP",
-        (2, 2) => KRBPPvKRBPP: "KRBPPvKRBPP",
-        (3, 2) => KRBPPPvKRBPP: "KRBPPPvKRBPP",
-        (4, 2) => KRBPPPPvKRBPP: "KRBPPPPvKRBPP",
-        (3, 3) => KRBPPPvKRBPPP: "KRBPPPvKRBPPP",
-        (4, 3) => KRBPPPPvKRBPPP: "KRBPPPPvKRBPPP",
-        (4, 4) => KRBPPPPvKRBPPPP: "KRBPPPPvKRBPPPP",
-        (5, 4) => KRBPPPPPvKRBPPPP: "KRBPPPPPvKRBPPPP",
-        (5, 5) => KRBPPPPPvKRBPPPPP: "KRBPPPPPvKRBPPPPP",
+    exact rbvrb_opposite ("rbvrb-opposite", 0x0110_0110, 6) {
+        (1, 1) => KRBPvKRBP,
+        (2, 1) => KRBPPvKRBP,
+        (3, 1) => KRBPPPvKRBP,
+        (2, 2) => KRBPPvKRBPP,
+        (3, 2) => KRBPPPvKRBPP,
+        (4, 2) => KRBPPPPvKRBPP,
+        (3, 3) => KRBPPPvKRBPPP,
+        (4, 3) => KRBPPPPvKRBPPP,
+        (5, 3) => OppositeKRBPPPPPvKRBPPP: "KRBPPPPPvKRBPPP",
+        (4, 4) => KRBPPPPvKRBPPPP,
+        (5, 4) => KRBPPPPPvKRBPPPP,
+        (5, 5) => KRBPPPPPvKRBPPPPP,
     }
-    exact rbvrb_same ("rbvrb-same", 0x0110_0110) {
+    exact rbvrb_same ("rbvrb-same", 0x0110_0110, 6) {
         (1, 0) => SameKRBPvKRB: "KRBPvKRB",
         (2, 0) => SameKRBPPvKRB: "KRBPPvKRB",
         (1, 1) => SameKRBPvKRBP: "KRBPvKRBP",
+        (2, 1) => SameKRBPPvKRBP: "KRBPPvKRBP",
+        (3, 1) => SameKRBPPPvKRBP: "KRBPPPvKRBP",
+        (2, 2) => SameKRBPPvKRBPP: "KRBPPvKRBPP",
         (3, 2) => SameKRBPPPvKRBPP: "KRBPPPvKRBPP",
+        (4, 2) => SameKRBPPPPvKRBPP: "KRBPPPPvKRBPP",
+        (3, 3) => SameKRBPPPvKRBPPP: "KRBPPPvKRBPPP",
+        (4, 3) => SameKRBPPPPvKRBPPP: "KRBPPPPvKRBPPP",
+        (5, 3) => SameKRBPPPPPvKRBPPP: "KRBPPPPPvKRBPPP",
+        (4, 4) => SameKRBPPPPvKRBPPPP: "KRBPPPPvKRBPPPP",
+        (5, 4) => SameKRBPPPPPvKRBPPPP: "KRBPPPPPvKRBPPPP",
         (6, 4) => SameKRBPPPPPPvKRBPPPP: "KRBPPPPPPvKRBPPPP",
+        (5, 5) => SameKRBPPPPPvKRBPPPPP: "KRBPPPPPvKRBPPPPP",
     }
-    exact rbvrn ("rbvrn", 0x0110_0101) {
-        (1, 1) => KRBPvKRNP: "KRBPvKRNP",
-        (2, 1) => KRBPPvKRNP: "KRBPPvKRNP",
-        (1, 2) => KRNPPvKRBP: "KRNPPvKRBP",
-        (2, 2) => KRBPPvKRNPP: "KRBPPvKRNPP",
-        (3, 2) => KRBPPPvKRNPP: "KRBPPPvKRNPP",
-        (2, 3) => KRNPPPvKRBPP: "KRNPPPvKRBPP",
-        (3, 3) => KRBPPPvKRNPPP: "KRBPPPvKRNPPP",
-        (2, 4) => KRNPPPPvKRBPP: "KRNPPPPvKRBPP",
-        (4, 3) => KRBPPPPvKRNPPP: "KRBPPPPvKRNPPP",
-        (3, 4) => KRNPPPPvKRBPPP: "KRNPPPPvKRBPPP",
-        (3, 5) => KRNPPPPPvKRBPPP: "KRNPPPPPvKRBPPP",
-        (5, 4) => KRBPPPPPvKRNPPPP: "KRBPPPPPvKRNPPPP",
-        (4, 5) => KRNPPPPPvKRBPPPP: "KRNPPPPPvKRBPPPP",
-        (5, 5) => KRBPPPPPvKRNPPPPP: "KRBPPPPPvKRNPPPPP",
+    exact rbvrn ("rbvrn", 0x0110_0101, 6) {
+        (1, 1) => KRBPvKRNP,
+        (2, 1) => KRBPPvKRNP,
+        (1, 2) => KRNPPvKRBP,
+        (3, 1) => KRBPPPvKRNP,
+        (2, 2) => KRBPPvKRNPP,
+        (1, 3) => KRNPPPvKRBP,
+        (3, 2) => KRBPPPvKRNPP,
+        (2, 3) => KRNPPPvKRBPP,
+        (4, 2) => KRBPPPPvKRNPP,
+        (3, 3) => KRBPPPvKRNPPP,
+        (2, 4) => KRNPPPPvKRBPP,
+        (4, 3) => KRBPPPPvKRNPPP,
+        (3, 4) => KRNPPPPvKRBPPP,
+        (5, 3) => KRBPPPPPvKRNPPP,
+        (4, 4) => KRNPPPPvKRBPPPP,
+        (3, 5) => KRNPPPPPvKRBPPP,
+        (5, 4) => KRBPPPPPvKRNPPPP,
+        (4, 5) => KRNPPPPPvKRBPPPP,
+        (6, 4) => KRBPPPPPPvKRNPPPP,
+        (5, 5) => KRBPPPPPvKRNPPPPP,
     }
-    exact rnvrn ("rnvrn", 0x0101_0101) {
-        (1, 0) => KRNPvKRN: "KRNPvKRN",
-        (1, 1) => KRNPvKRNP: "KRNPvKRNP",
-        (2, 1) => KRNPPvKRNP: "KRNPPvKRNP",
-        (3, 1) => KRNPPPvKRNP: "KRNPPPvKRNP",
-        (2, 2) => KRNPPvKRNPP: "KRNPPvKRNPP",
-        (3, 2) => KRNPPPvKRNPP: "KRNPPPvKRNPP",
-        (4, 2) => KRNPPPPvKRNPP: "KRNPPPPvKRNPP",
-        (3, 3) => KRNPPPvKRNPPP: "KRNPPPvKRNPPP",
-        (4, 3) => KRNPPPPvKRNPPP: "KRNPPPPvKRNPPP",
-        (4, 4) => KRNPPPPvKRNPPPP: "KRNPPPPvKRNPPPP",
-        (5, 4) => KRNPPPPPvKRNPPPP: "KRNPPPPPvKRNPPPP",
+    exact rnvrn ("rnvrn", 0x0101_0101, 6) {
+        (1, 0) => KRNPvKRN,
+        (1, 1) => KRNPvKRNP,
+        (2, 1) => KRNPPvKRNP,
+        (3, 1) => KRNPPPvKRNP,
+        (2, 2) => KRNPPvKRNPP,
+        (3, 2) => KRNPPPvKRNPP,
+        (4, 2) => KRNPPPPvKRNPP,
+        (3, 3) => KRNPPPvKRNPPP,
+        (4, 3) => KRNPPPPvKRNPPP,
+        (5, 3) => KRNPPPPPvKRNPPP,
+        (4, 4) => KRNPPPPvKRNPPPP,
+        (5, 4) => KRNPPPPPvKRNPPPP,
+        (6, 4) => KRNPPPPPPvKRNPPPP,
+        (5, 5) => KRNPPPPPvKRNPPPPP,
     }
 
-    split BishopsOpposite ("bvb-opposite", BISHOPS) {
+    exact rrbvrrn ("rrbvrrn", 0x0210_0201, 8) {
+        (2, 3) => KRRNPPPvKRRBPP,
+        (3, 3) => KRRNPPPvKRRBPPP,
+        (4, 3) => KRRBPPPPvKRRNPPP,
+        (3, 4) => KRRNPPPPvKRRBPPP,
+        (5, 3) => KRRBPPPPPvKRRNPPP,
+        (4, 4) => KRRNPPPPvKRRBPPPP,
+        (3, 5) => KRRNPPPPPvKRRBPPP,
+    }
+    exact rrbvrrb ("rrbvrrb", 0x0210_0210, 8) {
+        (3, 2) => KRRBPPPvKRRBPP,
+        (3, 3) => KRRBPPPvKRRBPPP,
+        (4, 3) => KRRBPPPPvKRRBPPP,
+        (5, 3) => KRRBPPPPPvKRRBPPP,
+        (4, 4) => KRRBPPPPvKRRBPPPP,
+    }
+    exact rrnvrrn ("rrnvrrn", 0x0201_0201, 8) {
+        (3, 2) => KRRNPPPvKRRNPP,
+        (3, 3) => KRRNPPPvKRRNPPP,
+        (4, 3) => KRRNPPPPvKRRNPPP,
+        (4, 4) => KRRNPPPPvKRRNPPPP,
+    }
+    exact bnvbn ("bnvbn", 0x0011_0011, 6) {
+        (2, 1) => KBNPPvKBNP,
+        (3, 2) => KBNPPPvKBNPP,
+        (3, 3) => KBNPPPvKBNPPP,
+        (4, 3) => KBNPPPPvKBNPPP,
+        (4, 4) => KBNPPPPvKBNPPPP,
+        (5, 4) => KBNPPPPPvKBNPPPP,
+        (5, 5) => KBNPPPPPvKBNPPPPP,
+    }
+    exact bbvbn ("bbvbn", 0x0020_0011, 6) {
+        (2, 2) => KBNPPvKBBPP,
+        (3, 2) => KBBPPPvKBNPP,
+        (2, 3) => KBNPPPvKBBPP,
+        (3, 3) => KBNPPPvKBBPPP,
+        (4, 3) => KBBPPPPvKBNPPP,
+        (3, 4) => KBNPPPPvKBBPPP,
+        (4, 4) => KBNPPPPvKBBPPPP,
+        (5, 5) => KBNPPPPPvKBBPPPPP,
+    }
+    exact rbnvrbn ("rbnvrbn", 0x0111_0111, 8) {
+        (3, 2) => KRBNPPPvKRBNPP,
+        (3, 3) => KRBNPPPvKRBNPPP,
+        (4, 3) => KRBNPPPPvKRBNPPP,
+        (5, 3) => KRBNPPPPPvKRBNPPP,
+        (4, 4) => KRBNPPPPvKRBNPPPP,
+    }
+    exact rbbvrbn ("rbbvrbn", 0x0120_0111, 8) {
+        (3, 3) => KRBNPPPvKRBBPPP,
+        (4, 3) => KRBBPPPPvKRBNPPP,
+        (3, 4) => KRBNPPPPvKRBBPPP,
+        (4, 4) => KRBNPPPPvKRBBPPPP,
+    }
+    exact rbnvrnn ("rbnvrnn", 0x0111_0102, 8) {
+        (4, 4) => KRNNPPPPvKRBNPPPP,
+    }
+    exact rrvrr ("rrvrr", 0x0200_0200, 6) {
+        (2, 1) => KRRPPvKRRP,
+        (3, 1) => KRRPPPvKRRP,
+        (2, 2) => KRRPPvKRRPP,
+        (3, 2) => KRRPPPvKRRPP,
+        (4, 2) => KRRPPPPvKRRPP,
+        (3, 3) => KRRPPPvKRRPPP,
+        (4, 3) => KRRPPPPvKRRPPP,
+        (5, 3) => KRRPPPPPvKRRPPP,
+        (4, 4) => KRRPPPPvKRRPPPP,
+        (5, 4) => KRRPPPPPvKRRPPPP,
+        (6, 4) => KRRPPPPPPvKRRPPPP,
+        (5, 5) => KRRPPPPPvKRRPPPPP,
+    }
+    exact rbvr ("rbvr", 0x0110_0100, 5) {
+        (3, 1) => KRBPPPvKRP,
+        (2, 2) => KRBPPvKRPP,
+        (1, 3) => KRPPPvKRBP,
+        (3, 2) => KRBPPPvKRPP,
+        (2, 3) => KRPPPvKRBPP,
+        (4, 2) => KRBPPPPvKRPP,
+        (3, 3) => KRBPPPvKRPPP,
+        (2, 4) => KRPPPPvKRBPP,
+        (4, 3) => KRBPPPPvKRPPP,
+        (3, 4) => KRPPPPvKRBPPP,
+        (4, 4) => KRBPPPPvKRPPPP,
+        (3, 5) => KRPPPPPvKRBPPP,
+    }
+    exact rnvr ("rnvr", 0x0101_0100, 5) {
+        (3, 1) => KRNPPPvKRP,
+        (2, 2) => KRNPPvKRPP,
+        (1, 3) => KRPPPvKRNP,
+        (3, 2) => KRNPPPvKRPP,
+        (2, 3) => KRPPPvKRNPP,
+        (3, 3) => KRNPPPvKRPPP,
+        (2, 4) => KRPPPPvKRNPP,
+        (4, 3) => KRNPPPPvKRPPP,
+        (3, 4) => KRPPPPvKRNPPP,
+        (4, 4) => KRNPPPPvKRPPPP,
+        (3, 5) => KRPPPPPvKRNPPP,
+    }
+    exact rvb ("rvb", 0x0100_0010, 4) {
+        (3, 2) => KRPPPvKBPP,
+        (2, 3) => KBPPPvKRPP,
+        (3, 3) => KRPPPvKBPPP,
+        (2, 4) => KBPPPPvKRPP,
+        (3, 4) => KBPPPPvKRPPP,
+        (4, 4) => KRPPPPvKBPPPP,
+    }
+    exact rvn ("rvn", 0x0100_0001, 4) {
+        (3, 2) => KRPPPvKNPP,
+        (2, 3) => KNPPPvKRPP,
+        (3, 3) => KRPPPvKNPPP,
+        (2, 4) => KNPPPPvKRPP,
+        (3, 4) => KNPPPPvKRPPP,
+    }
+
+    exact opposite_bishops ("bvb-opposite", BISHOPS, 4) {
         (1, 1) => OppositeKBPvKBP: "KBPvKBP",
         (2, 0) => OppositeKBPPvKB: "KBPPvKB",
         (2, 1) => OppositeKBPPvKBP: "KBPPvKBP",
@@ -363,7 +588,7 @@ queenless_registry! {
         (6, 6) => OppositeKBPPPPPPvKBPPPPPP: "KBPPPPPPvKBPPPPPP",
     }
 
-    split BishopsSame ("bvb-same", BISHOPS) {
+    exact same_bishops ("bvb-same", BISHOPS, 4) {
         (1, 1) => SameKBPvKBP: "KBPvKBP",
         (2, 1) => SameKBPPvKBP: "KBPPvKBP",
         (2, 2) => SameKBPPvKBPP: "KBPPvKBPP",
@@ -382,64 +607,73 @@ queenless_registry! {
         (7, 7) => SameKBPPPPPPPvKBPPPPPPP: "KBPPPPPPPvKBPPPPPPP",
     }
 
-    split BishopKnight ("bvn", BISHOP_KNIGHT) {
-        (0, 1) => KNPvKB: "KNPvKB",
-        (0, 2) => KNPPvKB: "KNPPvKB",
-        (1, 0) => KBPvKN: "KBPvKN",
-        (1, 1) => KBPvKNP: "KBPvKNP",
-        (1, 2) => KNPPvKBP: "KNPPvKBP",
-        (1, 3) => KNPPPvKBP: "KNPPPvKBP",
-        (2, 0) => KBPPvKN: "KBPPvKN",
-        (2, 1) => KBPPvKNP: "KBPPvKNP",
-        (2, 2) => KBPPvKNPP: "KBPPvKNPP",
-        (2, 3) => KNPPPvKBPP: "KNPPPvKBPP",
-        (2, 4) => KNPPPPvKBPP: "KNPPPPvKBPP",
-        (3, 1) => KBPPPvKNP: "KBPPPvKNP",
-        (3, 2) => KBPPPvKNPP: "KBPPPvKNPP",
-        (3, 3) => KBPPPvKNPPP: "KBPPPvKNPPP",
-        (3, 4) => KNPPPPvKBPPP: "KNPPPPvKBPPP",
-        (3, 5) => KNPPPPPvKBPPP: "KNPPPPPvKBPPP",
-        (4, 2) => KBPPPPvKNPP: "KBPPPPvKNPP",
-        (4, 3) => KBPPPPvKNPPP: "KBPPPPvKNPPP",
-        (4, 4) => KBPPPPvKNPPPP: "KBPPPPvKNPPPP",
-        (4, 5) => KNPPPPPvKBPPPP: "KNPPPPPvKBPPPP",
-        (5, 3) => KBPPPPPvKNPPP: "KBPPPPPvKNPPP",
-        (5, 4) => KBPPPPPvKNPPPP: "KBPPPPPvKNPPPP",
-        (5, 5) => KBPPPPPvKNPPPPP: "KBPPPPPvKNPPPPP",
-        (5, 6) => KNPPPPPPvKBPPPPP: "KNPPPPPPvKBPPPPP",
-        (6, 6) => KBPPPPPPvKNPPPPPP: "KBPPPPPPvKNPPPPPP",
-        (7, 6) => KBPPPPPPPvKNPPPPPP: "KBPPPPPPPvKNPPPPPP",
+    exact bishop_knight ("bvn", BISHOP_KNIGHT, 4) {
+        (0, 1) => KNPvKB,
+        (0, 2) => KNPPvKB,
+        (1, 0) => KBPvKN,
+        (1, 1) => KBPvKNP,
+        (1, 2) => KNPPvKBP,
+        (1, 3) => KNPPPvKBP,
+        (2, 0) => KBPPvKN,
+        (2, 1) => KBPPvKNP,
+        (2, 2) => KBPPvKNPP,
+        (2, 3) => KNPPPvKBPP,
+        (2, 4) => KNPPPPvKBPP,
+        (3, 1) => KBPPPvKNP,
+        (3, 2) => KBPPPvKNPP,
+        (3, 3) => KBPPPvKNPPP,
+        (3, 4) => KNPPPPvKBPPP,
+        (3, 5) => KNPPPPPvKBPPP,
+        (4, 2) => KBPPPPvKNPP,
+        (4, 3) => KBPPPPvKNPPP,
+        (4, 4) => KBPPPPvKNPPPP,
+        (4, 5) => KNPPPPPvKBPPPP,
+        (5, 3) => KBPPPPPvKNPPP,
+        (5, 4) => KBPPPPPvKNPPPP,
+        (5, 5) => KBPPPPPvKNPPPPP,
+        (5, 6) => KNPPPPPPvKBPPPPP,
+        (6, 6) => KBPPPPPPvKNPPPPPP,
+        (7, 6) => KBPPPPPPPvKNPPPPPP,
     }
 
-    split Knights ("nvn", KNIGHTS) {
-        (1, 0) => KNPvKN: "KNPvKN",
-        (1, 1) => KNPvKNP: "KNPvKNP",
-        (2, 0) => KNPPvKN: "KNPPvKN",
-        (2, 1) => KNPPvKNP: "KNPPvKNP",
-        (2, 2) => KNPPvKNPP: "KNPPvKNPP",
-        (3, 1) => KNPPPvKNP: "KNPPPvKNP",
-        (3, 2) => KNPPPvKNPP: "KNPPPvKNPP",
-        (3, 3) => KNPPPvKNPPP: "KNPPPvKNPPP",
-        (4, 2) => KNPPPPvKNPP: "KNPPPPvKNPP",
-        (4, 3) => KNPPPPvKNPPP: "KNPPPPvKNPPP",
-        (4, 4) => KNPPPPvKNPPPP: "KNPPPPvKNPPPP",
-        (5, 3) => KNPPPPPvKNPPP: "KNPPPPPvKNPPP",
-        (5, 5) => KNPPPPPvKNPPPPP: "KNPPPPPvKNPPPPP",
-        (6, 4) => KNPPPPPPvKNPPPP: "KNPPPPPPvKNPPPP",
-        (6, 6) => KNPPPPPPvKNPPPPPP: "KNPPPPPPvKNPPPPPP",
+    exact knights ("nvn", KNIGHTS, 4) {
+        (1, 0) => KNPvKN,
+        (1, 1) => KNPvKNP,
+        (2, 0) => KNPPvKN,
+        (2, 1) => KNPPvKNP,
+        (2, 2) => KNPPvKNPP,
+        (3, 1) => KNPPPvKNP,
+        (3, 2) => KNPPPvKNPP,
+        (3, 3) => KNPPPvKNPPP,
+        (4, 2) => KNPPPPvKNPP,
+        (4, 3) => KNPPPPvKNPPP,
+        (4, 4) => KNPPPPvKNPPPP,
+        (5, 3) => KNPPPPPvKNPPP,
+        (5, 5) => KNPPPPPvKNPPPPP,
+        (6, 4) => KNPPPPPPvKNPPPP,
+        (6, 6) => KNPPPPPPvKNPPPPPP,
     }
 
-    split Rooks5P ("rooks", ROOKS) {
-        (3, 2) => KRPPPvKRPP: "KRPPPvKRPP",
-        (4, 1) => KRPPPPvKRP: "KRPPPPvKRP",
-    }
-
-    split Rooks8PlusP ("rooks", ROOKS) {
-        (5, 3) => KRPPPPPvKRPPP: "KRPPPPPvKRPPP",
-        (5, 4) => KRPPPPPvKRPPPP: "KRPPPPPvKRPPPP",
-        (5, 5) => KRPPPPPvKRPPPPP: "KRPPPPPvKRPPPPP",
-        (6, 5) => KRPPPPPPvKRPPPPP: "KRPPPPPPvKRPPPPP",
-        (7, 7) => KRPPPPPPPvKRPPPPPPP: "KRPPPPPPPvKRPPPPPPP",
+    exact rooks ("rooks", ROOKS, 4) {
+        (1, 0) => KRPvKR,
+        (2, 0) => KRPPvKR,
+        (1, 1) => KRPvKRP,
+        (3, 0) => KRPPPvKR,
+        (2, 1) => KRPPvKRP,
+        (4, 0) => KRPPPPvKR,
+        (3, 1) => KRPPPvKRP,
+        (2, 2) => KRPPvKRPP,
+        (4, 1) => KRPPPPvKRP,
+        (3, 2) => KRPPPvKRPP,
+        (4, 2) => KRPPPPvKRPP,
+        (3, 3) => KRPPPvKRPPP,
+        (4, 3) => KRPPPPvKRPPP,
+        (5, 3) => KRPPPPPvKRPPP,
+        (4, 4) => KRPPPPvKRPPPP,
+        (5, 4) => KRPPPPPvKRPPPP,
+        (5, 5) => KRPPPPPvKRPPPPP,
+        (6, 5) => KRPPPPPPvKRPPPPP,
+        (7, 7) => KRPPPPPPPvKRPPPPPPP,
     }
 }
 
@@ -477,6 +711,14 @@ pub enum EvaluatorId {
     KQvKQ,
     KRBvKR,
     KRNvKR,
+    KQBvKQ,
+    KQNvKQ,
+    KNNvK,
+    KBBvKB,
+    KBNvKN,
+    KBNvKB,
+    QueenConversion,
+    RookConversion,
     MinorDuel,
     QuietOppositeBishops,
     RookFortress,
@@ -497,6 +739,14 @@ impl EvaluatorId {
         Self::KQvKQ,
         Self::KRBvKR,
         Self::KRNvKR,
+        Self::KQBvKQ,
+        Self::KQNvKQ,
+        Self::KNNvK,
+        Self::KBBvKB,
+        Self::KBNvKN,
+        Self::KBNvKB,
+        Self::QueenConversion,
+        Self::RookConversion,
         Self::MinorDuel,
         Self::QuietOppositeBishops,
         Self::RookFortress,
@@ -551,6 +801,14 @@ impl EvaluatorId {
             Self::KQvKQ => ("endgame/KQvKQ", (4, 4), &[QUEENS]),
             Self::KRBvKR => ("endgame/KRBvKR", (5, 5), &[0x0110_0100]),
             Self::KRNvKR => ("endgame/KRNvKR", (5, 5), &[0x0101_0100]),
+            Self::KQBvKQ => ("endgame/KQBvKQ", (5, 5), &[0x1010_1000]),
+            Self::KQNvKQ => ("endgame/KQNvKQ", (5, 5), &[0x1001_1000]),
+            Self::KNNvK => ("endgame/KNNvK", (4, 4), &[0x0002_0000]),
+            Self::KBBvKB => ("endgame/KBBvKB", (5, 5), &[0x0020_0010]),
+            Self::KBNvKN => ("endgame/KBNvKN", (5, 5), &[0x0011_0001]),
+            Self::KBNvKB => ("endgame/KBNvKB", (5, 5), &[0x0011_0010]),
+            Self::QueenConversion => ("endgame/queen-conversion", (4, 16), ANY_MATERIAL),
+            Self::RookConversion => ("endgame/rook-conversion", (4, 16), ANY_MATERIAL),
             Self::MinorDuel => (
                 "endgame/minor-duel",
                 (4, 4),
@@ -582,10 +840,37 @@ impl EvaluatorId {
 
 impl GeneralId {
     fn profile(self) -> Profile {
+        use GeneralId::*;
+        match self {
+            OpeningEqualMaterialQueenless
+            | OpeningUnequalMaterialQueenless
+            | Mid17To18CloseNoQueen
+            | Mid17To18CloseNoQueen2R
+            | Mid19To20CloseNoQueen
+            | Mid19To20CloseNoQueen2R
+            | Mid21To22CloseNoQueen
+            | Mid23To24CloseNoQueen
+            | Mid17To20WideNoQueen
+            | Mid21To24WideNoQueen
+            | Mid17To20FlanksCloseNoQueen2R
+            | Mid17To20FlanksCloseNoQueen4R
+            | Mid21To24FlanksCloseNoQueen4R
+            | MidFlanksCloseNoQueen
+            | MidOppositeFlanksCloseNoQueen => return Profile::NoQueen,
+            Mid17To20FlanksClose2Q0R
+            | UnequalWideRookless0P
+            | UnequalWideRookless1P
+            | UnequalWideRookless2P
+            | UnequalWideRookless3PlusP => return Profile::QueenMinor,
+            EqualWideNoMinor0To1PQ | EqualWideNoMinor2PlusPQ => return Profile::QueenRook,
+            _ => (),
+        }
         match GENERAL_REGISTRY[self as usize].metadata.material_keys {
             [QUEENS] => Profile::Queens,
-            [0x0100_0010 | 0x0110_0100] => Profile::RookBishop,
-            [0x0100_0001 | 0x0101_0100] => Profile::RookKnight,
+            [0x1100_1100 | 0x1000_0100 | 0x0100_0000] => Profile::QueenRook,
+            [0x1010_1001 | 0x1010_1010 | 0x1001_1001] => Profile::QueenMinor,
+            [0x0100_0010 | 0x0110_0100 | 0x0010_0000] => Profile::RookBishop,
+            [0x0100_0001 | 0x0101_0100 | 0x0001_0000] => Profile::RookKnight,
             _ => Profile::Attack,
         }
     }
@@ -593,10 +878,22 @@ impl GeneralId {
 
 impl QueenlessId {
     fn profile(self) -> Profile {
-        if QUEENLESS_REGISTRY[self as usize].metadata.material_keys == [ROOKS] {
-            Profile::Rooks
-        } else {
-            Profile::Queenless
+        // Fold material features only when both sides have the same
+        // number of rooks and minors. Bishops and knights count equally.
+        let &[key] = QUEENLESS_REGISTRY[self as usize].metadata.material_keys else {
+            return Profile::Queenless;
+        };
+        let counts = |side: u32| ((side >> 8) & 15, ((side >> 4) & 15) + (side & 15));
+        let (rooks, minors) = counts(key);
+        if counts(key >> 16) != (rooks, minors) {
+            return Profile::Queenless;
+        }
+        match rooks + minors {
+            1 if rooks == 1 => Profile::Rooks,
+            1 => Profile::Minors,
+            2 => Profile::TwoEach,
+            3 => Profile::ThreeEach,
+            _ => Profile::Queenless,
         }
     }
 }

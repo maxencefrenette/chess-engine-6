@@ -112,9 +112,17 @@ impl EvalState {
             EvaluatorId::KQvK => &endgame::LoneMajor::<true>,
             EvaluatorId::KRvKR => &endgame::MajorDuel::<false>,
             EvaluatorId::KQvKQ => &endgame::MajorDuel::<true>,
-            EvaluatorId::KRBvKR => &endgame::RookPlusMinor::<true>,
-            EvaluatorId::KRNvKR => &endgame::RookPlusMinor::<false>,
-            EvaluatorId::MinorDuel
+            EvaluatorId::KRBvKR => &endgame::MajorPlusMinor::<false, true>,
+            EvaluatorId::KRNvKR => &endgame::MajorPlusMinor::<false, false>,
+            EvaluatorId::QueenConversion => &endgame::Conversion::<true>,
+            EvaluatorId::RookConversion => &endgame::Conversion::<false>,
+            EvaluatorId::KQBvKQ => &endgame::MajorPlusMinor::<true, true>,
+            EvaluatorId::KQNvKQ => &endgame::MajorPlusMinor::<true, false>,
+            EvaluatorId::KNNvK
+            | EvaluatorId::KBBvKB
+            | EvaluatorId::KBNvKN
+            | EvaluatorId::KBNvKB
+            | EvaluatorId::MinorDuel
             | EvaluatorId::QuietOppositeBishops
             | EvaluatorId::RookFortress => &endgame::LikelyDraw,
             EvaluatorId::KBPvKB => &endgame::OppositeBishopsPawn,

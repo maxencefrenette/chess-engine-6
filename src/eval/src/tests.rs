@@ -96,11 +96,11 @@ fn routes_general_by_count_and_material() {
         ),
         (
             "2kr3r/pppppppp/8/8/8/8/PPPPPPPP/R4RK1",
-            Route(MidOppositeFlanksCloseOther),
+            Route(MidOppositeFlanksCloseNoQueen),
         ),
         (
             "r4rk1/pppppppp/8/8/8/8/PPPPPPPP/R4RK1",
-            Route(Mid21To24FlanksCloseOther4R),
+            Route(Mid21To24FlanksCloseNoQueen4R),
         ),
         (
             "2kr1q1r/pppppppp/8/8/8/8/PPPPPPPP/R2Q1RK1",
@@ -108,11 +108,11 @@ fn routes_general_by_count_and_material() {
         ),
         (
             "2kr3r/pppppppp/8/8/8/8/PPPPPP2/R4RK1",
-            Route(Mid17To20WideOther),
+            Route(Mid17To20WideNoQueen),
         ),
         (
             "2kr3r/pppppppp/8/8/8/8/PPPPPPPP/R3K2R",
-            Route(Mid21To22CloseOther),
+            Route(Mid21To22CloseNoQueen),
         ),
         (
             "rnbqkbnr/pp6/8/8/8/8/PP6/RNBQKBNR",
@@ -129,11 +129,11 @@ fn routes_general_by_count_and_material() {
         ("rnbqkbnr/8/8/8/8/8/8/RNBQKBNR", Route(End15To16CloseQueens)), // 16
         (
             "r3k2r/pppp4/8/8/8/8/PPP5/R3K2R",
-            EvaluatorId::Queenless(End13To14CloseQueenless),
+            EvaluatorId::Queenless(KRRPPPPvKRRPPP),
         ), // 13
         (
             "r3k2r/ppp5/8/8/8/8/PPP5/R3K2R",
-            EvaluatorId::Queenless(End11To12CloseQueenless),
+            EvaluatorId::Queenless(KRRPPPvKRRPPP),
         ), // 12
         (
             "r3k2r/ppp5/8/8/8/8/8/R3K2R",
@@ -141,11 +141,11 @@ fn routes_general_by_count_and_material() {
         ), // 9, odd and unbalanced
         (
             "r3k2r/pp6/8/8/8/8/P7/R3K2R",
-            EvaluatorId::Queenless(End9To10CloseQueenless),
+            EvaluatorId::Queenless(KRRPPvKRRP),
         ), // 9
         (
             "r3k2r/ppp5/8/8/8/8/P7/R3K2R",
-            EvaluatorId::Queenless(End9To12WideEvenQueenless),
+            EvaluatorId::Queenless(KRRPPPvKRRP),
         ),
         ("r3k2r/p7/8/8/8/8/P7/R3K2R", Route(Equal2P)), // 8
         ("r3k2r/8/8/8/8/8/PP6/R3K2R", Route(UnequalWideWithRook2P)),
@@ -189,13 +189,10 @@ fn distinguishes_material_within_a_piece_count_bucket() {
         ),
         (
             "r2bk3/pppppp2/8/8/8/8/PPPPPP2/R2BK3",
-            Route(Mid17To18CloseOther2R),
+            Route(Mid17To18CloseNoQueen2R),
         ),
         ("r2bk3/pp6/8/8/8/8/PP6/R2BK3", Queenless(KRBPPvKRBPP)),
-        (
-            "r2bk3/pp6/8/8/8/8/PP6/R1B1K3",
-            Queenless(End9To10CloseOneRookEach),
-        ),
+        ("r2bk3/pp6/8/8/8/8/PP6/R1B1K3", Queenless(SameKRBPPvKRBPP)),
         (
             "1n1bk3/pp6/8/8/8/8/PP6/1N1BK3",
             Queenless(End9To10CloseNoMajors),
@@ -227,10 +224,7 @@ fn distinguishes_material_within_a_piece_count_bucket() {
 #[test]
 fn queen_presence_and_piece_count_select_the_trained_weights() {
     for (fen, name) in [
-        (
-            "r3k2r/pp6/8/8/8/8/P7/R3K2R",
-            "endgame/09-10-gap0-1-queenless",
-        ),
+        ("r3k2r/pp6/8/8/8/8/P7/R3K2R", "endgame/rrvrr/KRRPPvKRRP"),
         ("q3k2r/pp6/8/8/8/8/P7/Q3K2R", "endgame/09-10-gap0-1-queens"),
         (
             "r2qk2r/pppp4/8/8/8/8/P7/R2QK2R",
@@ -246,7 +240,7 @@ fn queen_presence_and_piece_count_select_the_trained_weights() {
         ),
         (
             "r2bk2r/ppppp3/8/8/8/8/PPPPP3/R2BK2R",
-            "middlegame/17-18-gap0-1-other",
+            "middlegame/17-18-gap0-1-noq",
         ),
     ] {
         assert_eq!(board(fen).evaluator_id().name(), name, "{fen}");
@@ -264,13 +258,30 @@ fn material_names_route_to_their_own_evaluators() {
         (rank(pieces), rank(pawns))
     }
 
-    for id in EvaluatorId::trainable().chain(EvaluatorId::FIXED.iter().copied()) {
+    // A wrong partition filter silently drops the model's training rows.
+    fn material(side: &str) -> u32 {
+        side.bytes()
+            .map(|piece| match piece {
+                b'Q' => 0x1000,
+                b'R' => 0x0100,
+                b'B' => 0x0010,
+                b'N' => 0x0001,
+                _ => 0,
+            })
+            .sum()
+    }
+
+    for id in EvaluatorId::all() {
         let label = id.name().rsplit('/').next().unwrap();
         if !label.starts_with('K') {
             continue;
         }
         let (white, black) = label.split_once('v').unwrap();
         assert!(white.len() >= black.len(), "{label}");
+        let count = (white.len() + black.len()) as u32;
+        let (a, b) = (material(white), material(black));
+        assert_eq!(id.piece_range(), (count, count), "{label}");
+        assert_eq!(id.material_keys(), &[a.max(b) << 16 | a.min(b)], "{label}");
         let (w, wp) = ranks(white);
         let (b, bp) = ranks(black);
         let b = if id.name().starts_with("endgame/bvb-same/") {
@@ -354,19 +365,13 @@ fn routes_material_endings_by_pawns_queens_and_minors() {
             "4k3/8/8/8/8/8/PPP5/2B1K3",
             "endgame/unequal-gap2plus-rookless-3pplus",
         ),
-        (
-            "4k3/8/8/8/8/8/PPP5/R3K3",
-            "endgame/unequal-gap2plus-rook-3pplus",
-        ),
-        ("4k2r/8/8/8/8/8/PP6/2B1K3", "endgame/unequal-gap0-1-2pq"),
+        ("4k3/8/8/8/8/8/PPP5/R3K3", "endgame/rook-conversion"),
+        ("4k2r/8/8/8/8/8/PP6/2B1K3", "endgame/rvb/KBPPvKR"),
         (
             "4k2r/8/8/8/8/8/8/3QK3",
             "endgame/equal-gap4plus-no-minor-0-1pq",
         ),
-        (
-            "4k3/p7/8/8/8/8/8/3QK3",
-            "endgame/equal-gap4plus-no-minor-2pluspq",
-        ),
+        ("4k3/p7/8/8/8/8/8/3QK3", "endgame/queen-conversion"),
         (
             "4k1n1/8/8/8/8/8/8/3QK3",
             "endgame/equal-gap4plus-minor-0-1pq",
@@ -469,7 +474,7 @@ fn requires_one_rook_each_and_at_least_one_pawn() {
             EvaluatorId::Queenless(Rooks8PlusP),
         ),
         ("4k2r/8/8/8/8/8/8/R3K3", EvaluatorId::KRvKR),
-        ("4k3/8/8/8/8/8/P7/R3K2R", Route(UnequalWideWithRook1P)),
+        ("4k3/8/8/8/8/8/P7/R3K2R", EvaluatorId::RookConversion),
         ("4k2r/8/8/8/8/8/P7/RN2K3", Route(KRNPvKR)),
     ] {
         assert_eq!(board(fen).evaluator_id(), expected);

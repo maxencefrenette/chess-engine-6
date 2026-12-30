@@ -15,30 +15,63 @@ mod threats;
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(crate) enum Profile {
     Attack,
+    NoQueen,
     Queens,
+    QueenRook,
+    QueenMinor,
     RookBishop,
     RookKnight,
     Queenless,
+    Minors,
+    TwoEach,
+    ThreeEach,
     Rooks,
 }
 
 impl Profile {
     pub const fn roles(self) -> u8 {
         match self {
+            Self::NoQueen => ALL & !(1 << 4),
             Self::Queens => QUEENS,
+            Self::QueenRook => QUEENS | (1 << 3),
+            Self::QueenMinor => ALL & !(1 << 3),
             Self::RookBishop => ROOK_BISHOP,
             Self::RookKnight => ROOK_KNIGHT,
             _ => ALL,
         }
     }
 
-    pub fn rows(self) -> usize {
+    // These profiles have equal non-pawn values and counts on both sides.
+    pub(super) const fn cached_pieces(self) -> Option<usize> {
+        if cfg!(feature = "training") {
+            return None;
+        }
+        match self {
+            Self::Minors | Self::Rooks => Some(1),
+            Self::TwoEach => Some(2),
+            Self::ThreeEach => Some(3),
+            _ => None,
+        }
+    }
+
+    pub const fn rows(self) -> usize {
         self.full_rows() - omitted(self.roles())
     }
 
-    pub fn full_rows(self) -> usize {
+    pub(super) const fn table_len(self) -> usize {
+        self.rows()
+            + if self.cached_pieces().is_some() {
+                9 * 9
+            } else {
+                0
+            }
+    }
+
+    pub const fn full_rows(self) -> usize {
         match self {
-            Self::Queenless => MATERIAL_BY_PAWNS.end,
+            Self::Queenless | Self::Minors | Self::TwoEach | Self::ThreeEach => {
+                MATERIAL_BY_PAWNS.end
+            }
             Self::Rooks => ROOK_PAWN_DISTANCE.end,
             _ => SHELTER.end,
         }
@@ -50,7 +83,9 @@ impl Profile {
 trait Layout {
     const PROFILE: Profile;
     const MASK: u8 = Self::PROFILE.roles();
-    const ATTACK: bool = !matches!(Self::PROFILE, Profile::Queenless | Profile::Rooks);
+    const ATTACK: bool = Self::PROFILE.full_rows() == SHELTER.end;
+    const MINORS: bool = matches!(Self::PROFILE, Profile::Minors);
+    const FOLD: bool = Self::PROFILE.cached_pieces().is_some();
     const ROOKS: bool = matches!(Self::PROFILE, Profile::Rooks);
 }
 
@@ -59,28 +94,57 @@ trait Layout {
 const MAX_INDICES: usize = 16 * (2 + 8) + 48;
 
 #[derive(Default)]
-pub(in crate::activity) struct Indices(arrayvec::ArrayVec<u16, MAX_INDICES>);
+pub(in crate::activity) struct Indices<'a> {
+    ids: arrayvec::ArrayVec<u16, MAX_INDICES>,
+    table: &'a [super::Row],
+}
 
-impl Indices {
+impl Indices<'_> {
     #[inline(always)]
     fn push(&mut self, index: usize) {
-        self.0.push(index as u16);
+        self.ids.push(index as u16);
+        debug_assert!(self.table.is_empty() || index < self.table.len());
+        // Request both cache lines while extracting features. Accumulation
+        // still indexes the table normally, with a checked load.
+        #[cfg(target_arch = "x86_64")]
+        {
+            use std::arch::x86_64::{_MM_HINT_T0, _mm_prefetch};
+            let ptr = self.table.as_ptr().wrapping_add(index).cast::<i8>();
+            // SAFETY: SSE is available on x86-64. Prefetch never
+            // dereferences the pointer, including on an untrained model.
+            unsafe {
+                _mm_prefetch::<_MM_HINT_T0>(ptr);
+                _mm_prefetch::<_MM_HINT_T0>(ptr.wrapping_add(64));
+            }
+        }
     }
 
     pub fn as_slice(&self) -> &[u16] {
-        &self.0
+        &self.ids
     }
 }
 
 #[derive(Default)]
-pub(in crate::activity) struct Features {
+pub(in crate::activity) struct Features<'a> {
     /// Side to move first, then the opponent.
-    pub sides: [Indices; 2],
+    pub sides: [Indices<'a>; 2],
     pub material: i32,
     pub capture: i32,
 }
 
-impl Features {
+impl<'a> Features<'a> {
+    #[inline]
+    pub fn new(table: &'a [super::Row]) -> Self {
+        Self {
+            sides: std::array::from_fn(|_| Indices {
+                table,
+                ..Indices::default()
+            }),
+            material: 0,
+            capture: 0,
+        }
+    }
+
     #[cfg(test)]
     fn extract(board: &EvalBoard, white: bool, profile: Profile) -> Self {
         let mut features = Self::default();
@@ -93,7 +157,7 @@ impl Features {
     #[inline]
     pub fn fill(&mut self, board: &EvalBoard, white: bool, profile: Profile) {
         for indices in &mut self.sides {
-            indices.0.clear();
+            indices.ids.clear();
         }
         macro_rules! dispatch {
             ($($name:ident),+) => {
@@ -106,7 +170,10 @@ impl Features {
                 }
             }
         }
-        dispatch!(Attack, Queens, RookBishop, RookKnight, Queenless, Rooks);
+        dispatch!(
+            Attack, NoQueen, Queens, QueenRook, QueenMinor, RookBishop, RookKnight, Queenless,
+            Minors, TwoEach, ThreeEach, Rooks
+        );
     }
 
     #[inline(always)]
@@ -179,7 +246,9 @@ impl Squares {
     #[inline]
     fn piece<L: Layout>(&self, role: usize, relative: usize) -> usize {
         if L::ATTACK {
-            KING_PIECE_SQUARE.row((self.bucket * 5 + role) * 64 + relative) - omitted(L::MASK)
+            let role = (L::MASK & ((1 << role) - 1)).count_ones() as usize;
+            let index = (self.bucket * roles_per_bucket(L::MASK) + role) * 64 + relative;
+            KING_PIECE_SQUARE.row(index) - omitted_contacts(L::MASK)
         } else {
             PIECE_SQUARE.row(role * 128 + self.flank + relative)
         }
@@ -331,7 +400,9 @@ impl Side {
             add(1, board.knights, 3, |sq, _| attacks::knight_attacks(sq));
             add(2, board.bishops, 3, attacks::bishop_attacks);
         }
-        add(3, board.rooks, 5, attacks::rook_attacks);
+        if !L::MINORS {
+            add(3, board.rooks, 5, attacks::rook_attacks);
+        }
         if L::ATTACK {
             add(4, board.queens, 9, attacks::queen_attacks);
             contacts(rows, 5, king, zone);
@@ -347,8 +418,16 @@ impl Side {
             all,
             twice,
             material,
-            diagonal: attacks::bishop_attacks(king, occupied).0,
-            straight: attacks::rook_attacks(king, occupied).0,
+            diagonal: if L::ROOKS {
+                0
+            } else {
+                attacks::bishop_attacks(king, occupied).0
+            },
+            straight: if L::MINORS {
+                0
+            } else {
+                attacks::rook_attacks(king, occupied).0
+            },
         }
     }
 }
@@ -358,9 +437,65 @@ mod tests {
     use super::*;
     use crate::bitboard::board;
 
+    #[cfg(not(feature = "training"))]
+    #[test]
+    fn cached_material_matches_individual_training_rows() {
+        use crate::activity::{Activity, Row, WIDTH};
+
+        fn check<L: Layout>(fen: &str) {
+            let profile = L::PROFILE;
+            let mut model = Activity::new(profile);
+            model.table = (0..profile.rows())
+                .map(|i| Row(std::array::from_fn(|j| ((i * 71 + j) % 137) as i16 - 68)))
+                .collect();
+            let bytes = model.encode();
+            let loaded = Activity::decode(profile, &bytes).unwrap();
+            assert_eq!(loaded.table.len(), profile.rows() + 81);
+            assert_eq!(loaded.encode(), bytes);
+
+            let b = board(fen);
+            let mut separate = Features::new(&model.table);
+            separate.extract_profile::<L>(&b, true);
+            let mut cached = Features::new(&loaded.table);
+            cached.fill(&b, true, profile);
+            for (a, b) in separate.sides.iter().zip(&cached.sides) {
+                assert!(a.ids.len() > b.ids.len());
+                for i in 0..WIDTH {
+                    let sum = |side: &Indices| {
+                        side.ids
+                            .iter()
+                            .map(|&id| i32::from(side.table[id as usize].0[i]))
+                            .sum::<i32>()
+                    };
+                    assert_eq!(sum(a), sum(b), "{profile:?}, lane {i}");
+                }
+            }
+        }
+        macro_rules! unfolded {
+            ($name:ident, $fen:literal) => {{
+                struct Unfolded;
+                impl Layout for Unfolded {
+                    const PROFILE: Profile = Profile::$name;
+                    const FOLD: bool = false;
+                }
+                check::<Unfolded>($fen);
+            }};
+        }
+        unfolded!(Rooks, "r3k3/pp6/8/8/8/8/PPPP4/R3K3");
+        unfolded!(Minors, "1n2k3/p7/8/8/8/8/PP6/2B1K3");
+        unfolded!(TwoEach, "rn2k3/ppp5/8/8/8/8/PP6/R1B1K3");
+        unfolded!(ThreeEach, "rnb1k3/ppp5/8/8/8/8/P7/R1B1KB2");
+    }
+
     #[test]
     fn reduced_contacts_preserve_the_full_feature_sequence() {
         for (profile, fen) in [
+            (
+                Profile::NoQueen,
+                "rnb1k2r/pppp1ppp/8/8/8/8/PPPP1PPP/RNB1K2R",
+            ),
+            (Profile::QueenMinor, "4k3/2nqp3/8/8/8/8/3PQB2/4K3"),
+            (Profile::QueenRook, "4k3/2rqp3/8/8/8/8/3PQR2/4K3"),
             (Profile::Queens, "4k3/3qp3/8/8/8/8/3PQ3/4K3"),
             (Profile::RookBishop, "4k3/3rp3/8/8/8/8/3PBR2/4K3"),
             (Profile::RookKnight, "4k3/3rp3/8/8/8/8/3PNR2/4K3"),
@@ -517,7 +652,7 @@ mod tests {
                 assert!(
                     side.as_slice()
                         .iter()
-                        .all(|&i| usize::from(i) < profile.rows())
+                        .all(|&i| usize::from(i) < profile.table_len())
                 );
             }
         }

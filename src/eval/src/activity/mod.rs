@@ -97,7 +97,7 @@ impl Activity {
 
 impl Evaluator for Activity {
     fn eval(&self, board: &EvalBoard, white: bool) -> i32 {
-        let mut features = Features::default();
+        let mut features = Features::new(&self.table);
         features.fill(board, white, self.profile);
         self.score(&features, self.residual(&features))
     }

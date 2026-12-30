@@ -24,7 +24,7 @@ pub(super) fn prepare(
     let mut residual = Vec::with_capacity(n);
     let mut before = 0.;
     let mut wdl_scale = Vec::with_capacity(n);
-    let mut x = Features::default();
+    let mut x = Features::new(&model.table);
     for s in samples {
         x.fill(&s.board, s.white_to_move, model.profile);
         let out = model.residual(&x);

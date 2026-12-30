@@ -1,12 +1,12 @@
 //! Little-endian quantized tables followed by the floating-point readout.
 //! Change the version when changing feature order, scales or activations.
-use super::layout::{ALL, CONTACTS, LINK_COUNTS};
+use super::layout::{ALL, CONTACTS, KING_PIECE_SQUARE, LINK_COUNTS};
 use super::{Activity, HIDDEN, Profile, Row, WIDTH};
 use anyhow::{Result, ensure};
 
 impl Profile {
     // Checkpoints use the original feature IDs so a full model can seed a
-    // specialist. Only keep contacts whose target and attacker can occur.
+    // specialist. Skip impossible contact and piece-square rows.
     pub(super) fn row_ids(self) -> impl Iterator<Item = usize> {
         let mask = self.roles();
         let mut spans = Vec::new();
@@ -23,14 +23,53 @@ impl Profile {
                     start += len;
                 }
             }
-            spans.push(CONTACTS.end..self.full_rows());
+            for bucket in 0..24 {
+                for role in 0..5 {
+                    if mask & (1 << role) != 0 {
+                        let start = KING_PIECE_SQUARE.row((bucket * 5 + role) * 64);
+                        spans.push(start..start + 64);
+                    }
+                }
+            }
+            spans.push(KING_PIECE_SQUARE.end..self.full_rows());
         }
         spans.into_iter().flatten()
     }
 
+    // Both sides have equal non-pawn material. Cache its contribution for
+    // each possible pair of pawn counts, keeping the original rows for training.
+    fn cache_duels(self, table: &mut Vec<Row>) {
+        use super::layout::*;
+        let Some(pieces) = self.cached_pieces() else {
+            return;
+        };
+        for us in 0..=8 {
+            for them in 0..=8 {
+                let gap = us as i32 - them as i32;
+                let mut sum = Row([0; WIDTH]);
+                let mut add = |i: usize| {
+                    for (x, w) in sum.0.iter_mut().zip(table[i].0) {
+                        *x = x.saturating_add(w);
+                    }
+                };
+                for index in material_rows(us, them, pieces, pieces, gap) {
+                    add(index);
+                }
+                if self == Self::Rooks {
+                    add(BISHOPS.row(0));
+                    add(SAFE_MINOR_MOVES.row(0));
+                }
+                if self == Self::Minors {
+                    add(SAFE_ROOK_MOVES.row(0));
+                }
+                table.push(sum);
+            }
+        }
+    }
+
     fn header(self) -> [u8; 8] {
         let kind = match self {
-            Self::Queenless => b'E',
+            Self::Minors | Self::TwoEach | Self::ThreeEach | Self::Queenless => b'E',
             Self::Rooks => b'R',
             _ => b'A',
         };
@@ -54,7 +93,7 @@ impl Activity {
         let (fixed, floats) = data.split_at(2 * words);
         let (rows, fixed) = fixed.split_at(count * size_of::<Row>());
         let mut rows = rows.chunks_exact(size_of::<Row>());
-        let mut table = Vec::with_capacity(profile.rows());
+        let mut table = Vec::with_capacity(profile.table_len());
         let mut ids = profile.row_ids().peekable();
         for i in 0..profile.full_rows() {
             let present = bitmap[i / 8] & (1 << (i % 8)) != 0;
@@ -72,6 +111,8 @@ impl Activity {
             rows.len() == 0 && table.len() == profile.rows(),
             "invalid activity layout"
         );
+        profile.cache_duels(&mut table);
+        debug_assert_eq!(table.len(), profile.table_len());
         let table = table.into_boxed_slice();
         let mut fixed = fixed
             .as_chunks::<2>()
