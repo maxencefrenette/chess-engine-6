@@ -1,32 +1,22 @@
 //! Stable CLI names and weight paths. Evaluator indices are internal to this build.
 use crate::EvalState;
 use crate::activity::{Activity, Profile};
-use MaterialFamily::*;
 
-/// Material classes that can contain positions for an evaluator.
-/// cbindgen:ignore
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub enum MaterialFamily {
-    Pawns,
-    Knights,
-    Bishops,
-    BishopKnight,
-    Rooks,
-    Queens,
-    Other,
-    // QRBN counts per side, larger key first, in a mixed material partition.
-    Exact(u32),
-}
-
-const ANY_MATERIAL: &[MaterialFamily] = &[Other];
-// Pawnless positions in the specialist families still reach the general endgame evaluators.
-const SMALL: &[MaterialFamily] = &[Other, Queens, Bishops, Knights, BishopKnight, Rooks];
+// Same QRBN counts as the Parquet material key, larger side first.
+// An empty filter accepts every material configuration.
+const ANY_MATERIAL: &[u32] = &[];
+const PAWNS: u32 = 0;
+const KNIGHTS: u32 = 0x0001_0001;
+const BISHOPS: u32 = 0x0010_0010;
+const BISHOP_KNIGHT: u32 = 0x0010_0001;
+const ROOKS: u32 = 0x0100_0100;
+const QUEENS: u32 = 0x1000_1000;
 
 #[derive(Clone, Copy)]
 struct Metadata {
     name: &'static str,
     range: (u32, u32),
-    families: &'static [MaterialFamily],
+    material_keys: &'static [u32],
 }
 
 struct Entry<T> {
@@ -49,13 +39,13 @@ macro_rules! checkpoint {
 }
 
 macro_rules! registry {
-    ($kind:ident, $entries:ident, $($id:ident => ($name:expr, $min:expr, $max:expr, $families:expr)),+ $(,)?) => {
+    ($kind:ident, $entries:ident, $($id:ident => ($name:expr, $min:expr, $max:expr, $material_keys:expr)),+ $(,)?) => {
         #[derive(Clone, Copy, Debug, Eq, PartialEq, Hash)]
         pub enum $kind { $($id),+ }
 
         static $entries: &[Entry<$kind>] = &[$(Entry {
             id: $kind::$id,
-            metadata: Metadata { name: $name, range: ($min, $max), families: $families },
+            metadata: Metadata { name: $name, range: ($min, $max), material_keys: $material_keys },
             #[cfg(not(any(test, feature="runtime-weights")))]
             weights: checkpoint!($name),
         }),+];
@@ -166,63 +156,63 @@ registry! { GeneralId, GENERAL_REGISTRY,
     End13To14CloseQueens => ("endgame/13-14-gap0-1-queens", 13, 14, ANY_MATERIAL),
     End15To16CloseQueens => ("endgame/15-16-gap0-1-queens", 15, 16, ANY_MATERIAL),
     End9To12WideEvenQueens => ("endgame/09-12-gap2plus-even-queens", 9, 12, ANY_MATERIAL),
-    End9To12WideEvenQueenDuel => ("endgame/09-12-gap2plus-even-qvq", 9, 12, &[Queens]),
+    End9To12WideEvenQueenDuel => ("endgame/09-12-gap2plus-even-qvq", 9, 12, &[QUEENS]),
     End9To12WideOddQueens => ("endgame/09-12-gap2plus-odd-queens", 9, 12, ANY_MATERIAL),
-    End9To12WideOddQueenDuel => ("endgame/09-12-gap2plus-odd-qvq", 9, 12, &[Queens]),
+    End9To12WideOddQueenDuel => ("endgame/09-12-gap2plus-odd-qvq", 9, 12, &[QUEENS]),
     End13To16WideEvenQueens => ("endgame/13-16-gap2plus-even-queens", 13, 16, ANY_MATERIAL),
     End13To16WideOddQueens => ("endgame/13-16-gap2plus-odd-queens", 13, 16, ANY_MATERIAL),
 
-    KRPvKB => ("endgame/rvb/KRPvKB", 5, 5, &[Exact(0x0100_0010)]),
-    KRPvKBP => ("endgame/rvb/KRPvKBP", 6, 6, &[Exact(0x0100_0010)]),
-    KRPPvKBP => ("endgame/rvb/KRPPvKBP", 7, 7, &[Exact(0x0100_0010)]),
-    KBPPvKRP => ("endgame/rvb/KBPPvKRP", 7, 7, &[Exact(0x0100_0010)]),
-    KRPPvKBPP => ("endgame/rvb/KRPPvKBPP", 8, 8, &[Exact(0x0100_0010)]),
-    KRPvKNP => ("endgame/rvn/KRPvKNP", 6, 6, &[Exact(0x0100_0001)]),
-    KNPPvKR => ("endgame/rvn/KNPPvKR", 6, 6, &[Exact(0x0100_0001)]),
-    KNPPvKRP => ("endgame/rvn/KNPPvKRP", 7, 7, &[Exact(0x0100_0001)]),
-    KRPPvKNPP => ("endgame/rvn/KRPPvKNPP", 8, 8, &[Exact(0x0100_0001)]),
-    KRBPvKR => ("endgame/rbvr/KRBPvKR", 6, 6, &[Exact(0x0110_0100)]),
-    KRBPvKRP => ("endgame/rbvr/KRBPvKRP", 7, 7, &[Exact(0x0110_0100)]),
-    KRBPPvKR => ("endgame/rbvr/KRBPPvKR", 7, 7, &[Exact(0x0110_0100)]),
-    KRBPvKRPP => ("endgame/rbvr/KRBPvKRPP", 8, 8, &[Exact(0x0110_0100)]),
-    KRBPPvKRP => ("endgame/rbvr/KRBPPvKRP", 8, 8, &[Exact(0x0110_0100)]),
-    KRNPvKR => ("endgame/rnvr/KRNPvKR", 6, 6, &[Exact(0x0101_0100)]),
-    KRNPvKRP => ("endgame/rnvr/KRNPvKRP", 7, 7, &[Exact(0x0101_0100)]),
-    KRNPPvKR => ("endgame/rnvr/KRNPPvKR", 7, 7, &[Exact(0x0101_0100)]),
-    KRNPvKRPP => ("endgame/rnvr/KRNPvKRPP", 8, 8, &[Exact(0x0101_0100)]),
-    KRNPPvKRP => ("endgame/rnvr/KRNPPvKRP", 8, 8, &[Exact(0x0101_0100)]),
+    KRPvKB => ("endgame/rvb/KRPvKB", 5, 5, &[0x0100_0010]),
+    KRPvKBP => ("endgame/rvb/KRPvKBP", 6, 6, &[0x0100_0010]),
+    KRPPvKBP => ("endgame/rvb/KRPPvKBP", 7, 7, &[0x0100_0010]),
+    KBPPvKRP => ("endgame/rvb/KBPPvKRP", 7, 7, &[0x0100_0010]),
+    KRPPvKBPP => ("endgame/rvb/KRPPvKBPP", 8, 8, &[0x0100_0010]),
+    KRPvKNP => ("endgame/rvn/KRPvKNP", 6, 6, &[0x0100_0001]),
+    KNPPvKR => ("endgame/rvn/KNPPvKR", 6, 6, &[0x0100_0001]),
+    KNPPvKRP => ("endgame/rvn/KNPPvKRP", 7, 7, &[0x0100_0001]),
+    KRPPvKNPP => ("endgame/rvn/KRPPvKNPP", 8, 8, &[0x0100_0001]),
+    KRBPvKR => ("endgame/rbvr/KRBPvKR", 6, 6, &[0x0110_0100]),
+    KRBPvKRP => ("endgame/rbvr/KRBPvKRP", 7, 7, &[0x0110_0100]),
+    KRBPPvKR => ("endgame/rbvr/KRBPPvKR", 7, 7, &[0x0110_0100]),
+    KRBPvKRPP => ("endgame/rbvr/KRBPvKRPP", 8, 8, &[0x0110_0100]),
+    KRBPPvKRP => ("endgame/rbvr/KRBPPvKRP", 8, 8, &[0x0110_0100]),
+    KRNPvKR => ("endgame/rnvr/KRNPvKR", 6, 6, &[0x0101_0100]),
+    KRNPvKRP => ("endgame/rnvr/KRNPvKRP", 7, 7, &[0x0101_0100]),
+    KRNPPvKR => ("endgame/rnvr/KRNPPvKR", 7, 7, &[0x0101_0100]),
+    KRNPvKRPP => ("endgame/rnvr/KRNPvKRPP", 8, 8, &[0x0101_0100]),
+    KRNPPvKRP => ("endgame/rnvr/KRNPPvKRP", 8, 8, &[0x0101_0100]),
 
-    KQPvKQ => ("endgame/queens/KQPvKQ", 5, 5, &[Queens]),
-    KQPPvKQ => ("endgame/queens/KQPPvKQ", 6, 6, &[Queens]),
-    KQPvKQP => ("endgame/queens/KQPvKQP", 6, 6, &[Queens]),
-    KQPPvKQP => ("endgame/queens/KQPPvKQP", 7, 7, &[Queens]),
-    KQPPPvKQP => ("endgame/queens/KQPPPvKQP", 8, 8, &[Queens]),
-    KQPPvKQPP => ("endgame/queens/KQPPvKQPP", 8, 8, &[Queens]),
-    KQPPPvKQPP => ("endgame/queens/KQPPPvKQPP", 9, 9, &[Queens]),
-    KQPPPPvKQPP => ("endgame/queens/KQPPPPvKQPP", 10, 10, &[Queens]),
-    KQPPPvKQPPP => ("endgame/queens/KQPPPvKQPPP", 10, 10, &[Queens]),
-    KQPPPPvKQPPP => ("endgame/queens/KQPPPPvKQPPP", 11, 11, &[Queens]),
-    KQPPPPPvKQPPPPP => ("endgame/queens/KQPPPPPvKQPPPPP", 14, 14, &[Queens]),
+    KQPvKQ => ("endgame/queens/KQPvKQ", 5, 5, &[QUEENS]),
+    KQPPvKQ => ("endgame/queens/KQPPvKQ", 6, 6, &[QUEENS]),
+    KQPvKQP => ("endgame/queens/KQPvKQP", 6, 6, &[QUEENS]),
+    KQPPvKQP => ("endgame/queens/KQPPvKQP", 7, 7, &[QUEENS]),
+    KQPPPvKQP => ("endgame/queens/KQPPPvKQP", 8, 8, &[QUEENS]),
+    KQPPvKQPP => ("endgame/queens/KQPPvKQPP", 8, 8, &[QUEENS]),
+    KQPPPvKQPP => ("endgame/queens/KQPPPvKQPP", 9, 9, &[QUEENS]),
+    KQPPPPvKQPP => ("endgame/queens/KQPPPPvKQPP", 10, 10, &[QUEENS]),
+    KQPPPvKQPPP => ("endgame/queens/KQPPPvKQPPP", 10, 10, &[QUEENS]),
+    KQPPPPvKQPPP => ("endgame/queens/KQPPPPvKQPPP", 11, 11, &[QUEENS]),
+    KQPPPPPvKQPPPPP => ("endgame/queens/KQPPPPPvKQPPPPP", 14, 14, &[QUEENS]),
 
-    UnequalWideRookless0P => ("endgame/unequal-gap2plus-rookless-0p", 3, 8, SMALL),
-    UnequalWideRookless1P => ("endgame/unequal-gap2plus-rookless-1p", 3, 8, SMALL),
-    UnequalWideRookless2P => ("endgame/unequal-gap2plus-rookless-2p", 3, 8, SMALL),
-    UnequalWideRookless3PlusP => ("endgame/unequal-gap2plus-rookless-3pplus", 3, 8, SMALL),
-    UnequalWideWithRook0P => ("endgame/unequal-gap2plus-rook-0p", 3, 8, SMALL),
-    UnequalWideWithRook1P => ("endgame/unequal-gap2plus-rook-1p", 3, 8, SMALL),
-    UnequalWideWithRook2P => ("endgame/unequal-gap2plus-rook-2p", 3, 8, SMALL),
-    UnequalWideWithRook3PlusP => ("endgame/unequal-gap2plus-rook-3pplus", 3, 8, SMALL),
-    UnequalClose0To1PQ => ("endgame/unequal-gap0-1-0-1pq", 3, 8, SMALL),
-    UnequalClose2PQ => ("endgame/unequal-gap0-1-2pq", 3, 8, SMALL),
-    UnequalClose3PlusPQ => ("endgame/unequal-gap0-1-3pluspq", 3, 8, SMALL),
-    Equal0P => ("endgame/equal-gap0-3-0p", 3, 8, SMALL),
-    Equal1P => ("endgame/equal-gap0-3-1p", 3, 8, SMALL),
-    Equal2P => ("endgame/equal-gap0-3-2p", 3, 8, SMALL),
-    Equal3PlusP => ("endgame/equal-gap0-3-3pplus", 3, 8, SMALL),
-    EqualWideNoMinor0To1PQ => ("endgame/equal-gap4plus-no-minor-0-1pq", 3, 8, SMALL),
-    EqualWideNoMinor2PlusPQ => ("endgame/equal-gap4plus-no-minor-2pluspq", 3, 8, SMALL),
-    EqualWideMinor0To1PQ => ("endgame/equal-gap4plus-minor-0-1pq", 3, 8, SMALL),
-    EqualWideMinor2PlusPQ => ("endgame/equal-gap4plus-minor-2pluspq", 3, 8, SMALL),
+    UnequalWideRookless0P => ("endgame/unequal-gap2plus-rookless-0p", 3, 8, ANY_MATERIAL),
+    UnequalWideRookless1P => ("endgame/unequal-gap2plus-rookless-1p", 3, 8, ANY_MATERIAL),
+    UnequalWideRookless2P => ("endgame/unequal-gap2plus-rookless-2p", 3, 8, ANY_MATERIAL),
+    UnequalWideRookless3PlusP => ("endgame/unequal-gap2plus-rookless-3pplus", 3, 8, ANY_MATERIAL),
+    UnequalWideWithRook0P => ("endgame/unequal-gap2plus-rook-0p", 3, 8, ANY_MATERIAL),
+    UnequalWideWithRook1P => ("endgame/unequal-gap2plus-rook-1p", 3, 8, ANY_MATERIAL),
+    UnequalWideWithRook2P => ("endgame/unequal-gap2plus-rook-2p", 3, 8, ANY_MATERIAL),
+    UnequalWideWithRook3PlusP => ("endgame/unequal-gap2plus-rook-3pplus", 3, 8, ANY_MATERIAL),
+    UnequalClose0To1PQ => ("endgame/unequal-gap0-1-0-1pq", 3, 8, ANY_MATERIAL),
+    UnequalClose2PQ => ("endgame/unequal-gap0-1-2pq", 3, 8, ANY_MATERIAL),
+    UnequalClose3PlusPQ => ("endgame/unequal-gap0-1-3pluspq", 3, 8, ANY_MATERIAL),
+    Equal0P => ("endgame/equal-gap0-3-0p", 3, 8, ANY_MATERIAL),
+    Equal1P => ("endgame/equal-gap0-3-1p", 3, 8, ANY_MATERIAL),
+    Equal2P => ("endgame/equal-gap0-3-2p", 3, 8, ANY_MATERIAL),
+    Equal3PlusP => ("endgame/equal-gap0-3-3pplus", 3, 8, ANY_MATERIAL),
+    EqualWideNoMinor0To1PQ => ("endgame/equal-gap4plus-no-minor-0-1pq", 3, 8, ANY_MATERIAL),
+    EqualWideNoMinor2PlusPQ => ("endgame/equal-gap4plus-no-minor-2pluspq", 3, 8, ANY_MATERIAL),
+    EqualWideMinor0To1PQ => ("endgame/equal-gap4plus-minor-0-1pq", 3, 8, ANY_MATERIAL),
+    EqualWideMinor2PlusPQ => ("endgame/equal-gap4plus-minor-2pluspq", 3, 8, ANY_MATERIAL),
 }
 
 // Keep exact pawn counts, partition bounds and weight paths in one place.
@@ -238,7 +228,7 @@ macro_rules! queenless_registry {
         registry! { QueenlessId, QUEENLESS_REGISTRY,
             $($id => $metadata,)*
             $($($class => (concat!("endgame/", $path, "/", $label),
-                           6 + $x + $y, 6 + $x + $y, &[Exact($key)]),)+)+
+                           6 + $x + $y, 6 + $x + $y, &[$key]),)+)+
             $($($child => (concat!("endgame/", $folder, "/", $name),
                            4 + $a + $b, 4 + $a + $b, &[$family]),)+)+
         }
@@ -280,27 +270,27 @@ queenless_registry! {
     End9To12WideOddOneRookEach => ("endgame/09-12-gap2plus-odd-1r-each-noq", 9, 12, ANY_MATERIAL),
     End13To16WideEvenQueenless => ("endgame/13-16-gap2plus-even-queenless", 13, 16, ANY_MATERIAL),
     End13To16WideOddQueenless => ("endgame/13-16-gap2plus-odd-queenless", 13, 16, ANY_MATERIAL),
-    KRPvKR => ("endgame/rooks/KRPvKR", 5, 5, &[Rooks]),
-    KRPPvKR => ("endgame/rooks/KRPPvKR", 6, 6, &[Rooks]),
-    KRPPPvKR => ("endgame/rooks/KRPPPvKR", 7, 7, &[Rooks]),
-    KRPPPPvKR => ("endgame/rooks/KRPPPPvKR", 8, 8, &[Rooks]),
-    Rooks5P => ("endgame/rooks-5p", 9, 9, &[Rooks]),
-    Rooks6P => ("endgame/rooks-6p", 10, 10, &[Rooks]),
-    Rooks7P => ("endgame/rooks-7p", 11, 11, &[Rooks]),
-    Rooks8PlusP => ("endgame/rooks-8pplus", 12, 20, &[Rooks]),
-    KRPvKRP => ("endgame/rooks/KRPvKRP", 6, 6, &[Rooks]),
-    KRPPvKRP => ("endgame/rooks/KRPPvKRP", 7, 7, &[Rooks]),
-    KRPPvKRPP => ("endgame/rooks/KRPPvKRPP", 8, 8, &[Rooks]),
-    KRPPPvKRP => ("endgame/rooks/KRPPPvKRP", 8, 8, &[Rooks]),
-    KRPPPvKRPPP => ("endgame/rooks/KRPPPvKRPPP", 10, 10, &[Rooks]),
-    KRPPPPvKRPP => ("endgame/rooks/KRPPPPvKRPP", 10, 10, &[Rooks]),
-    KRPPPPvKRPPP => ("endgame/rooks/KRPPPPvKRPPP", 11, 11, &[Rooks]),
-    KRPPPPvKRPPPP => ("endgame/rooks/KRPPPPvKRPPPP", 12, 12, &[Rooks]),
+    KRPvKR => ("endgame/rooks/KRPvKR", 5, 5, &[ROOKS]),
+    KRPPvKR => ("endgame/rooks/KRPPvKR", 6, 6, &[ROOKS]),
+    KRPPPvKR => ("endgame/rooks/KRPPPvKR", 7, 7, &[ROOKS]),
+    KRPPPPvKR => ("endgame/rooks/KRPPPPvKR", 8, 8, &[ROOKS]),
+    Rooks5P => ("endgame/rooks-5p", 9, 9, &[ROOKS]),
+    Rooks6P => ("endgame/rooks-6p", 10, 10, &[ROOKS]),
+    Rooks7P => ("endgame/rooks-7p", 11, 11, &[ROOKS]),
+    Rooks8PlusP => ("endgame/rooks-8pplus", 12, 20, &[ROOKS]),
+    KRPvKRP => ("endgame/rooks/KRPvKRP", 6, 6, &[ROOKS]),
+    KRPPvKRP => ("endgame/rooks/KRPPvKRP", 7, 7, &[ROOKS]),
+    KRPPvKRPP => ("endgame/rooks/KRPPvKRPP", 8, 8, &[ROOKS]),
+    KRPPPvKRP => ("endgame/rooks/KRPPPvKRP", 8, 8, &[ROOKS]),
+    KRPPPvKRPPP => ("endgame/rooks/KRPPPvKRPPP", 10, 10, &[ROOKS]),
+    KRPPPPvKRPP => ("endgame/rooks/KRPPPPvKRPP", 10, 10, &[ROOKS]),
+    KRPPPPvKRPPP => ("endgame/rooks/KRPPPPvKRPPP", 11, 11, &[ROOKS]),
+    KRPPPPvKRPPPP => ("endgame/rooks/KRPPPPvKRPPPP", 12, 12, &[ROOKS]),
 
-    BishopsSame => ("endgame/bvb-same", 5, 20, &[Bishops]),
-    BishopsOpposite => ("endgame/bvb-opposite", 6, 20, &[Bishops]),
-    BishopKnight => ("endgame/bvn", 5, 20, &[BishopKnight]),
-    Knights => ("endgame/nvn", 5, 20, &[Knights]),
+    BishopsSame => ("endgame/bvb-same", 5, 20, &[BISHOPS]),
+    BishopsOpposite => ("endgame/bvb-opposite", 6, 20, &[BISHOPS]),
+    BishopKnight => ("endgame/bvn", 5, 20, &[BISHOP_KNIGHT]),
+    Knights => ("endgame/nvn", 5, 20, &[KNIGHTS]),
     ;
 
     exact rbvrb_opposite ("rbvrb-opposite", 0x0110_0110) {
@@ -353,7 +343,7 @@ queenless_registry! {
         (5, 4) => KRNPPPPPvKRNPPPP: "KRNPPPPPvKRNPPPP",
     }
 
-    split BishopsOpposite ("bvb-opposite", Bishops) {
+    split BishopsOpposite ("bvb-opposite", BISHOPS) {
         (1, 1) => OppositeKBPvKBP: "KBPvKBP",
         (2, 0) => OppositeKBPPvKB: "KBPPvKB",
         (2, 1) => OppositeKBPPvKBP: "KBPPvKBP",
@@ -373,7 +363,7 @@ queenless_registry! {
         (6, 6) => OppositeKBPPPPPPvKBPPPPPP: "KBPPPPPPvKBPPPPPP",
     }
 
-    split BishopsSame ("bvb-same", Bishops) {
+    split BishopsSame ("bvb-same", BISHOPS) {
         (1, 1) => SameKBPvKBP: "KBPvKBP",
         (2, 1) => SameKBPPvKBP: "KBPPvKBP",
         (2, 2) => SameKBPPvKBPP: "KBPPvKBPP",
@@ -392,7 +382,7 @@ queenless_registry! {
         (7, 7) => SameKBPPPPPPPvKBPPPPPPP: "KBPPPPPPPvKBPPPPPPP",
     }
 
-    split BishopKnight ("bvn", BishopKnight) {
+    split BishopKnight ("bvn", BISHOP_KNIGHT) {
         (0, 1) => KNPvKB: "KNPvKB",
         (0, 2) => KNPPvKB: "KNPPvKB",
         (1, 0) => KBPvKN: "KBPvKN",
@@ -421,7 +411,7 @@ queenless_registry! {
         (7, 6) => KBPPPPPPPvKNPPPPPP: "KBPPPPPPPvKNPPPPPP",
     }
 
-    split Knights ("nvn", Knights) {
+    split Knights ("nvn", KNIGHTS) {
         (1, 0) => KNPvKN: "KNPvKN",
         (1, 1) => KNPvKNP: "KNPvKNP",
         (2, 0) => KNPPvKN: "KNPPvKN",
@@ -439,12 +429,12 @@ queenless_registry! {
         (6, 6) => KNPPPPPPvKNPPPPPP: "KNPPPPPPvKNPPPPPP",
     }
 
-    split Rooks5P ("rooks", Rooks) {
+    split Rooks5P ("rooks", ROOKS) {
         (3, 2) => KRPPPvKRPP: "KRPPPvKRPP",
         (4, 1) => KRPPPPvKRP: "KRPPPPvKRP",
     }
 
-    split Rooks8PlusP ("rooks", Rooks) {
+    split Rooks8PlusP ("rooks", ROOKS) {
         (5, 3) => KRPPPPPvKRPPP: "KRPPPPPvKRPPP",
         (5, 4) => KRPPPPPvKRPPPP: "KRPPPPPvKRPPPP",
         (5, 5) => KRPPPPPvKRPPPPP: "KRPPPPPvKRPPPPP",
@@ -454,23 +444,23 @@ queenless_registry! {
 }
 
 registry! { SinglePawnId, SINGLE_PAWN_REGISTRY,
-    KBvKP => ("endgame/KBvKP", 4, 4, &[Exact(0x0010_0000)]),
-    KNvKP => ("endgame/KNvKP", 4, 4, &[Exact(0x0001_0000)]),
-    KRvKP => ("endgame/KRvKP", 4, 4, &[Exact(0x0100_0000)]),
-    KBPvKR => ("endgame/rvb/KBPvKR", 5, 5, &[Exact(0x0100_0010)]),
-    KNPvKR => ("endgame/rvn/KNPvKR", 5, 5, &[Exact(0x0100_0001)]),
-    KRBvKRP => ("endgame/rbvr/KRBvKRP", 6, 6, &[Exact(0x0110_0100)]),
-    KRNvKRP => ("endgame/rnvr/KRNvKRP", 6, 6, &[Exact(0x0101_0100)]),
+    KBvKP => ("endgame/KBvKP", 4, 4, &[0x0010_0000]),
+    KNvKP => ("endgame/KNvKP", 4, 4, &[0x0001_0000]),
+    KRvKP => ("endgame/KRvKP", 4, 4, &[0x0100_0000]),
+    KBPvKR => ("endgame/rvb/KBPvKR", 5, 5, &[0x0100_0010]),
+    KNPvKR => ("endgame/rvn/KNPvKR", 5, 5, &[0x0100_0001]),
+    KRBvKRP => ("endgame/rbvr/KRBvKRP", 6, 6, &[0x0110_0100]),
+    KRNvKRP => ("endgame/rnvr/KRNvKRP", 6, 6, &[0x0101_0100]),
 }
 
 registry! { PawnId, PAWN_REGISTRY,
-    Two => ("endgame/pawns-2", 4, 4, &[Pawns]),
-    Three => ("endgame/pawns-3", 5, 5, &[Pawns]),
-    Four => ("endgame/pawns-4", 6, 6, &[Pawns]),
-    Five => ("endgame/pawns-5", 7, 7, &[Pawns]),
-    Six => ("endgame/pawns-6", 8, 8, &[Pawns]),
-    SevenEight => ("endgame/pawns-7-8", 9, 10, &[Pawns]),
-    NinePlus => ("endgame/pawns-9plus", 11, 18, &[Pawns]),
+    Two => ("endgame/pawns-2", 4, 4, &[PAWNS]),
+    Three => ("endgame/pawns-3", 5, 5, &[PAWNS]),
+    Four => ("endgame/pawns-4", 6, 6, &[PAWNS]),
+    Five => ("endgame/pawns-5", 7, 7, &[PAWNS]),
+    Six => ("endgame/pawns-6", 8, 8, &[PAWNS]),
+    SevenEight => ("endgame/pawns-7-8", 9, 10, &[PAWNS]),
+    NinePlus => ("endgame/pawns-9plus", 11, 18, &[PAWNS]),
 }
 
 /// cbindgen:ignore
@@ -548,34 +538,34 @@ impl EvaluatorId {
     }
 
     fn metadata(self) -> Metadata {
-        let (name, range, families): (_, _, &'static [MaterialFamily]) = match self {
+        let (name, range, material_keys): (_, _, &'static [u32]) = match self {
             Self::SinglePawn(id) => return SINGLE_PAWN_REGISTRY[id as usize].metadata,
             Self::Pawns(id) => return PAWN_REGISTRY[id as usize].metadata,
             Self::General(id) => return GENERAL_REGISTRY[id as usize].metadata,
             Self::Queenless(id) => return QUEENLESS_REGISTRY[id as usize].metadata,
-            Self::KRvKB => ("endgame/KRvKB", (4, 4), &[Exact(0x0100_0010)]),
-            Self::KRvKN => ("endgame/KRvKN", (4, 4), &[Exact(0x0100_0001)]),
-            Self::KRvK => ("endgame/KRvK", (3, 3), &[Exact(0x0100_0000)]),
-            Self::KQvK => ("endgame/KQvK", (3, 3), &[Exact(0x1000_0000)]),
-            Self::KRvKR => ("endgame/KRvKR", (4, 4), &[Rooks]),
-            Self::KQvKQ => ("endgame/KQvKQ", (4, 4), &[Queens]),
-            Self::KRBvKR => ("endgame/KRBvKR", (5, 5), &[Exact(0x0110_0100)]),
-            Self::KRNvKR => ("endgame/KRNvKR", (5, 5), &[Exact(0x0101_0100)]),
+            Self::KRvKB => ("endgame/KRvKB", (4, 4), &[0x0100_0010]),
+            Self::KRvKN => ("endgame/KRvKN", (4, 4), &[0x0100_0001]),
+            Self::KRvK => ("endgame/KRvK", (3, 3), &[0x0100_0000]),
+            Self::KQvK => ("endgame/KQvK", (3, 3), &[0x1000_0000]),
+            Self::KRvKR => ("endgame/KRvKR", (4, 4), &[ROOKS]),
+            Self::KQvKQ => ("endgame/KQvKQ", (4, 4), &[QUEENS]),
+            Self::KRBvKR => ("endgame/KRBvKR", (5, 5), &[0x0110_0100]),
+            Self::KRNvKR => ("endgame/KRNvKR", (5, 5), &[0x0101_0100]),
             Self::MinorDuel => (
                 "endgame/minor-duel",
                 (4, 4),
-                &[Knights, BishopKnight, Bishops],
+                &[KNIGHTS, BISHOP_KNIGHT, BISHOPS],
             ),
-            Self::RookFortress => ("endgame/rooks/fortress", (5, 5), &[Rooks]),
-            Self::QuietOppositeBishops => ("endgame/bvb-opposite/quiet", (6, 10), &[Bishops]),
-            Self::KBPvKB => ("endgame/bvb-opposite/KBPvKB", (5, 5), &[Bishops]),
-            Self::Draw => ("draw", (2, 20), &[Other, Pawns, Bishops]),
-            Self::KPvK => ("endgame/KPvK", (3, 3), &[Pawns]),
+            Self::RookFortress => ("endgame/rooks/fortress", (5, 5), &[ROOKS]),
+            Self::QuietOppositeBishops => ("endgame/bvb-opposite/quiet", (6, 10), &[BISHOPS]),
+            Self::KBPvKB => ("endgame/bvb-opposite/KBPvKB", (5, 5), &[BISHOPS]),
+            Self::Draw => ("draw", (2, 20), ANY_MATERIAL),
+            Self::KPvK => ("endgame/KPvK", (3, 3), &[PAWNS]),
         };
         Metadata {
             name,
             range,
-            families,
+            material_keys,
         }
     }
 
@@ -585,17 +575,17 @@ impl EvaluatorId {
     pub fn piece_range(self) -> (u32, u32) {
         self.metadata().range
     }
-    pub fn families(self) -> &'static [MaterialFamily] {
-        self.metadata().families
+    pub fn material_keys(self) -> &'static [u32] {
+        self.metadata().material_keys
     }
 }
 
 impl GeneralId {
     fn profile(self) -> Profile {
-        match GENERAL_REGISTRY[self as usize].metadata.families {
-            [Queens] => Profile::Queens,
-            [Exact(0x0100_0010 | 0x0110_0100)] => Profile::RookBishop,
-            [Exact(0x0100_0001 | 0x0101_0100)] => Profile::RookKnight,
+        match GENERAL_REGISTRY[self as usize].metadata.material_keys {
+            [QUEENS] => Profile::Queens,
+            [0x0100_0010 | 0x0110_0100] => Profile::RookBishop,
+            [0x0100_0001 | 0x0101_0100] => Profile::RookKnight,
             _ => Profile::Attack,
         }
     }
@@ -603,7 +593,7 @@ impl GeneralId {
 
 impl QueenlessId {
     fn profile(self) -> Profile {
-        if QUEENLESS_REGISTRY[self as usize].metadata.families == [Rooks] {
+        if QUEENLESS_REGISTRY[self as usize].metadata.material_keys == [ROOKS] {
             Profile::Rooks
         } else {
             Profile::Queenless

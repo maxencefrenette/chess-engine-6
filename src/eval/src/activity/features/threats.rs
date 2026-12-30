@@ -76,11 +76,10 @@ impl Side {
     }
 
     #[inline(never)]
-    pub(super) fn threats<const ATTACK: bool>(
+    pub(super) fn threats<L: Layout>(
         &self,
         board: &EvalBoard,
         them: &Side,
-        profile: Profile,
         rows: &mut Indices,
     ) -> i32 {
         let pinned = self.blockers(board, them);
@@ -96,7 +95,7 @@ impl Side {
                     0
                 };
         }
-        let won = self.gain::<ATTACK>(board, them, targets);
+        let won = self.gain::<L>(board, them, targets);
         self.attacked(board, them, pinned, rows);
         let safe = !self.own & (!them.all | (self.twice & !them.twice & !them.moves[0]));
         let knight = n & attacks::knight_attacks(them.king).0;
@@ -104,7 +103,7 @@ impl Side {
         let rook = r & them.straight;
         let queen = q & (them.straight | them.diagonal);
         let checks = knight | bishop | rook | queen;
-        if ATTACK {
+        if L::ATTACK {
             let zone = them.moves[5];
             rows.push(ZONE_ATTACKS.row(count(zone & self.all)));
             rows.push(ESCAPES.row(count(zone & !them.own & !self.all)));
@@ -117,14 +116,14 @@ impl Side {
             rows.push(
                 CHECKERS.row(count(checkers).min(2) + 3 * usize::from(pinned & them.own != 0)),
             );
-            self.ending(board, them, profile, rows);
+            self.ending::<L>(board, them, rows);
         }
         let gap = self.material - them.material;
         rows.push(BISHOPS.row(count(self.own & board.bishops)));
         rows.push(CAPTURE_GAIN.row((won as usize).min(15)));
         rows.push(MATERIAL_GAP.row((10 + gap.clamp(-10, 10)) as usize));
         rows.push(GAP_AFTER_CAPTURE.row((10 + (gap + won).clamp(-10, 10)) as usize));
-        if ATTACK {
+        if L::ATTACK {
             return won;
         }
         let types = usize::from(knight & safe != 0)
@@ -149,13 +148,13 @@ impl Side {
 
     // The attack model sees the contacts directly. Only the endgame models
     // need exchange evaluation for contested targets. All handle promotions.
-    fn gain<const ATTACK: bool>(&self, board: &EvalBoard, them: &Side, targets: u64) -> i32 {
+    fn gain<L: Layout>(&self, board: &EvalBoard, them: &Side, targets: u64) -> i32 {
         if targets == 0 {
             return 0;
         }
         let [pawn, knight, bishop, rook, _, _] = self.moves;
         let promotions = pawn & 0xff00_0000_0000_00ff;
-        if targets & promotions != 0 || (!ATTACK && targets & self.twice & them.all != 0) {
+        if targets & promotions != 0 || (!L::ATTACK && targets & self.twice & them.all != 0) {
             return See([1, 3, 3, 5, 9]).capture_bonus(board, self.white, targets, them.all);
         }
         let queens = targets & board.queens;

@@ -23,7 +23,7 @@ pub(crate) enum Profile {
 }
 
 impl Profile {
-    pub fn roles(self) -> u8 {
+    pub const fn roles(self) -> u8 {
         match self {
             Self::Queens => QUEENS,
             Self::RookBishop => ROOK_BISHOP,
@@ -43,6 +43,15 @@ impl Profile {
             _ => SHELTER.end,
         }
     }
+}
+
+// Dispatch once per position. Each specialization gets its feature offsets
+// and branches from the same profile used to load and train the model.
+trait Layout {
+    const PROFILE: Profile;
+    const MASK: u8 = Self::PROFILE.roles();
+    const ATTACK: bool = !matches!(Self::PROFILE, Profile::Queenless | Profile::Rooks);
+    const ROOKS: bool = matches!(Self::PROFILE, Profile::Rooks);
 }
 
 // Up to ten rows per piece including contacts (eight for a queen or knight,
@@ -86,26 +95,26 @@ impl Features {
         for indices in &mut self.sides {
             indices.0.clear();
         }
-        match profile {
-            Profile::Queens => self.extract_profile::<true, QUEENS>(board, white, profile),
-            Profile::RookBishop => self.extract_profile::<true, ROOK_BISHOP>(board, white, profile),
-            Profile::RookKnight => self.extract_profile::<true, ROOK_KNIGHT>(board, white, profile),
-            Profile::Attack => self.extract_profile::<true, ALL>(board, white, profile),
-            _ => self.extract_profile::<false, ALL>(board, white, profile),
+        macro_rules! dispatch {
+            ($($name:ident),+) => {
+                match profile {
+                    $(Profile::$name => {
+                        struct $name;
+                        impl Layout for $name { const PROFILE: Profile = Profile::$name; }
+                        self.extract_profile::<$name>(board, white)
+                    })+
+                }
+            }
         }
+        dispatch!(Attack, Queens, RookBishop, RookKnight, Queenless, Rooks);
     }
 
     #[inline(always)]
-    fn extract_profile<const ATTACK: bool, const MASK: u8>(
-        &mut self,
-        board: &EvalBoard,
-        white: bool,
-        profile: Profile,
-    ) {
+    fn extract_profile<L: Layout>(&mut self, board: &EvalBoard, white: bool) {
         // Number only the target roles this material can contain. Both views
         // use the same numbering, with pawns always first.
         let mut roles = [0u8; 64];
-        if ATTACK {
+        if L::ATTACK {
             let pieces = [
                 board.knights,
                 board.bishops,
@@ -114,21 +123,21 @@ impl Features {
                 board.kings,
             ];
             for (i, bits) in pieces.into_iter().enumerate() {
-                if MASK & (2 << i) == 0 {
+                if L::MASK & (2 << i) == 0 {
                     debug_assert_eq!(bits, 0, "unexpected piece for material profile");
                     continue;
                 }
-                let target = (MASK & ((2 << i) - 1)).count_ones() as u8;
+                let target = (L::MASK & ((2 << i) - 1)).count_ones() as u8;
                 for sq in Bitboard(bits) {
                     roles[sq as usize] = target;
                 }
             }
         }
         let [us_rows, them_rows] = &mut self.sides;
-        let us = Side::new::<ATTACK, MASK>(board, white, profile, &roles, us_rows);
-        let them = Side::new::<ATTACK, MASK>(board, !white, profile, &roles, them_rows);
-        self.capture = us.threats::<ATTACK>(board, &them, profile, us_rows);
-        them.threats::<ATTACK>(board, &us, profile, them_rows);
+        let us = Side::new::<L>(board, white, &roles, us_rows);
+        let them = Side::new::<L>(board, !white, &roles, them_rows);
+        self.capture = us.threats::<L>(board, &them, us_rows);
+        them.threats::<L>(board, &us, them_rows);
         self.material = us.material - them.material;
     }
 }
@@ -146,13 +155,13 @@ fn forward(bits: u64, white: bool) -> u64 {
 
 // All piece features use the same rank and file reflections. The king
 // and endgame tables distinguish same-flank from opposite-flank kings.
-struct Squares<const ATTACK: bool, const MASK: u8> {
+struct Squares {
     flip: usize,
     flank: usize,
     bucket: usize,
 }
 
-impl<const ATTACK: bool, const MASK: u8> Squares<ATTACK, MASK> {
+impl Squares {
     #[inline]
     fn new(white: bool, king: Square, enemy: Square) -> Self {
         let flip = if white { 0 } else { 56 } ^ if king as usize & 4 != 0 { 7 } else { 0 };
@@ -168,16 +177,16 @@ impl<const ATTACK: bool, const MASK: u8> Squares<ATTACK, MASK> {
     }
 
     #[inline]
-    fn piece(&self, role: usize, relative: usize) -> usize {
-        if ATTACK {
-            KING_PIECE_SQUARE.row((self.bucket * 5 + role) * 64 + relative) - omitted(MASK)
+    fn piece<L: Layout>(&self, role: usize, relative: usize) -> usize {
+        if L::ATTACK {
+            KING_PIECE_SQUARE.row((self.bucket * 5 + role) * 64 + relative) - omitted(L::MASK)
         } else {
             PIECE_SQUARE.row(role * 128 + self.flank + relative)
         }
     }
 
     #[inline(always)]
-    fn pawns(
+    fn pawns<L: Layout>(
         &self,
         board: &EvalBoard,
         white: bool,
@@ -201,17 +210,17 @@ impl<const ATTACK: bool, const MASK: u8> Squares<ATTACK, MASK> {
                 | (usize::from(bit & adjacent != 0) << 2)
                 | (usize::from(bit & blocked != 0) << 3);
             let square = sq as usize ^ (self.flip & 7);
-            rows.push(self.piece(0, square));
-            if ATTACK {
+            rows.push(self.piece::<L>(0, square));
+            if L::ATTACK {
                 let flags = flags
                     | (usize::from(bit & unsafe_push != 0) << 4)
                     | (usize::from(bit & pawn_blocked != 0) << 5);
-                rows.push(PAWN_STATE.row(square * 64 + flags) - omitted(MASK));
+                rows.push(PAWN_STATE.row(square * 64 + flags) - omitted(L::MASK));
             } else {
                 rows.push(PAWN_FLAGS.row(sq.rank() as usize * 16 + flags));
             }
         }
-        if ATTACK {
+        if L::ATTACK {
             // The 3x3 home pawn pattern, centered on the king's file when
             // possible. Mirror files so the king always lies on a–d.
             let file = (king as usize ^ self.flip) & 7;
@@ -222,7 +231,7 @@ impl<const ATTACK: bool, const MASK: u8> Squares<ATTACK, MASK> {
             };
             let window = home >> file.saturating_sub(1);
             let shelter = (window >> 8 & 7) | (window >> 13 & 56) | (window >> 18 & 448);
-            rows.push(SHELTER.row(file * 512 + shelter as usize) - omitted(MASK));
+            rows.push(SHELTER.row(file * 512 + shelter as usize) - omitted(L::MASK));
         }
         passed
     }
@@ -244,10 +253,9 @@ struct Side {
 
 impl Side {
     #[inline(never)]
-    fn new<const ATTACK: bool, const MASK: u8>(
+    fn new<L: Layout>(
         board: &EvalBoard,
         white: bool,
-        profile: Profile,
         roles: &[u8; 64],
         rows: &mut Indices,
     ) -> Self {
@@ -267,27 +275,27 @@ impl Side {
         let mut moves = [attacks, 0, 0, 0, 0, zone];
         let mut material = pawns.count_ones() as i32;
 
-        let squares = Squares::<ATTACK, MASK>::new(white, king, enemy);
-        let passers = squares.pawns(board, white, king, pawns, rows);
+        let squares = Squares::new(white, king, enemy);
+        let passers = squares.pawns::<L>(board, white, king, pawns, rows);
         // Include defended pieces as well as captures. The first occupied
         // square on each ray is already in the piece's attack mask.
         let contacts = |rows: &mut Indices, role: usize, from: Square, moves: u64| {
-            if !ATTACK {
+            if !L::ATTACK {
                 return;
             }
             // The attacker is constant at each call site.
-            let skipped = links(!MASK & ((1 << role) - 1));
+            let skipped = links(!L::MASK & ((1 << role) - 1));
             let indices = &LINK_INDEX[role][from as usize ^ squares.flip];
             for to in Bitboard(moves & occupied.0) {
                 let bit = 1u64 << to as u32;
                 let target = usize::from(roles[to as usize])
-                    + MASK.count_ones() as usize * usize::from(bit & other != 0);
+                    + L::MASK.count_ones() as usize * usize::from(bit & other != 0);
                 let link = indices[to as usize ^ squares.flip];
                 debug_assert_ne!(link, u16::MAX);
-                rows.push(CONTACTS.row(target * links(MASK) + usize::from(link) - skipped));
+                rows.push(CONTACTS.row(target * links(L::MASK) + usize::from(link) - skipped));
             }
         };
-        if ATTACK {
+        if L::ATTACK {
             // Keep the two diagonals separate. A pawn defended by two
             // pawns must contribute one contact for each origin.
             let step = if white { 8 } else { -8 };
@@ -302,7 +310,7 @@ impl Side {
         let usable = !(own | pawn_attacks(other & board.pawns, !white));
         let mut add =
             |i: usize, pieces: u64, value: i32, attacks: fn(Square, Bitboard) -> Bitboard| {
-                if MASK & (1 << i) == 0 {
+                if L::MASK & (1 << i) == 0 {
                     return;
                 }
                 let pieces = own & pieces;
@@ -312,19 +320,19 @@ impl Side {
                     moves[i] |= reachable;
                     twice |= all & reachable;
                     all |= reachable;
-                    rows.push(squares.piece(i, sq as usize ^ squares.flip));
+                    rows.push(squares.piece::<L>(i, sq as usize ^ squares.flip));
                     contacts(rows, i, sq, reachable);
                     let mobility = count(reachable & usable);
                     let pressure = usize::from(reachable & enemy_zone != 0);
                     rows.push(MOBILITY.row((i - 1) * 64 + mobility + 32 * pressure));
                 }
             };
-        if profile != Profile::Rooks {
+        if !L::ROOKS {
             add(1, board.knights, 3, |sq, _| attacks::knight_attacks(sq));
             add(2, board.bishops, 3, attacks::bishop_attacks);
         }
         add(3, board.rooks, 5, attacks::rook_attacks);
-        if ATTACK {
+        if L::ATTACK {
             add(4, board.queens, 9, attacks::queen_attacks);
             contacts(rows, 5, king, zone);
         }

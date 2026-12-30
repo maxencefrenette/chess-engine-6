@@ -1,7 +1,7 @@
 //! Little-endian quantized tables followed by the floating-point readout.
 //! Change the version when changing feature order, scales or activations.
 use super::layout::{ALL, CONTACTS, LINK_COUNTS};
-use super::{Activity, HIDDEN, INITIAL_BASE, Profile, Row, WIDTH};
+use super::{Activity, HIDDEN, Profile, Row, WIDTH};
 use anyhow::{Result, ensure};
 
 impl Profile {
@@ -28,54 +28,28 @@ impl Profile {
         spans.into_iter().flatten()
     }
 
-    fn sparse_header(self) -> [u8; 8] {
-        let mut header = self.header(2);
-        header[3] = b'3';
-        header
-    }
-
-    fn header(self, base_terms: u8) -> [u8; 8] {
-        let (version, kind) = match self {
-            Self::Attack | Self::Queens | Self::RookBishop | Self::RookKnight => (b'2', b'A'),
-            Self::Queenless => (b'1', b'E'),
-            Self::Rooks => (b'1', b'R'),
+    fn header(self) -> [u8; 8] {
+        let kind = match self {
+            Self::Queenless => b'E',
+            Self::Rooks => b'R',
+            _ => b'A',
         };
-        [
-            b'A',
-            b'C',
-            b'T',
-            version,
-            kind,
-            WIDTH as u8,
-            HIDDEN as u8,
-            base_terms,
-        ]
+        [b'A', b'C', b'T', b'3', kind, WIDTH as u8, HIDDEN as u8, 2]
     }
 }
 
 impl Activity {
     pub(crate) fn decode(profile: Profile, bytes: &[u8]) -> Result<Self> {
-        // Older checkpoints used fixed material and capture coefficients.
-        let legacy = bytes.starts_with(&profile.header(0));
-        let sparse = bytes.starts_with(&profile.sparse_header());
         ensure!(
-            legacy || sparse || bytes.starts_with(&profile.header(2)),
+            bytes.starts_with(&profile.header()),
             "incompatible activity weights"
         );
-        let bitmap_len = if sparse {
-            profile.full_rows().div_ceil(8)
-        } else {
-            0
-        };
+        let bitmap_len = profile.full_rows().div_ceil(8);
         ensure!(bytes.len() >= 8 + bitmap_len, "truncated activity bitmap");
         let (bitmap, data) = bytes[8..].split_at(bitmap_len);
-        let count = if sparse {
-            bitmap.iter().map(|v| v.count_ones() as usize).sum()
-        } else {
-            profile.full_rows()
-        };
+        let count: usize = bitmap.iter().map(|v| v.count_ones() as usize).sum();
         let words = WIDTH * (count + 2 + HIDDEN * 2);
-        let size = 2 * words + 4 * (2 * HIDDEN + 1 + if legacy { 0 } else { 2 });
+        let size = 2 * words + 4 * (2 * HIDDEN + 3);
         ensure!(data.len() == size, "incorrect activity weights length");
         let (fixed, floats) = data.split_at(2 * words);
         let (rows, fixed) = fixed.split_at(count * size_of::<Row>());
@@ -83,7 +57,7 @@ impl Activity {
         let mut table = Vec::with_capacity(profile.rows());
         let mut ids = profile.row_ids().peekable();
         for i in 0..profile.full_rows() {
-            let present = !sparse || bitmap[i / 8] & (1 << (i % 8)) != 0;
+            let present = bitmap[i / 8] & (1 << (i % 8)) != 0;
             let row = present.then(|| rows.next().unwrap());
             if ids.next_if_eq(&i).is_some() {
                 table.push(match row {
@@ -129,17 +103,13 @@ impl Activity {
             hidden_bias: std::array::from_fn(|_| read()),
             output: std::array::from_fn(|_| read()),
             offset: read(),
-            base: if legacy {
-                INITIAL_BASE
-            } else {
-                [read(), read()]
-            },
+            base: [read(), read()],
         })
     }
 
     #[cfg(any(test, feature = "training"))]
     pub(crate) fn encode(&self) -> Vec<u8> {
-        let mut bytes = self.profile.sparse_header().to_vec();
+        let mut bytes = self.profile.header().to_vec();
         bytes.resize(8 + self.profile.full_rows().div_ceil(8), 0);
         for (id, row) in self.profile.row_ids().zip(&self.table) {
             if row.0 == [0; WIDTH] {
@@ -173,7 +143,7 @@ mod tests {
     use super::*;
 
     #[test]
-    fn warm_start_reads_old_coefficients_and_round_trips_learned_ones() {
+    fn round_trips_learned_coefficients() {
         let profile = Profile::Queenless;
         let mut model = Activity::new(profile);
         model.base = [0.82, 0.43];
@@ -181,14 +151,6 @@ mod tests {
         assert_eq!(Activity::decode(profile, &bytes).unwrap().base, model.base);
         bytes.truncate(bytes.len() - 8);
         assert!(Activity::decode(profile, &bytes).is_err());
-        bytes = profile.header(0).to_vec();
-        bytes.resize(
-            8 + 2 * WIDTH * (profile.rows() + 2 + 2 * HIDDEN) + 4 * (2 * HIDDEN + 1),
-            0,
-        );
-        let original = Activity::decode(profile, &bytes).unwrap();
-        assert_eq!(original.base, INITIAL_BASE);
-        assert_eq!(original.encode(), Activity::new(profile).encode());
     }
 
     #[test]

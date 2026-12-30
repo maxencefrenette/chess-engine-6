@@ -9,28 +9,18 @@ pub struct Training {
     positions: u64,
     warm: usize,
     cold: usize,
-    #[serde(skip)]
-    missing: usize,
 }
 
 impl Training {
-    pub fn add(&mut self, meta: Option<TrainingMetadata>) {
-        if let Some(m) = meta {
-            self.elapsed_ns += m.elapsed_ns;
-            self.positions += m.positions;
-            self.warm += usize::from(m.warm);
-            self.cold += usize::from(!m.warm);
-        } else {
-            self.missing += 1;
-        }
+    pub fn add(&mut self, meta: TrainingMetadata) {
+        self.elapsed_ns += meta.elapsed_ns;
+        self.positions += meta.positions;
+        self.warm += usize::from(meta.warm);
+        self.cold += usize::from(!meta.warm);
     }
 
-    pub fn complete(self) -> Option<Self> {
-        if self.missing > 0 {
-            None
-        } else {
-            (self.warm + self.cold > 0).then_some(self)
-        }
+    pub fn nonempty(self) -> Option<Self> {
+        (self.warm + self.cold > 0).then_some(self)
     }
 
     fn start(&self) -> &'static str {
@@ -204,20 +194,19 @@ mod tests {
     }
 
     #[test]
-    fn sum_loaded_files_only_when_metadata_is_complete() {
+    fn sum_training_cost_of_loaded_files() {
         let mut training = Training::default();
         for warm in [true, false] {
-            training.add(Some(TrainingMetadata {
+            training.add(TrainingMetadata {
                 warm,
                 positions: 42,
                 elapsed_ns: 17,
-            }));
+            });
         }
-        let mut total = training.complete().unwrap();
+        let total = training.nonempty().unwrap();
         assert_eq!(total.start(), "mixed");
         assert_eq!((total.positions, total.elapsed_ns), (84, 34));
-        total.add(None);
-        assert!(total.complete().is_none());
+        assert!(Training::default().nonempty().is_none());
     }
 
     #[test]

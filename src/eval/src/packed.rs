@@ -21,31 +21,23 @@ impl TrainingMetadata {
         header
     }
 
-    pub fn read(bytes: &[u8]) -> Result<Option<Self>> {
-        // Original checkpoints start directly with the Zstandard frame.
-        if bytes.starts_with(&[0x28, 0xb5, 0x2f, 0xfd]) {
-            return Ok(None);
-        }
+    pub fn read(bytes: &[u8]) -> Result<Self> {
         if bytes.len() <= HEADER || !bytes.starts_with(MAGIC) || bytes[7] > 1 {
             return Err(Error::new(
                 ErrorKind::InvalidData,
                 "invalid checkpoint header",
             ));
         }
-        Ok(Some(Self {
+        Ok(Self {
             warm: bytes[7] == 1,
             positions: u64::from_le_bytes(bytes[8..16].try_into().unwrap()),
             elapsed_ns: u64::from_le_bytes(bytes[16..24].try_into().unwrap()),
-        }))
+        })
     }
 }
 
 pub fn unpack(bytes: &[u8]) -> Result<Vec<u8>> {
-    let payload = if TrainingMetadata::read(bytes)?.is_some() {
-        &bytes[HEADER..]
-    } else {
-        bytes
-    };
+    TrainingMetadata::read(bytes)?;
     // At most 65536 rows of 128 bytes plus the dense layer.
-    zstd::bulk::decompress(payload, 9 << 20)
+    zstd::bulk::decompress(&bytes[HEADER..], 9 << 20)
 }

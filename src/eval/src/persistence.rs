@@ -122,11 +122,9 @@ mod tests {
         let raw = model.encode();
         model.prepare(&path).unwrap().publish(META).unwrap();
         let mut packed = fs::read(path).unwrap();
-        assert_eq!(crate::TrainingMetadata::read(&packed).unwrap(), Some(META));
+        assert_eq!(crate::TrainingMetadata::read(&packed).unwrap(), META);
         assert!(crate::TrainingMetadata::read(&packed[..20]).is_err());
-        let legacy = &packed[crate::packed::HEADER..];
-        assert_eq!(crate::TrainingMetadata::read(legacy).unwrap(), None);
-        model.load_bytes(legacy).unwrap();
+        assert!(model.load_bytes(&packed[crate::packed::HEADER..]).is_err());
         model.load_bytes(&packed).unwrap();
         assert_eq!(model.encode(), raw);
 

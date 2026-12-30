@@ -36,7 +36,7 @@ pub use sample::{Sample, wdl_cross_entropy, win_rate_params};
 pub use sample::{boards, samples};
 
 use activity::Activity;
-pub use registry::{EvaluatorId, GeneralId, MaterialFamily, PawnId, QueenlessId, SinglePawnId};
+pub use registry::{EvaluatorId, GeneralId, PawnId, QueenlessId, SinglePawnId};
 use std::sync::LazyLock;
 
 /// Opaque to C++. Rust owns the evaluator instances for the process lifetime.

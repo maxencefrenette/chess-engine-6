@@ -95,35 +95,18 @@ impl Targets {
     }
 
     pub(super) fn material_predicate(&self) -> Expr {
-        match self.0.first() {
-            Some(&first) if self.0.iter().all(|id| id.families() == first.families()) => {
-                materials(first)
-            }
-            _ => lit(true),
+        let Some(first) = self.0.first() else {
+            return lit(true);
+        };
+        let keys = first.material_keys();
+        if self.0.iter().any(|id| id.material_keys() != keys) {
+            return lit(true);
         }
+        keys.iter()
+            .map(|&key| col("material").eq(lit(i64::from(key))))
+            .reduce(Expr::or)
+            .unwrap_or_else(|| lit(true))
     }
-}
-
-fn materials(id: EvaluatorId) -> Expr {
-    use chess_eval::MaterialFamily::*;
-    if id.families().contains(&Other) {
-        return lit(true);
-    }
-    let material = |key: u32| col("material").eq(lit(i64::from(key)));
-    id.families()
-        .iter()
-        .map(|kind| match kind {
-            Pawns => material(0),
-            Knights => material(0x0001_0001),
-            BishopKnight => material(0x0010_0001),
-            Bishops => material(0x0010_0010),
-            Rooks => material(0x0100_0100),
-            Queens => material(0x1000_1000),
-            Exact(key) => material(*key),
-            Other => unreachable!(),
-        })
-        .reduce(Expr::or)
-        .expect("material class")
 }
 
 #[cfg(test)]
@@ -167,11 +150,7 @@ mod tests {
         let rooks = Targets::resolve("endgame/rooks", &available).unwrap();
         assert!(rooks.contains(&Queenless(Rooks8PlusP)));
         assert!(rooks.contains(&Queenless(KRPPvKRP)));
-        assert!(
-            rooks
-                .iter()
-                .all(|id| id.families() == [chess_eval::MaterialFamily::Rooks])
-        );
+        assert!(rooks.iter().all(|id| id.material_keys() == [0x0100_0100]));
         assert!(Targets::resolve("endgame/rook", &available).is_err());
         assert!(Targets::resolve("end", &available).is_err());
     }
@@ -188,13 +167,36 @@ mod tests {
                 .clone()
                 .lazy()
                 .filter(
-                    materials(id)
+                    Targets(vec![id])
+                        .material_predicate()
                         .and(col("piece_count").gt_eq(lit(lo as i64)))
                         .and(col("piece_count").lt_eq(lit(hi as i64))),
                 )
                 .collect()
                 .unwrap();
             assert_eq!(selected.height(), 1);
+        }
+    }
+
+    #[test]
+    fn unrestricted_routes_and_minor_duels_filter_material_keys() {
+        let rows =
+            df!("material" => [0i64, 0x0001_0001, 0x0010_0001, 0x0010_0010, 0x0100_0100]).unwrap();
+        for (id, expected) in [
+            (EvaluatorId::Draw, 5),
+            (General(Equal0P), 5),
+            (EvaluatorId::MinorDuel, 3),
+        ] {
+            let filter = Targets(vec![id]).material_predicate();
+            assert_eq!(
+                rows.clone()
+                    .lazy()
+                    .filter(filter)
+                    .collect()
+                    .unwrap()
+                    .height(),
+                expected
+            );
         }
     }
 

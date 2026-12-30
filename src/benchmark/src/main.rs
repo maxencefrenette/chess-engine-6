@@ -350,7 +350,7 @@ fn load_models(targets: &Targets, weights: &Path, snapshot: Option<&Path>) -> Re
     Ok(Models {
         state,
         sizes,
-        training: training.complete(),
+        training: training.nonempty(),
         provenance,
         files,
     })

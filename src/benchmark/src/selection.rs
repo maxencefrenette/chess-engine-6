@@ -121,7 +121,7 @@ impl Baseline {
         self.score.costs = Costs {
             weighted_mib: bytes / count as f64 / 1048576.,
             evaluators: selected.len(),
-            training: training.complete(),
+            training: training.nonempty(),
         };
         Ok(())
     }

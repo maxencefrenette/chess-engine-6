@@ -2,13 +2,7 @@ use super::*;
 
 impl Side {
     // Coordinates face north for the pawn owner. Distances use king moves.
-    pub(super) fn ending(
-        &self,
-        board: &EvalBoard,
-        them: &Side,
-        profile: Profile,
-        rows: &mut Indices,
-    ) {
+    pub(super) fn ending<L: Layout>(&self, board: &EvalBoard, them: &Side, rows: &mut Indices) {
         let relative = orient(self.white);
         let king = square(relative(self.own & board.kings));
         let enemy = square(relative(them.own & board.kings));
@@ -65,7 +59,7 @@ impl Side {
         rows.push(ENEMY_PIECES.row(count(them.own & !(board.pawns | board.kings))));
         let gap = (self.material - them.material).clamp(-5, 5);
         rows.push(MATERIAL_BY_PAWNS.row((gap + 5) as usize * 16 + count(board.pawns).min(15)));
-        if profile == Profile::Rooks {
+        if L::ROOKS {
             self.rooks(board, them, king, enemy, rows);
         }
     }
