@@ -7,10 +7,11 @@ edition.workspace = true
 scoring = []
 experiment = []
 capture = []
-runtime-weights = []
+runtime-weights = ["dep:zstd"]
 training = ["runtime-weights", "dep:serde", "dep:toml", "scoring", "dep:polars-core", "dep:tempfile"]
 
 [dependencies]
+zstd = { version = "0.13", optional = true, default-features = false }
 serde = { version = "1", features = ["derive"], optional = true }
 toml = { version = "0.9", default-features = false, features = ["parse", "serde"], optional = true }
 tempfile = { version = "3", optional = true }
@@ -26,3 +27,9 @@ crate-type = ["rlib", "staticlib"]
 
 [lints]
 workspace = true
+
+[build-dependencies]
+zstd = { version = "0.13", default-features = false }
+
+[dev-dependencies]
+zstd = { version = "0.13", default-features = false }

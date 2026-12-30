@@ -24,7 +24,12 @@ impl Profile {
 }
 
 impl Activity {
-    pub(crate) fn decode(profile: Profile, bytes: &[u8]) -> Result<Self> {
+    pub(crate) fn decode(
+        profile: Profile,
+        #[cfg(any(test, feature = "runtime-weights", target_endian = "big"))] bytes: &[u8],
+        #[cfg(not(any(test, feature = "runtime-weights", target_endian = "big")))]
+        bytes: &'static [u8],
+    ) -> Result<Self> {
         let header = profile.header();
         let words = WIDTH * (profile.rows() + 2 + HIDDEN * 2);
         let size = header.len() + 2 * words + 4 * (2 * HIDDEN + 1);
@@ -35,13 +40,24 @@ impl Activity {
         );
         ensure!(bytes.starts_with(&header), "incompatible activity weights");
         let (fixed, floats) = bytes[header.len()..].split_at(2 * words);
+        let (rows, fixed) = fixed.split_at(profile.rows() * size_of::<Row>());
+        #[cfg(not(any(test, feature = "runtime-weights", target_endian = "big")))]
+        let table = bytemuck::try_cast_slice(rows)
+            .map_err(|_| anyhow::anyhow!("unaligned embedded activity table"))?;
+        #[cfg(any(test, feature = "runtime-weights", target_endian = "big"))]
+        let table = rows
+            .chunks_exact(size_of::<Row>())
+            .map(|bytes| {
+                let row = bytemuck::pod_read_unaligned::<Row>(bytes);
+                Row(row.0.map(i16::from_le))
+            })
+            .collect();
         let mut fixed = fixed
             .as_chunks::<2>()
             .0
             .iter()
             .map(|&v| i16::from_le_bytes(v));
         let mut row = || Row(std::array::from_fn(|_| fixed.next().unwrap()));
-        let table = (0..profile.rows()).map(|_| row()).collect();
         let bias = row();
         let cross = row();
         let hidden = std::array::from_fn(|_| {
@@ -72,7 +88,13 @@ impl Activity {
     #[cfg(any(test, feature = "training"))]
     pub(crate) fn encode(&self) -> Vec<u8> {
         let mut bytes = self.profile.header().to_vec();
-        for row in self.table.iter().chain([&self.bias, &self.cross]) {
+        #[cfg(target_endian = "little")]
+        bytes.extend_from_slice(bytemuck::cast_slice(&self.table));
+        #[cfg(target_endian = "big")]
+        for row in &self.table {
+            bytes.extend(row.0.into_iter().flat_map(i16::to_le_bytes));
+        }
+        for row in [&self.bias, &self.cross] {
             bytes.extend(row.0.into_iter().flat_map(i16::to_le_bytes));
         }
         let hidden = self.hidden.as_flattened().as_flattened();

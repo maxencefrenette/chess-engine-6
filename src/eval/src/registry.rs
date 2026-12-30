@@ -34,6 +34,11 @@ struct Entry<T> {
     weights: &'static [u8],
 }
 
+// The first row follows an eight-byte ACT header. Align it for direct SIMD loads.
+#[cfg(not(any(test, feature = "runtime-weights")))]
+#[repr(C, align(64))]
+struct Embedded<const N: usize>([u8; 56], [u8; N]);
+
 macro_rules! registry {
     ($kind:ident, $entries:ident, $($id:ident => ($name:expr, $min:expr, $max:expr, $families:expr)),+ $(,)?) => {
         #[derive(Clone, Copy, Debug, Eq, PartialEq, Hash)]
@@ -43,7 +48,7 @@ macro_rules! registry {
             id: $kind::$id,
             metadata: Metadata { name: $name, range: ($min, $max), families: $families },
             #[cfg(not(any(test, feature="runtime-weights")))]
-            weights: include_bytes!(concat!("../../../weights/", $name, ".bin")),
+            weights: &Embedded([0; 56], *include_bytes!(concat!(env!("OUT_DIR"), "/weights/", $name, ".bin"))).1,
         }),+];
     };
 }
@@ -569,13 +574,15 @@ pub(super) fn init() -> EvalState {
                     .unwrap_or_else(|e| panic!("invalid weights for {}: {e}", entry.metadata.name))
             })
             .collect(),
-        rvb: crate::rook_minor::RookMinor::decode(include_bytes!(
-            "../../../weights/endgame/KRvKB.bin"
-        ))
+        rvb: crate::rook_minor::RookMinor::decode(include_bytes!(concat!(
+            env!("OUT_DIR"),
+            "/weights/endgame/KRvKB.bin"
+        )))
         .unwrap(),
-        rvn: crate::rook_minor::RookMinor::decode(include_bytes!(
-            "../../../weights/endgame/KRvKN.bin"
-        ))
+        rvn: crate::rook_minor::RookMinor::decode(include_bytes!(concat!(
+            env!("OUT_DIR"),
+            "/weights/endgame/KRvKN.bin"
+        )))
         .unwrap(),
     }
 }
@@ -590,7 +597,13 @@ fn every_id_loads_its_registered_weights() {
         let path = std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
             .join("../../weights")
             .join(format!("{}.bin", id.name()));
-        assert_eq!(bytes, std::fs::read(path).unwrap(), "{}", id.name());
+        let stored = std::fs::read(path).unwrap();
+        assert_eq!(
+            bytes,
+            crate::packed::unpack(&stored).unwrap().as_ref(),
+            "{}",
+            id.name()
+        );
     };
     check(EvaluatorId::KRvKB, state.rvb.encode());
     check(EvaluatorId::KRvKN, state.rvn.encode());

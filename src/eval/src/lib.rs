@@ -8,6 +8,8 @@ mod endgame;
 pub mod experiment;
 mod kpk;
 mod orchestrator;
+#[cfg(any(test, feature = "runtime-weights"))]
+mod packed;
 mod pawns;
 #[cfg(any(test, feature = "runtime-weights"))]
 mod persistence;

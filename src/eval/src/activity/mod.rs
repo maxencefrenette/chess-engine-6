@@ -20,14 +20,17 @@ const UNITS: f32 = 300.0;
 const CAPTURE: f32 = 0.75;
 
 // Keep the two cache lines of each row aligned, even for random contacts.
-#[derive(Clone, Copy)]
-#[repr(align(64))]
+#[derive(Clone, Copy, bytemuck::Zeroable, bytemuck::Pod)]
+#[repr(C, align(64))]
 struct Row([i16; WIDTH]);
 
 #[derive(Clone)]
 pub(super) struct Activity {
     profile: Profile,
+    #[cfg(any(test, feature = "runtime-weights", target_endian = "big"))]
     table: Box<[Row]>,
+    #[cfg(not(any(test, feature = "runtime-weights", target_endian = "big")))]
+    table: &'static [Row],
     bias: Row,
     cross: Row,
     // Consecutive inputs share a multiply-add instruction. The two views
@@ -111,7 +114,7 @@ impl Evaluator for Activity {
 
     #[cfg(any(test, feature = "runtime-weights"))]
     fn load_bytes(&mut self, bytes: &[u8]) -> anyhow::Result<()> {
-        *self = Self::decode(self.profile, bytes)?;
+        *self = Self::decode(self.profile, &crate::packed::unpack(bytes)?)?;
         Ok(())
     }
 

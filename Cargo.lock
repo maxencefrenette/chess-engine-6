@@ -469,6 +469,7 @@ dependencies = [
  "shakmaty",
  "tempfile",
  "toml",
+ "zstd",
 ]
 
 [[package]]
