@@ -98,15 +98,15 @@ impl EvalBoard {
             }
         } else if self.rooks == 0 && self.one_each(minors) {
             match self.bishops.count_ones() {
-                0 => Knights,
-                1 => BishopKnight,
+                0 => Knights.by_pawns(self.pawn_counts()),
+                1 => BishopKnight.by_pawns(self.bishop_knight_pawns()),
                 _ if self.opposite_bishops() => {
                     if count == 5 {
                         return Some(EvaluatorId::KBPvKB);
                     }
-                    BishopsOpposite
+                    BishopsOpposite.by_pawns(self.pawn_counts())
                 }
-                _ => BishopsSame,
+                _ => BishopsSame.by_pawns(self.pawn_counts()),
             }
         } else {
             return None;
@@ -137,10 +137,10 @@ impl EvalBoard {
             (4, 3) => KRPPPPvKRPPP,
             (4, 4) => KRPPPPvKRPPPP,
             _ => match pawns.0 + pawns.1 {
-                5 => Rooks5P,
+                5 => Rooks5P.by_pawns(pawns),
                 6 => Rooks6P,
                 7 => Rooks7P,
-                _ => Rooks8PlusP,
+                _ => Rooks8PlusP.by_pawns(pawns),
             },
         }
     }
@@ -174,15 +174,7 @@ impl EvalBoard {
                 _ => return None,
             });
         }
-        // The bishop side comes first, even when it has fewer pawns.
-        let bishop_side = if self.white & self.bishops != 0 {
-            self.white
-        } else {
-            self.black
-        };
-        let bishop = (self.pawns & bishop_side).count_ones();
-        let knight = (self.pawns & !bishop_side).count_ones();
-        Some(match (bishop, knight) {
+        Some(match self.bishop_knight_pawns() {
             (1, 2) => KRNPPvKRBP,
             (2, 1) => KRBPPvKRNP,
             (2, 3) => KRNPPPvKRBPP,
@@ -193,6 +185,18 @@ impl EvalBoard {
             (5, 4) => KRBPPPPPvKRNPPPP,
             _ => return None,
         })
+    }
+
+    fn bishop_knight_pawns(&self) -> (u32, u32) {
+        // The bishop side comes first, even when it has fewer pawns.
+        let bishop_side = if self.white & self.bishops != 0 {
+            self.white
+        } else {
+            self.black
+        };
+        let bishop = (self.pawns & bishop_side).count_ones();
+        let knight = (self.pawns & !bishop_side).count_ones();
+        (bishop, knight)
     }
 
     fn opposite_bishops(&self) -> bool {
@@ -216,7 +220,109 @@ impl EvalBoard {
         }
     }
 
+    // The d- and e-files are symmetric. An open file takes precedence
+    // over a locked pawn pair on the other file.
+    fn by_center(
+        &self,
+        semi_open: GeneralId,
+        open: GeneralId,
+        locked: GeneralId,
+        full: GeneralId,
+    ) -> GeneralId {
+        const D: u64 = 0x0808_0808_0808_0808;
+        const E: u64 = D << 1;
+        let white = self.pawns & self.white;
+        let black = self.pawns & self.black;
+        if self.pawns & D == 0 || self.pawns & E == 0 {
+            open
+        } else if (white << 8) & black & (D | E) != 0 {
+            locked
+        } else if white & D != 0 && black & D != 0 && white & E != 0 && black & E != 0 {
+            full
+        } else {
+            semi_open
+        }
+    }
+
     fn opening(&self) -> GeneralId {
+        match self.opening_material() {
+            OpeningEqualPawns if self.kings_on_home_flanks() => self.by_center(
+                EqualPawnsFlankKingsSemiOpen,
+                EqualPawnsFlankKingsOpen,
+                EqualPawnsFlankKingsLocked,
+                EqualPawnsFlankKingsFull,
+            ),
+            OpeningEqualPawns => self.by_center(
+                EqualPawnsSemiOpen,
+                EqualPawnsOpen,
+                EqualPawnsLocked,
+                OpeningEqualPawns,
+            ),
+            OpeningEqualPawnsOppositeFlanks => self.by_center(
+                EqualPawnsOppositeSemiOpen,
+                EqualPawnsOppositeOpen,
+                EqualPawnsOppositeLocked,
+                OpeningEqualPawnsOppositeFlanks,
+            ),
+            OpeningEqualPawnsFullMinors => self.by_center(
+                EqualPawns8MinorsSemiOpen,
+                EqualPawns8MinorsOpen,
+                EqualPawns8MinorsLocked,
+                OpeningEqualPawnsFullMinors,
+            ),
+            OpeningUnequalPawns => self.by_center(
+                UnequalPawnsSemiOpen,
+                UnequalPawnsOpen,
+                UnequalPawnsLocked,
+                OpeningUnequalPawns,
+            ),
+            OpeningUnequalPawnsOppositeFlanks => self.by_center(
+                UnequalPawnsOppositeSemiOpen,
+                UnequalPawnsOppositeOpen,
+                UnequalPawnsOppositeLocked,
+                OpeningUnequalPawnsOppositeFlanks,
+            ),
+            OpeningUnequalPawnsFullMinors => self.by_center(
+                UnequalPawns8MinorsSemiOpen,
+                UnequalPawns8MinorsOpen,
+                UnequalPawns8MinorsLocked,
+                OpeningUnequalPawnsFullMinors,
+            ),
+            OpeningEqualMaterial if self.kings_on_home_flanks() => self.by_center(
+                EqualMaterialFlankKingsSemiOpen,
+                EqualMaterialFlankKingsOpen,
+                EqualMaterialFlankKingsLocked,
+                EqualMaterialFlankKingsFull,
+            ),
+            OpeningEqualMaterial => self.by_center(
+                EqualMaterialSemiOpen,
+                EqualMaterialOpen,
+                EqualMaterialLocked,
+                OpeningEqualMaterial,
+            ),
+            OpeningEqualMaterialOppositeFlanks => self.by_center(
+                EqualMaterialOppositeSemiOpen,
+                EqualMaterialOppositeOpen,
+                EqualMaterialOppositeLocked,
+                OpeningEqualMaterialOppositeFlanks,
+            ),
+            OpeningUnequalMaterial if self.kings_on_home_flanks() => self.by_center(
+                UnequalMaterialFlankKingsSemiOpen,
+                UnequalMaterialFlankKingsOpen,
+                UnequalMaterialFlankKingsLocked,
+                UnequalMaterialFlankKingsFull,
+            ),
+            OpeningUnequalMaterial => self.by_center(
+                UnequalMaterialSemiOpen,
+                UnequalMaterialOpen,
+                UnequalMaterialLocked,
+                OpeningUnequalMaterial,
+            ),
+            id => id,
+        }
+    }
+
+    fn opening_material(&self) -> GeneralId {
         let minors = self.bishops | self.knights;
         if self.standard_kings_and_pawns()
             && [self.white, self.black].into_iter().all(|side| {

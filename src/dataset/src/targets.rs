@@ -44,6 +44,10 @@ impl Targets {
     }
 
     pub fn source(name: &str) -> Result<EvaluatorId> {
+        // A family can also have a trainable fallback with the same name.
+        if let Some(id) = EvaluatorId::trainable().find(|id| id.name() == name) {
+            return Ok(id);
+        }
         let ids = Self::resolve(name, &EvaluatorId::trainable().collect::<Vec<_>>())?;
         ensure!(
             ids.len() == 1,
@@ -127,6 +131,19 @@ mod tests {
         QueenlessId::*,
     };
     use polars::prelude::*;
+
+    #[test]
+    fn family_source_selects_the_fallback_while_targets_include_children() {
+        let available: Vec<_> = EvaluatorId::trainable().collect();
+        let family = Targets::resolve("endgame/bvn", &available).unwrap();
+        assert!(family.contains(&Queenless(KNPvKB)));
+        assert!(family.contains(&Queenless(BishopKnight)));
+        assert_eq!(
+            Targets::source("endgame/bvn").unwrap(),
+            Queenless(BishopKnight)
+        );
+        assert!(Targets::source("KBPvKBP").is_err());
+    }
 
     #[test]
     fn phases_select_only_their_own_weight_files() {

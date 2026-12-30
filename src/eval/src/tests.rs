@@ -33,6 +33,33 @@ fn routes_openings_and_preserves_color_symmetry() {
     assert_eq!(state.eval(&a, false), state.eval(&b, true));
 }
 
+#[test]
+fn central_pawn_structure_routes_within_the_same_material() {
+    // Eight minors, seven pawns per side. An empty file wins over a lock on the other.
+    for (ranks, expected) in [
+        ("ppppppp1/8/8/8/8/PPPPPPP1", OpeningEqualPawnsFullMinors),
+        ("ppppppp1/8/8/8/8/PPP1PPPP", EqualPawns8MinorsSemiOpen),
+        ("ppp1pppp/8/8/8/8/PPP1PPPP", EqualPawns8MinorsOpen),
+        ("pppp1pp1/8/4p3/4P3/8/PPPP1PP1", EqualPawns8MinorsLocked),
+        ("ppp2ppp/8/4p3/4P3/8/PPP2PPP", EqualPawns8MinorsOpen),
+    ] {
+        let b = board(&format!("rnbqkbnr/{ranks}/RNBQKBNR"));
+        assert_eq!(b.evaluator_id(), Route(expected), "{ranks}");
+    }
+}
+
+#[test]
+fn king_placement_refines_some_opening_centers() {
+    for (back, expected) in [
+        ("R1BQKBNR", EqualPawnsOpen),
+        ("R1BQ1RK1", UnequalMaterialFlankKingsOpen),
+        ("RNBQBRK1", EqualPawnsFlankKingsOpen),
+    ] {
+        let b = board(&format!("r1bqnrk1/ppp1pppp/2b5/8/8/8/PPP1PPPP/{back}"));
+        assert_eq!(b.evaluator_id(), Route(expected));
+    }
+}
+
 #[cfg(feature = "training")]
 #[test]
 fn opening_training_reduces_clipped_error() {
@@ -231,7 +258,7 @@ fn queen_presence_and_piece_count_select_the_trained_weights() {
 #[test]
 fn material_names_route_to_their_own_evaluators() {
     // Put each side's pieces on its home rank and pawns one rank ahead.
-    // Mirroring the bishops this way puts them on opposite colors.
+    // Shift one bishop by a file for the same-color family.
     fn ranks(side: &str) -> (String, String) {
         let pieces = side.trim_end_matches('P');
         let pawns = &side[pieces.len()..];
@@ -248,9 +275,20 @@ fn material_names_route_to_their_own_evaluators() {
         assert!(white.len() >= black.len(), "{label}");
         let (w, wp) = ranks(white);
         let (b, bp) = ranks(black);
+        let b = if id.name().starts_with("endgame/bvb-same/") {
+            "K1B5".to_owned()
+        } else {
+            b
+        };
         let top = format!("{b}/{bp}").to_ascii_lowercase();
         let position = board(&format!("{top}/8/8/8/8/{wp}/{w}"));
         assert_eq!(position.evaluator_id(), id, "{label}");
+        let reversed = EvalBoard {
+            white: position.black,
+            black: position.white,
+            ..position
+        };
+        assert_eq!(reversed.evaluator_id(), id, "{label}");
     }
 }
 
@@ -354,7 +392,7 @@ fn king_prefers_safety_early_and_activity_late() {
     // passed pawns now contribute alongside the king's square.
     let home = board("r1bq1rk1/pppp1ppp/2n2n2/2b1p3/2B1P3/2N2N2/PPPP1PPP/R1BQ1RK1");
     let center = board("r1bq1rk1/pppp1ppp/2n2n2/2b1p3/2B1P3/2NK1N2/PPPP1PPP/R1BQ1R2");
-    assert_eq!(home.evaluator_id(), Route(OpeningEqualPawnsFullMinors));
+    assert_eq!(home.evaluator_id(), Route(EqualPawns8MinorsLocked));
     assert!(state.eval(&home, true) > state.eval(&center, true));
     let home = board("6kr/7p/8/3P4/8/8/8/R5K1");
     let center = board("6kr/7p/8/3P4/3K4/8/8/R7");
@@ -366,9 +404,9 @@ fn selects_one_minor_per_side_with_pawns() {
     for (fen, name) in [
         ("2b4k/8/8/8/8/8/P7/4KB2", "endgame/bvb-same"),
         ("2b4k/8/8/8/8/8/P7/2B1K3", "endgame/bvb-opposite/KBPvKB"),
-        ("2b4k/8/8/8/8/8/P7/1N2K3", "endgame/bvn"),
-        ("1n5k/8/8/8/8/8/P7/2B1K3", "endgame/bvn"),
-        ("1n5k/8/8/8/8/8/P7/1N2K3", "endgame/nvn"),
+        ("2b4k/8/8/8/8/8/P7/1N2K3", "endgame/bvn/KNPvKB"),
+        ("1n5k/8/8/8/8/8/P7/2B1K3", "endgame/bvn/KBPvKN"),
+        ("1n5k/8/8/8/8/8/P7/1N2K3", "endgame/nvn/KNPvKN"),
     ] {
         let b = board(fen);
         assert_eq!(b.evaluator_id().name(), name);
@@ -380,16 +418,10 @@ fn selects_one_minor_per_side_with_pawns() {
         "1n5k/8/8/8/8/8/P7/R1B1K3",
         "1n5k/8/8/8/8/8/P7/1NB1K3",
     ] {
-        assert!(
-            !matches!(
-                board(fen).evaluator_id(),
-                EvaluatorId::Queenless(BishopKnight)
-                    | EvaluatorId::Queenless(Knights)
-                    | EvaluatorId::Queenless(BishopsSame)
-                    | EvaluatorId::Queenless(BishopsOpposite)
-            ),
-            "{fen}"
-        );
+        let name = board(fen).evaluator_id().name();
+        for family in ["endgame/bvn", "endgame/nvn", "endgame/bvb"] {
+            assert!(!name.starts_with(family), "{fen}");
+        }
     }
 }
 

@@ -35,7 +35,7 @@ struct Entry<T> {
 }
 
 macro_rules! registry {
-    ($kind:ident, $entries:ident, $($id:ident => ($name:literal, $min:literal, $max:literal, $families:expr)),+ $(,)?) => {
+    ($kind:ident, $entries:ident, $($id:ident => ($name:expr, $min:expr, $max:expr, $families:expr)),+ $(,)?) => {
         #[derive(Clone, Copy, Debug, Eq, PartialEq, Hash)]
         pub enum $kind { $($id),+ }
 
@@ -63,6 +63,54 @@ registry! { GeneralId, GENERAL_REGISTRY,
     OpeningUnequalMaterial => ("openings/25-32-unequal-material", 25, 32, GENERAL),
     OpeningUnequalMaterialOppositeFlanks => ("openings/25-32-unequal-material-opposite-flanks", 25, 32, GENERAL),
     OpeningUnequalMaterialQueenless => ("openings/25-32-queenless-unequal-material", 25, 32, GENERAL),
+
+    EqualPawnsFlankKingsSemiOpen => ("openings/25-32-queens-and-minors-equal-pawns-flank-kings-semi-open-center", 25, 32, GENERAL),
+    EqualPawnsFlankKingsOpen => ("openings/25-32-queens-and-minors-equal-pawns-flank-kings-open-center", 25, 32, GENERAL),
+    EqualPawnsFlankKingsLocked => ("openings/25-32-queens-and-minors-equal-pawns-flank-kings-locked-center", 25, 32, GENERAL),
+    EqualPawnsFlankKingsFull => ("openings/25-32-queens-and-minors-equal-pawns-flank-kings-full-center", 25, 32, GENERAL),
+    EqualPawnsSemiOpen => ("openings/25-32-queens-and-minors-equal-pawns-semi-open-center", 25, 32, GENERAL),
+    EqualPawnsOpen => ("openings/25-32-queens-and-minors-equal-pawns-open-center", 25, 32, GENERAL),
+    EqualPawnsLocked => ("openings/25-32-queens-and-minors-equal-pawns-locked-center", 25, 32, GENERAL),
+
+    EqualPawnsOppositeSemiOpen => ("openings/25-32-queens-and-minors-equal-pawns-opposite-flanks-semi-open-center", 25, 32, GENERAL),
+    EqualPawnsOppositeOpen => ("openings/25-32-queens-and-minors-equal-pawns-opposite-flanks-open-center", 25, 32, GENERAL),
+    EqualPawnsOppositeLocked => ("openings/25-32-queens-and-minors-equal-pawns-opposite-flanks-locked-center", 25, 32, GENERAL),
+
+    EqualPawns8MinorsSemiOpen => ("openings/25-32-8m-equal-pawns-semi-open-center", 25, 32, GENERAL),
+    EqualPawns8MinorsOpen => ("openings/25-32-8m-equal-pawns-open-center", 25, 32, GENERAL),
+    EqualPawns8MinorsLocked => ("openings/25-32-8m-equal-pawns-locked-center", 25, 32, GENERAL),
+
+    UnequalPawnsSemiOpen => ("openings/25-32-queens-and-minors-unequal-pawns-semi-open-center", 25, 32, GENERAL),
+    UnequalPawnsOpen => ("openings/25-32-queens-and-minors-unequal-pawns-open-center", 25, 32, GENERAL),
+    UnequalPawnsLocked => ("openings/25-32-queens-and-minors-unequal-pawns-locked-center", 25, 32, GENERAL),
+
+    UnequalPawnsOppositeSemiOpen => ("openings/25-32-queens-and-minors-unequal-pawns-opposite-flanks-semi-open-center", 25, 32, GENERAL),
+    UnequalPawnsOppositeOpen => ("openings/25-32-queens-and-minors-unequal-pawns-opposite-flanks-open-center", 25, 32, GENERAL),
+    UnequalPawnsOppositeLocked => ("openings/25-32-queens-and-minors-unequal-pawns-opposite-flanks-locked-center", 25, 32, GENERAL),
+
+    UnequalPawns8MinorsSemiOpen => ("openings/25-32-8m-unequal-pawns-semi-open-center", 25, 32, GENERAL),
+    UnequalPawns8MinorsOpen => ("openings/25-32-8m-unequal-pawns-open-center", 25, 32, GENERAL),
+    UnequalPawns8MinorsLocked => ("openings/25-32-8m-unequal-pawns-locked-center", 25, 32, GENERAL),
+
+    EqualMaterialFlankKingsSemiOpen => ("openings/25-32-equal-material-flank-kings-semi-open-center", 25, 32, GENERAL),
+    EqualMaterialFlankKingsOpen => ("openings/25-32-equal-material-flank-kings-open-center", 25, 32, GENERAL),
+    EqualMaterialFlankKingsLocked => ("openings/25-32-equal-material-flank-kings-locked-center", 25, 32, GENERAL),
+    EqualMaterialFlankKingsFull => ("openings/25-32-equal-material-flank-kings-full-center", 25, 32, GENERAL),
+    EqualMaterialSemiOpen => ("openings/25-32-equal-material-semi-open-center", 25, 32, GENERAL),
+    EqualMaterialOpen => ("openings/25-32-equal-material-open-center", 25, 32, GENERAL),
+    EqualMaterialLocked => ("openings/25-32-equal-material-locked-center", 25, 32, GENERAL),
+
+    EqualMaterialOppositeSemiOpen => ("openings/25-32-equal-material-opposite-flanks-semi-open-center", 25, 32, GENERAL),
+    EqualMaterialOppositeOpen => ("openings/25-32-equal-material-opposite-flanks-open-center", 25, 32, GENERAL),
+    EqualMaterialOppositeLocked => ("openings/25-32-equal-material-opposite-flanks-locked-center", 25, 32, GENERAL),
+
+    UnequalMaterialFlankKingsSemiOpen => ("openings/25-32-unequal-material-flank-kings-semi-open-center", 25, 32, GENERAL),
+    UnequalMaterialFlankKingsOpen => ("openings/25-32-unequal-material-flank-kings-open-center", 25, 32, GENERAL),
+    UnequalMaterialFlankKingsLocked => ("openings/25-32-unequal-material-flank-kings-locked-center", 25, 32, GENERAL),
+    UnequalMaterialFlankKingsFull => ("openings/25-32-unequal-material-flank-kings-full-center", 25, 32, GENERAL),
+    UnequalMaterialSemiOpen => ("openings/25-32-unequal-material-semi-open-center", 25, 32, GENERAL),
+    UnequalMaterialOpen => ("openings/25-32-unequal-material-open-center", 25, 32, GENERAL),
+    UnequalMaterialLocked => ("openings/25-32-unequal-material-locked-center", 25, 32, GENERAL),
 
     Mid17To18CloseTwoQueens => ("middlegame/17-18-gap0-1-2q", 17, 18, GENERAL_WITH_QUEENS),
     Mid17To18Close2Q2R => ("middlegame/17-18-gap0-1-2q2r", 17, 18, GENERAL),
@@ -130,7 +178,31 @@ registry! { GeneralId, GENERAL_REGISTRY,
     EqualWideMinor2PlusPQ => ("endgame/equal-gap4plus-minor-2pluspq", 3, 8, SMALL),
 }
 
-registry! { QueenlessId, QUEENLESS_REGISTRY,
+// Keep exact pawn counts, partition bounds and weight paths in one place.
+// Unlisted balances continue to use their family evaluator.
+macro_rules! queenless_registry {
+    ($($id:ident => $metadata:tt,)* ;
+     $(split $parent:ident ($folder:literal, $family:ident) {
+         $(($a:literal, $b:literal) => $child:ident: $name:literal,)+
+     })+) => {
+        registry! { QueenlessId, QUEENLESS_REGISTRY,
+            $($id => $metadata,)*
+            $($($child => (concat!("endgame/", $folder, "/", $name),
+                           4 + $a + $b, 4 + $a + $b, &[$family]),)+)+
+        }
+
+        impl QueenlessId {
+            pub(super) fn by_pawns(self, pawns: (u32, u32)) -> Self {
+                match (self, pawns) {
+                    $($( (Self::$parent, ($a, $b)) => Self::$child, )+)+
+                    _ => self,
+                }
+            }
+        }
+    };
+}
+
+queenless_registry! {
     End9To10CloseQueenless => ("endgame/09-10-gap0-1-queenless", 9, 10, GENERAL),
     End9To10CloseOneRookEach => ("endgame/09-10-gap0-1-1r-each-noq", 9, 10, GENERAL),
     End9To10CloseNoMajors => ("endgame/09-10-gap0-1-no-majors", 9, 10, GENERAL),
@@ -196,6 +268,106 @@ registry! { QueenlessId, QUEENLESS_REGISTRY,
     BishopsOpposite => ("endgame/bvb-opposite", 6, 20, &[Bishops]),
     BishopKnight => ("endgame/bvn", 5, 20, &[BishopKnight]),
     Knights => ("endgame/nvn", 5, 20, &[Knights]),
+    ;
+
+    split BishopsOpposite ("bvb-opposite", Bishops) {
+        (1, 1) => OppositeKBPvKBP: "KBPvKBP",
+        (2, 0) => OppositeKBPPvKB: "KBPPvKB",
+        (2, 1) => OppositeKBPPvKBP: "KBPPvKBP",
+        (2, 2) => OppositeKBPPvKBPP: "KBPPvKBPP",
+        (3, 0) => OppositeKBPPPvKB: "KBPPPvKB",
+        (3, 1) => OppositeKBPPPvKBP: "KBPPPvKBP",
+        (3, 2) => OppositeKBPPPvKBPP: "KBPPPvKBPP",
+        (3, 3) => OppositeKBPPPvKBPPP: "KBPPPvKBPPP",
+        (4, 1) => OppositeKBPPPPvKBP: "KBPPPPvKBP",
+        (4, 2) => OppositeKBPPPPvKBPP: "KBPPPPvKBPP",
+        (4, 3) => OppositeKBPPPPvKBPPP: "KBPPPPvKBPPP",
+        (4, 4) => OppositeKBPPPPvKBPPPP: "KBPPPPvKBPPPP",
+        (5, 3) => OppositeKBPPPPPvKBPPP: "KBPPPPPvKBPPP",
+        (5, 4) => OppositeKBPPPPPvKBPPPP: "KBPPPPPvKBPPPP",
+        (5, 5) => OppositeKBPPPPPvKBPPPPP: "KBPPPPPvKBPPPPP",
+        (6, 5) => OppositeKBPPPPPPvKBPPPPP: "KBPPPPPPvKBPPPPP",
+        (6, 6) => OppositeKBPPPPPPvKBPPPPPP: "KBPPPPPPvKBPPPPPP",
+    }
+
+    split BishopsSame ("bvb-same", Bishops) {
+        (1, 1) => SameKBPvKBP: "KBPvKBP",
+        (2, 1) => SameKBPPvKBP: "KBPPvKBP",
+        (2, 2) => SameKBPPvKBPP: "KBPPvKBPP",
+        (3, 1) => SameKBPPPvKBP: "KBPPPvKBP",
+        (3, 2) => SameKBPPPvKBPP: "KBPPPvKBPP",
+        (3, 3) => SameKBPPPvKBPPP: "KBPPPvKBPPP",
+        (4, 3) => SameKBPPPPvKBPPP: "KBPPPPvKBPPP",
+        (4, 4) => SameKBPPPPvKBPPPP: "KBPPPPvKBPPPP",
+        (5, 3) => SameKBPPPPPvKBPPP: "KBPPPPPvKBPPP",
+        (5, 4) => SameKBPPPPPvKBPPPP: "KBPPPPPvKBPPPP",
+        (5, 5) => SameKBPPPPPvKBPPPPP: "KBPPPPPvKBPPPPP",
+        (6, 4) => SameKBPPPPPPvKBPPPP: "KBPPPPPPvKBPPPP",
+        (6, 5) => SameKBPPPPPPvKBPPPPP: "KBPPPPPPvKBPPPPP",
+        (6, 6) => SameKBPPPPPPvKBPPPPPP: "KBPPPPPPvKBPPPPPP",
+        (7, 6) => SameKBPPPPPPPvKBPPPPPP: "KBPPPPPPPvKBPPPPPP",
+        (7, 7) => SameKBPPPPPPPvKBPPPPPPP: "KBPPPPPPPvKBPPPPPPP",
+    }
+
+    split BishopKnight ("bvn", BishopKnight) {
+        (0, 1) => KNPvKB: "KNPvKB",
+        (0, 2) => KNPPvKB: "KNPPvKB",
+        (1, 0) => KBPvKN: "KBPvKN",
+        (1, 1) => KBPvKNP: "KBPvKNP",
+        (1, 2) => KNPPvKBP: "KNPPvKBP",
+        (1, 3) => KNPPPvKBP: "KNPPPvKBP",
+        (2, 0) => KBPPvKN: "KBPPvKN",
+        (2, 1) => KBPPvKNP: "KBPPvKNP",
+        (2, 2) => KBPPvKNPP: "KBPPvKNPP",
+        (2, 3) => KNPPPvKBPP: "KNPPPvKBPP",
+        (2, 4) => KNPPPPvKBPP: "KNPPPPvKBPP",
+        (3, 1) => KBPPPvKNP: "KBPPPvKNP",
+        (3, 2) => KBPPPvKNPP: "KBPPPvKNPP",
+        (3, 3) => KBPPPvKNPPP: "KBPPPvKNPPP",
+        (3, 4) => KNPPPPvKBPPP: "KNPPPPvKBPPP",
+        (3, 5) => KNPPPPPvKBPPP: "KNPPPPPvKBPPP",
+        (4, 2) => KBPPPPvKNPP: "KBPPPPvKNPP",
+        (4, 3) => KBPPPPvKNPPP: "KBPPPPvKNPPP",
+        (4, 4) => KBPPPPvKNPPPP: "KBPPPPvKNPPPP",
+        (4, 5) => KNPPPPPvKBPPPP: "KNPPPPPvKBPPPP",
+        (5, 3) => KBPPPPPvKNPPP: "KBPPPPPvKNPPP",
+        (5, 4) => KBPPPPPvKNPPPP: "KBPPPPPvKNPPPP",
+        (5, 5) => KBPPPPPvKNPPPPP: "KBPPPPPvKNPPPPP",
+        (5, 6) => KNPPPPPPvKBPPPPP: "KNPPPPPPvKBPPPPP",
+        (6, 6) => KBPPPPPPvKNPPPPPP: "KBPPPPPPvKNPPPPPP",
+        (7, 6) => KBPPPPPPPvKNPPPPPP: "KBPPPPPPPvKNPPPPPP",
+    }
+
+    split Knights ("nvn", Knights) {
+        (1, 0) => KNPvKN: "KNPvKN",
+        (1, 1) => KNPvKNP: "KNPvKNP",
+        (2, 0) => KNPPvKN: "KNPPvKN",
+        (2, 1) => KNPPvKNP: "KNPPvKNP",
+        (2, 2) => KNPPvKNPP: "KNPPvKNPP",
+        (3, 1) => KNPPPvKNP: "KNPPPvKNP",
+        (3, 2) => KNPPPvKNPP: "KNPPPvKNPP",
+        (3, 3) => KNPPPvKNPPP: "KNPPPvKNPPP",
+        (4, 2) => KNPPPPvKNPP: "KNPPPPvKNPP",
+        (4, 3) => KNPPPPvKNPPP: "KNPPPPvKNPPP",
+        (4, 4) => KNPPPPvKNPPPP: "KNPPPPvKNPPPP",
+        (5, 3) => KNPPPPPvKNPPP: "KNPPPPPvKNPPP",
+        (5, 5) => KNPPPPPvKNPPPPP: "KNPPPPPvKNPPPPP",
+        (6, 4) => KNPPPPPPvKNPPPP: "KNPPPPPPvKNPPPP",
+        (6, 6) => KNPPPPPPvKNPPPPPP: "KNPPPPPPvKNPPPPPP",
+    }
+
+    split Rooks5P ("rooks", Rooks) {
+        (3, 2) => KRPPPvKRPP: "KRPPPvKRPP",
+        (4, 1) => KRPPPPvKRP: "KRPPPPvKRP",
+    }
+
+    split Rooks8PlusP ("rooks", Rooks) {
+        (5, 3) => KRPPPPPvKRPPP: "KRPPPPPvKRPPP",
+        (5, 4) => KRPPPPPvKRPPPP: "KRPPPPPvKRPPPP",
+        (5, 5) => KRPPPPPvKRPPPPP: "KRPPPPPvKRPPPPP",
+        (6, 5) => KRPPPPPPvKRPPPPP: "KRPPPPPPvKRPPPPP",
+        (7, 7) => KRPPPPPPPvKRPPPPPPP: "KRPPPPPPPvKRPPPPPPP",
+    }
 }
 
 registry! { PawnId, PAWN_REGISTRY,
@@ -312,12 +484,10 @@ impl EvaluatorId {
 
 impl QueenlessId {
     fn profile(self) -> Profile {
-        use QueenlessId::*;
-        match self {
-            KRPvKRP | KRPPvKRP | KRPPvKRPP | KRPPPvKRP | KRPPPvKRPPP | KRPPPPvKRPP
-            | KRPPPPvKRPPP | KRPPPPvKRPPPP | KRPvKR | KRPPvKR | KRPPPvKR | KRPPPPvKR | Rooks5P
-            | Rooks6P | Rooks7P | Rooks8PlusP => Profile::Rooks,
-            _ => Profile::Queenless,
+        if QUEENLESS_REGISTRY[self as usize].metadata.families == [Rooks] {
+            Profile::Rooks
+        } else {
+            Profile::Queenless
         }
     }
 }
