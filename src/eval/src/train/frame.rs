@@ -1,10 +1,14 @@
 //! A material bucket's training set. Keep dense feature vectors contiguous
 //! inside the list column so regression can borrow them without per-row allocations.
-use crate::{Sample, features::extract, hce::Hce, weights::N};
+use crate::{Sample, hce::Model, weights::N};
 use anyhow::Result;
 use polars_core::prelude::*;
 
-pub(super) fn prepare(hce: &Hce, samples: &[Sample], limit: i32) -> Result<(DataFrame, u64)> {
+pub(super) fn prepare<const Q: bool>(
+    hce: &Model<Q>,
+    samples: &[Sample],
+    limit: i32,
+) -> Result<(DataFrame, u64)> {
     let n = samples.len();
     let mut values =
         ListPrimitiveChunkedBuilder::<Int32Type>::new("features".into(), n, n * N, DataType::Int32);
@@ -13,7 +17,7 @@ pub(super) fn prepare(hce: &Hce, samples: &[Sample], limit: i32) -> Result<(Data
     let mut pawns = Vec::with_capacity(n);
     let mut before = 0;
     for s in samples {
-        let (x, positional) = extract(&s.board, s.white_to_move, &hce.tables.squares);
+        let (x, positional) = hce.features(&s.board, s.white_to_move);
         before += s
             .residual_from_score(hce.score(&x) + positional, limit)
             .unsigned_abs();
@@ -60,7 +64,11 @@ impl Row<'_> {
 }
 
 // Resolve column names and types once, outside the optimization loops.
-pub(super) fn fit_experts(hce: &mut Hce, frame: &DataFrame, limit: i32) -> Result<Vec<i32>> {
+pub(super) fn fit_experts<const Q: bool>(
+    hce: &mut Model<Q>,
+    frame: &DataFrame,
+    limit: i32,
+) -> Result<Vec<i32>> {
     let mut base = vec![0; frame.height()];
     let experts = frame.column("expert")?.u32()?.cont_slice()?;
     let indices = frame.column("row")?.u64()?.cont_slice()?;
@@ -109,7 +117,7 @@ mod tests {
             Sample::test("7k/8/8/8/8/8/8/K7 w", -400),
             Sample::test("7k/8/8/8/3P4/8/8/K7 w", 55),
         ];
-        let hce = Hce::default();
+        let hce = crate::hce::Hce::default();
         let (frame, before) = prepare(&hce, &samples, 300).unwrap();
         assert_eq!(before, 655);
         assert_eq!(

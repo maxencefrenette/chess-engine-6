@@ -3,7 +3,9 @@
 use crate::{
     EvalBoard, EvaluatorId,
     HceId::{self, *},
-    PawnId, draw,
+    PawnId,
+    QueenlessId::*,
+    draw,
 };
 
 impl EvalBoard {
@@ -19,11 +21,11 @@ impl EvalBoard {
             return id;
         }
         let gap = self.material_gap();
-        EvaluatorId::Hce(match count {
-            0..=8 => self.small_endgame(gap),
+        match count {
+            0..=8 => EvaluatorId::Hce(self.small_endgame(gap)),
             9..=16 => self.endgame(count, gap),
-            _ => self.middlegame(count, gap),
-        })
+            _ => EvaluatorId::Hce(self.middlegame(count, gap)),
+        }
     }
 
     fn pawnless(&self, count: u32) -> Option<EvaluatorId> {
@@ -99,7 +101,7 @@ impl EvalBoard {
         } else {
             return None;
         };
-        Some(EvaluatorId::Hce(id))
+        Some(EvaluatorId::Queenless(id))
     }
 
     fn standard_kings_and_pawns(&self) -> bool {
@@ -148,23 +150,27 @@ impl EvalBoard {
         pair[usize::from(two_queens)]
     }
 
-    fn endgame(&self, count: u32, gap: u32) -> HceId {
-        let pair = if gap < 2 {
+    fn endgame(&self, count: u32, gap: u32) -> EvaluatorId {
+        let (queenless, queens) = if gap < 2 {
             match count {
-                9 | 10 => [End9To10CloseQueenless, End9To10CloseQueens],
-                11 | 12 => [End11To12CloseQueenless, End11To12CloseQueens],
-                13 | 14 => [End13To14CloseQueenless, End13To14CloseQueens],
-                _ => [End15To16CloseQueenless, End15To16CloseQueens],
+                9 | 10 => (End9To10CloseQueenless, End9To10CloseQueens),
+                11 | 12 => (End11To12CloseQueenless, End11To12CloseQueens),
+                13 | 14 => (End13To14CloseQueenless, End13To14CloseQueens),
+                _ => (End15To16CloseQueenless, End15To16CloseQueens),
             }
         } else {
             match count {
-                9 | 11 => [End9To12WideOddQueenless, End9To12WideOddQueens],
-                10 | 12 => [End9To12WideEvenQueenless, End9To12WideEvenQueens],
-                13 | 15 => [End13To16WideOddQueenless, End13To16WideOddQueens],
-                _ => [End13To16WideEvenQueenless, End13To16WideEvenQueens],
+                9 | 11 => (End9To12WideOddQueenless, End9To12WideOddQueens),
+                10 | 12 => (End9To12WideEvenQueenless, End9To12WideEvenQueens),
+                13 | 15 => (End13To16WideOddQueenless, End13To16WideOddQueens),
+                _ => (End13To16WideEvenQueenless, End13To16WideEvenQueens),
             }
         };
-        pair[usize::from(self.queens != 0)]
+        if self.queens == 0 {
+            EvaluatorId::Queenless(queenless)
+        } else {
+            EvaluatorId::Hce(queens)
+        }
     }
 
     // Equal refers to piece count per side. P counts pawns, PQ includes queens.

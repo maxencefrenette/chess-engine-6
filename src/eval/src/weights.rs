@@ -5,11 +5,13 @@ macro_rules! terms {
         // Preserve declaration order for the array view. Pod rejects padding.
         #[repr(C)]
         pub(super) struct Weights {
+            // HCE1 starts with development. QLE1 uses pawn conversion terms.
+            pub phase: [i32; 2],
             $(pub $name: i32,)*
             $(pub $array: [i32; $len],)*
         }
 
-        pub(super) const N: usize = [$(stringify!($name)),*].len() $(+ $len)*;
+        pub(super) const N: usize = 2 + [$(stringify!($name)),*].len() $(+ $len)*;
 
         impl Weights {
             pub fn as_array(&self) -> &[i32; N] {
@@ -32,7 +34,7 @@ macro_rules! terms {
 // Arrays follow pawn, knight, bishop, rook, queen, king order. Four-element
 // arrays run from knight to queen. Pawn ranks run from the second to seventh.
 terms! {
-    undeveloped, queen_early, bishop_pair, knight_pair, rook_pair, rook_open, rook_semi_open,
+    bishop_pair, knight_pair, rook_pair, rook_open, rook_semi_open,
     rook_seventh, knight_outpost, bishop_outpost, king_rank, king_center_file, queen_distance,
     bishop_blocked, king_attackers, attack_power, connected_rooks,
 

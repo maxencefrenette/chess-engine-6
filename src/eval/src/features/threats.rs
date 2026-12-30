@@ -31,7 +31,13 @@ impl Side {
     // This overlooks hidden sliders. Search the full exchange on multiply
     // attacked, defended squares and on promotion captures.
     #[inline(always)]
-    fn capture_gain(&self, b: &EvalBoard, them: &Self, white: bool, targets: u64) -> i32 {
+    fn capture_gain<const QUEENLESS: bool>(
+        &self,
+        b: &EvalBoard,
+        them: &Self,
+        white: bool,
+        targets: u64,
+    ) -> i32 {
         if targets == 0 {
             return 0;
         }
@@ -42,7 +48,7 @@ impl Side {
         // Check gains in descending order, in nominal pawn units.
         let loose = !them.all;
         let knights_bishops = knight | bishop;
-        let queens = targets & b.queens;
+        let queens = if QUEENLESS { 0 } else { targets & b.queens };
         if queens != 0 {
             if queens & loose != 0 {
                 return 9;
@@ -71,7 +77,7 @@ impl Side {
         i32::from(targets & loose != 0)
     }
 
-    pub(super) fn exchanges(
+    pub(super) fn exchanges<const QUEENLESS: bool>(
         &self,
         b: &EvalBoard,
         them: &Self,
@@ -93,21 +99,29 @@ impl Side {
                 king_takes
             };
         }
-        let won = self.capture_gain(b, them, white, targets);
-        let lost = them.capture_gain(b, self, !white, them.all & self.own & !b.kings);
+        let won = self.capture_gain::<QUEENLESS>(b, them, white, targets);
+        let lost = them.capture_gain::<QUEENLESS>(b, self, !white, them.all & self.own & !b.kings);
 
         (won, lost)
     }
 
-    pub(super) fn threats(&self, b: &EvalBoard, them: &Self, white: bool, x: &mut Weights) {
+    #[inline(always)]
+    pub(super) fn threats<const QUEENLESS: bool>(
+        &self,
+        b: &EvalBoard,
+        them: &Self,
+        white: bool,
+        x: &mut Weights,
+    ) {
+        let queens = if QUEENLESS { 0 } else { b.queens };
         let [p, n, bish, r, _, _] = self.moves;
         let targets = them.own & !b.kings;
         let pieces = targets & !b.pawns;
         let weak = !them.all | (self.twice & !them.twice & !them.moves[0]);
         let loose = targets & !them.all;
         x.pawn_threat = count(p & pieces);
-        x.minor_threat = count((n | bish) & (b.rooks | b.queens) & pieces);
-        x.rook_threat = count(r & pieces & b.queens);
+        x.minor_threat = count((n | bish) & (b.rooks | queens) & pieces);
+        x.rook_threat = count(r & pieces & queens);
         x.loose_pieces = count(pieces & !them.all);
         x.hanging = count(self.all & loose & pieces);
         x.weak_pawns = count(weak & them.pawns);
@@ -117,7 +131,7 @@ impl Side {
             & !(self.own | them.own | them.moves[0])
             & (self.all | !them.all);
         x.pawn_push = count(pawn_attacks(free, white) & pieces);
-        for (i, pieces) in [b.pawns, b.knights, b.bishops, b.rooks, b.queens]
+        for (i, pieces) in [b.pawns, b.knights, b.bishops, b.rooks, queens]
             .into_iter()
             .enumerate()
         {

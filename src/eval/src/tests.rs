@@ -2,6 +2,7 @@ use super::*;
 use crate::bitboard::board;
 use EvaluatorId::Hce as Route;
 use HceId::*;
+use QueenlessId::*;
 
 #[test]
 fn routes_openings_and_preserves_color_symmetry() {
@@ -86,20 +87,23 @@ fn routes_hce_by_count_and_material() {
         ("rnbqkbnr/8/8/8/8/8/8/RNBQKBNR", Route(End15To16CloseQueens)), // 16
         (
             "r3k2r/pppp4/8/8/8/8/PPP5/R3K2R",
-            Route(End13To14CloseQueenless),
+            EvaluatorId::Queenless(End13To14CloseQueenless),
         ), // 13
         (
             "r3k2r/ppp5/8/8/8/8/PPP5/R3K2R",
-            Route(End11To12CloseQueenless),
+            EvaluatorId::Queenless(End11To12CloseQueenless),
         ), // 12
         (
             "r3k2r/ppp5/8/8/8/8/8/R3K2R",
-            Route(End9To12WideOddQueenless),
+            EvaluatorId::Queenless(End9To12WideOddQueenless),
         ), // 9, odd and unbalanced
-        ("r3k2r/pp6/8/8/8/8/P7/R3K2R", Route(End9To10CloseQueenless)),  // 9
+        (
+            "r3k2r/pp6/8/8/8/8/P7/R3K2R",
+            EvaluatorId::Queenless(End9To10CloseQueenless),
+        ), // 9
         (
             "r3k2r/ppp5/8/8/8/8/P7/R3K2R",
-            Route(End9To12WideEvenQueenless),
+            EvaluatorId::Queenless(End9To12WideEvenQueenless),
         ),
         ("r3k2r/p7/8/8/8/8/P7/R3K2R", Route(Equal2P)), // 8
         ("r3k2r/8/8/8/8/8/PP6/R3K2R", Route(UnequalWideWithRook2P)),
@@ -298,7 +302,10 @@ fn selects_one_minor_per_side_with_pawns() {
         assert!(
             !matches!(
                 board(fen).evaluator_id(),
-                Route(BishopKnight) | Route(Knights) | Route(BishopsSame) | Route(BishopsOpposite)
+                EvaluatorId::Queenless(BishopKnight)
+                    | EvaluatorId::Queenless(Knights)
+                    | EvaluatorId::Queenless(BishopsSame)
+                    | EvaluatorId::Queenless(BishopsOpposite)
             ),
             "{fen}"
         );
@@ -331,8 +338,11 @@ fn cached_training_improves_the_actual_score() {
 #[test]
 fn requires_one_rook_each_and_at_least_one_pawn() {
     for (fen, expected) in [
-        ("4k2r/8/8/8/8/8/P7/R3K3", Route(Rooks1P)),
-        ("4k2r/pppppppp/8/8/8/8/PPPPPPPP/R3K3", Route(Rooks8PlusP)),
+        ("4k2r/8/8/8/8/8/P7/R3K3", EvaluatorId::Queenless(Rooks1P)),
+        (
+            "4k2r/pppppppp/8/8/8/8/PPPPPPPP/R3K3",
+            EvaluatorId::Queenless(Rooks8PlusP),
+        ),
         ("4k2r/8/8/8/8/8/8/R3K3", EvaluatorId::RookDuel),
         ("4k3/8/8/8/8/8/P7/R3K2R", Route(UnequalWideWithRook1P)),
         ("4k2r/8/8/8/8/8/P7/RN2K3", Route(UnequalWideWithRook1P)),
@@ -353,7 +363,7 @@ fn color_reversal_preserves_rooks_scores() {
 
 #[test]
 fn blocked_rook_cannot_support_a_passer() {
-    let mut rooks = chess_init().hce[Rooks2P as usize].clone();
+    let mut rooks = chess_init().queenless[Rooks2P as usize].clone();
     for expert in rooks.experts.iter_mut() {
         expert.calibration = Default::default();
     }

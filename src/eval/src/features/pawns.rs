@@ -4,6 +4,7 @@ use crate::bitboard::{passed_pawns, pawn_attacks};
 use shakmaty::Bitboard;
 
 impl Side {
+    #[inline(always)]
     pub(super) fn pawns(
         &self,
         b: &EvalBoard,

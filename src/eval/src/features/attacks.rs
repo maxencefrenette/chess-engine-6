@@ -7,7 +7,7 @@ use crate::{
 use shakmaty::{Bitboard, attacks};
 
 impl Side {
-    pub(super) fn new(
+    pub(super) fn new<const QUEENLESS: bool>(
         b: &EvalBoard,
         white: bool,
         x: &mut Weights,
@@ -33,9 +33,14 @@ impl Side {
         let north = relative(pawns);
         let twice = (p & zone) | relative(((north & !FILE_A) << 7) & ((north & !FILE_H) << 9));
         let outpost = p & relative(0x0000_ffff_ff00_0000 & !fill(relative(ep)));
-        let home = relative(255);
-        x.undeveloped = count(own & home & (b.bishops | b.knights));
-        x.queen_early = i32::from(b.queens & own & !home != 0) * x.undeveloped;
+        if !QUEENLESS {
+            let home = relative(255);
+            let undeveloped = count(own & home & (b.bishops | b.knights));
+            x.phase = [
+                undeveloped,
+                i32::from(b.queens & own & !home != 0) * undeveloped,
+            ];
+        }
         x.bishop_pair = i32::from(count(own & b.bishops) >= 2);
         x.knight_pair = i32::from(count(own & b.knights) >= 2);
         x.rook_pair = i32::from(count(own & b.rooks) >= 2);
@@ -70,7 +75,9 @@ impl Side {
         side.add_pieces::<0>(b, foe, safe, x, &pst[1], flip);
         side.add_pieces::<1>(b, foe, safe, x, &pst[2], flip);
         side.add_pieces::<2>(b, foe, safe, x, &pst[3], flip);
-        side.add_pieces::<3>(b, foe, safe, x, &pst[4], flip);
+        if !QUEENLESS {
+            side.add_pieces::<3>(b, foe, safe, x, &pst[4], flip);
+        }
         x.connected_rooks = i32::from(side.moves[3] & own & b.rooks != 0);
         side
     }

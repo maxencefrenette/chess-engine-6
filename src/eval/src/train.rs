@@ -1,7 +1,7 @@
 use crate::{
     Sample, TrainingLoss,
     calibration::Calibration,
-    hce::{Expert, Hce},
+    hce::{Expert, Model},
     tables::Tables,
     total_error,
     weights::{N, Weights},
@@ -12,7 +12,7 @@ use nalgebra::{DMatrix, DVector};
 mod frame;
 pub(super) use frame::Row;
 
-impl Hce {
+impl<const QUEENLESS: bool> Model<QUEENLESS> {
     pub(super) fn fit(&mut self, samples: &[Sample], limit: i32) -> Result<TrainingLoss> {
         // Extract the expensive features once per sample. Fit one linear expert
         // per tactical situation, then learn positional residuals across the
@@ -137,7 +137,7 @@ fn regression<'a>(
 #[cfg(test)]
 mod tests {
 
-    use crate::{Evaluator, HceId, Sample, registry, total_error};
+    use crate::{Evaluator, QueenlessId, Sample, registry, total_error};
 
     const FEN: &str = "4k3/8/8/8/8/8/8/4K3 w - - 0 1";
 
@@ -149,7 +149,8 @@ mod tests {
 
     #[test]
     fn fits_tempo_without_changing_unobserved_weights() {
-        let mut hce = registry::init().hce[HceId::End9To10CloseQueenless as usize].clone();
+        let mut hce =
+            registry::init().queenless[QueenlessId::End9To10CloseQueenless as usize].clone();
         hce.experts[0].weights.tempo = 0;
         let before = hce.experts[0].weights;
         let samples: Vec<_> = (0..200).map(|_| Sample::test(FEN, 50)).collect();
@@ -164,7 +165,8 @@ mod tests {
 
     #[test]
     fn rejects_a_regression_toward_outliers_when_the_median_is_exact() {
-        let mut hce = registry::init().hce[HceId::End9To10CloseQueenless as usize].clone();
+        let mut hce =
+            registry::init().queenless[QueenlessId::End9To10CloseQueenless as usize].clone();
         hce.experts[0].weights.tempo = 0;
         let samples: Vec<_> = (0..200)
             .map(|i| Sample::test(FEN, if i < 50 { 300 } else { 0 }))

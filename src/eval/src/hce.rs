@@ -8,7 +8,7 @@ use crate::{
 };
 
 #[derive(Clone, Default)]
-pub(super) struct Hce {
+pub(super) struct Model<const QUEENLESS: bool> {
     pub tables: Box<Tables>,
     pub experts: Box<[Expert; EXPERTS]>,
 }
@@ -20,7 +20,16 @@ pub(super) struct Expert {
     pub calibration: Calibration,
 }
 
-impl Hce {
+pub(super) type Hce = Model<false>;
+pub(super) type Queenless = Model<true>;
+
+impl<const QUEENLESS: bool> Model<QUEENLESS> {
+    #[inline(always)]
+    pub(super) fn features(&self, b: &EvalBoard, white: bool) -> (Features, i32) {
+        debug_assert!(!QUEENLESS || b.queens == 0);
+        extract::<QUEENLESS>(b, white, &self.tables.squares)
+    }
+
     #[inline(always)]
     pub(super) fn score(&self, x: &Features) -> i32 {
         self.experts[x.expert].score(x)
@@ -35,9 +44,9 @@ impl Expert {
     }
 }
 
-impl Evaluator for Hce {
+impl<const QUEENLESS: bool> Evaluator for Model<QUEENLESS> {
     fn eval(&self, b: &EvalBoard, white: bool) -> i32 {
-        let (x, pst) = extract(b, white, &self.tables.squares);
+        let (x, pst) = self.features(b, white);
         self.score(&x) + pst
     }
     #[cfg(feature = "training")]
@@ -62,7 +71,7 @@ mod tests {
         let b = crate::bitboard::board("4k3/8/8/1b6/8/8/5P2/1N2K3 w");
         let mut hce = Hce::default();
         for expert in hce.experts.iter_mut() {
-            expert.weights.undeveloped = -10;
+            expert.weights.phase[0] = -10;
             // Shelter and pressure are measured around the opponent's king.
             expert.weights.shelter = -20;
             expert.weights.king_pressure = 30;

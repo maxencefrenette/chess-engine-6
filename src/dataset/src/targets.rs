@@ -109,19 +109,23 @@ fn candidate(id: EvaluatorId) -> Expr {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use chess_eval::{EvaluatorId::Hce, HceId::*};
+    use chess_eval::{
+        EvaluatorId::{Hce, Queenless},
+        HceId::*,
+        QueenlessId::*,
+    };
     use polars::prelude::*;
 
     #[test]
     fn phases_select_only_their_own_weight_files() {
         let available: Vec<_> = EvaluatorId::trainable().collect();
         let endgames = Targets::resolve("endgame", &available).unwrap();
-        assert!(endgames.contains(&Hce(Rooks1P)));
-        assert!(endgames.contains(&Hce(End9To10CloseQueenless)));
+        assert!(endgames.contains(&Queenless(Rooks1P)));
+        assert!(endgames.contains(&Queenless(End9To10CloseQueenless)));
         assert!(!endgames.contains(&Hce(Mid17To18CloseTwoQueens)));
         assert_eq!(
             Targets::resolve("endgame/rooks-1p", &available).unwrap(),
-            [Hce(Rooks1P)]
+            [Queenless(Rooks1P)]
         );
         assert_eq!(
             Targets::resolve("endgame/rooks", &available).unwrap(),
@@ -135,7 +139,7 @@ mod tests {
                 Rooks7P,
                 Rooks8PlusP
             ]
-            .map(Hce)
+            .map(Queenless)
         );
         assert!(Targets::resolve("endgame/rook", &available).is_err());
         assert!(Targets::resolve("end", &available).is_err());
@@ -143,9 +147,9 @@ mod tests {
 
     #[test]
     fn shared_partition_still_selects_exact_evaluator() {
-        let targets = Targets(vec![Hce(BishopsSame)]);
-        assert!(targets.matches(Hce(BishopsSame)));
-        assert!(!targets.matches(Hce(BishopsOpposite)));
+        let targets = Targets(vec![Queenless(BishopsSame)]);
+        assert!(targets.matches(Queenless(BishopsSame)));
+        assert!(!targets.matches(Queenless(BishopsOpposite)));
         let rows = df!("family"=>["bvb","bvb","bvn"],"piece_count"=>[4,5,5]).unwrap();
         let selected = rows.lazy().filter(targets.predicate()).collect().unwrap();
         assert_eq!(selected.height(), 1);
@@ -174,13 +178,11 @@ mod tests {
     #[test]
     fn queen_only_partitions_require_compatible_material_and_piece_count() {
         let rows = df!("family"=>["qvq","other09-10","qvq"],"piece_count"=>[10,10,12]).unwrap();
-        for (id, count) in [(End9To10CloseQueenless, 1), (End9To10CloseQueens, 2)] {
-            let selected = rows
-                .clone()
-                .lazy()
-                .filter(candidate(Hce(id)))
-                .collect()
-                .unwrap();
+        for (id, count) in [
+            (Queenless(End9To10CloseQueenless), 1),
+            (Hce(End9To10CloseQueens), 2),
+        ] {
+            let selected = rows.clone().lazy().filter(candidate(id)).collect().unwrap();
             assert_eq!(selected.height(), count);
         }
     }

@@ -1,7 +1,7 @@
 //! Stable CLI names and weight paths. Evaluator indices are internal to this build.
 use crate::EvalState;
 #[cfg(not(feature = "training"))]
-use crate::hce::Hce;
+use crate::hce::{Hce, Queenless};
 use MaterialFamily::*;
 
 /// Material classes that can contain positions for an evaluator.
@@ -70,14 +70,6 @@ registry! { HceId, REGISTRY,
     MidFlanksCloseTwoQueens => ("middlegame/17-24-gap0-1-flanks-2q", 17, 24, GENERAL_WITH_QUEENS),
     MidFlanksCloseOther => ("middlegame/17-24-gap0-1-flanks-other", 17, 24, GENERAL),
 
-    End9To10CloseQueenless => ("endgame/09-10-gap0-1-queenless", 9, 10, GENERAL),
-    End11To12CloseQueenless => ("endgame/11-12-gap0-1-queenless", 11, 12, GENERAL),
-    End13To14CloseQueenless => ("endgame/13-14-gap0-1-queenless", 13, 14, GENERAL),
-    End15To16CloseQueenless => ("endgame/15-16-gap0-1-queenless", 15, 16, GENERAL),
-    End9To12WideEvenQueenless => ("endgame/09-12-gap2plus-even-queenless", 9, 12, GENERAL),
-    End9To12WideOddQueenless => ("endgame/09-12-gap2plus-odd-queenless", 9, 12, GENERAL),
-    End13To16WideEvenQueenless => ("endgame/13-16-gap2plus-even-queenless", 13, 16, GENERAL),
-    End13To16WideOddQueenless => ("endgame/13-16-gap2plus-odd-queenless", 13, 16, GENERAL),
     End9To10CloseQueens => ("endgame/09-10-gap0-1-queens", 9, 10, GENERAL_WITH_QUEENS),
     End11To12CloseQueens => ("endgame/11-12-gap0-1-queens", 11, 12, GENERAL_WITH_QUEENS),
     End13To14CloseQueens => ("endgame/13-14-gap0-1-queens", 13, 14, GENERAL_WITH_QUEENS),
@@ -106,7 +98,17 @@ registry! { HceId, REGISTRY,
     EqualWideNoMinor2PlusPQ => ("endgame/equal-gap4plus-no-minor-2pluspq", 3, 8, SMALL),
     EqualWideMinor0To1PQ => ("endgame/equal-gap4plus-minor-0-1pq", 3, 8, SMALL),
     EqualWideMinor2PlusPQ => ("endgame/equal-gap4plus-minor-2pluspq", 3, 8, SMALL),
+}
 
+registry! { QueenlessId, QUEENLESS_REGISTRY,
+    End9To10CloseQueenless => ("endgame/09-10-gap0-1-queenless", 9, 10, GENERAL),
+    End11To12CloseQueenless => ("endgame/11-12-gap0-1-queenless", 11, 12, GENERAL),
+    End13To14CloseQueenless => ("endgame/13-14-gap0-1-queenless", 13, 14, GENERAL),
+    End15To16CloseQueenless => ("endgame/15-16-gap0-1-queenless", 15, 16, GENERAL),
+    End9To12WideEvenQueenless => ("endgame/09-12-gap2plus-even-queenless", 9, 12, GENERAL),
+    End9To12WideOddQueenless => ("endgame/09-12-gap2plus-odd-queenless", 9, 12, GENERAL),
+    End13To16WideEvenQueenless => ("endgame/13-16-gap2plus-even-queenless", 13, 16, GENERAL),
+    End13To16WideOddQueenless => ("endgame/13-16-gap2plus-odd-queenless", 13, 16, GENERAL),
     Rooks1P => ("endgame/rooks-1p", 5, 5, &[Rooks]),
     Rooks2P => ("endgame/rooks-2p", 6, 6, &[Rooks]),
     Rooks3P => ("endgame/rooks-3p", 7, 7, &[Rooks]),
@@ -145,6 +147,7 @@ pub enum EvaluatorId {
     OppositeBishopsPawn,
     Kpk,
     Hce(HceId),
+    Queenless(QueenlessId),
 }
 
 impl EvaluatorId {
@@ -163,6 +166,7 @@ impl EvaluatorId {
         REGISTRY
             .iter()
             .map(|entry| Self::Hce(entry.id))
+            .chain(QUEENLESS_REGISTRY.iter().map(|e| Self::Queenless(e.id)))
             .chain([Self::RookBishop, Self::RookKnight])
             .chain(PAWN_REGISTRY.iter().map(|e| Self::Pawns(e.id)))
     }
@@ -215,6 +219,7 @@ impl EvaluatorId {
                 range: (3, 3),
                 families: &[Pawns],
             },
+            Self::Queenless(id) => &QUEENLESS_REGISTRY[id as usize].metadata,
             Self::Hce(id) => &REGISTRY[id as usize].metadata,
         }
     }
@@ -236,6 +241,10 @@ impl EvaluatorId {
 impl EvalState {
     pub fn for_training() -> Self {
         Self {
+            queenless: QUEENLESS_REGISTRY
+                .iter()
+                .map(|_| Default::default())
+                .collect(),
             hce: REGISTRY.iter().map(|_| Default::default()).collect(),
             pawns: PAWN_REGISTRY.iter().map(|_| Default::default()).collect(),
             rvb: Default::default(),
@@ -270,6 +279,13 @@ pub(super) fn init() -> EvalState {
         .collect();
     EvalState {
         hce,
+        queenless: QUEENLESS_REGISTRY
+            .iter()
+            .map(|entry| {
+                Queenless::decode(entry.weights)
+                    .unwrap_or_else(|e| panic!("invalid weights for {}: {e}", entry.metadata.name))
+            })
+            .collect(),
         pawns: PAWN_REGISTRY
             .iter()
             .map(|entry| {
@@ -301,6 +317,11 @@ fn every_id_loads_its_registered_weights() {
     };
     check(EvaluatorId::RookBishop, state.rvb.encode());
     check(EvaluatorId::RookKnight, state.rvn.encode());
+    for entry in QUEENLESS_REGISTRY {
+        let id = EvaluatorId::Queenless(entry.id);
+        assert!(names.insert(id.name()));
+        check(id, state.queenless[entry.id as usize].encode());
+    }
     for entry in PAWN_REGISTRY {
         let id = EvaluatorId::Pawns(entry.id);
         assert!(names.insert(id.name()));

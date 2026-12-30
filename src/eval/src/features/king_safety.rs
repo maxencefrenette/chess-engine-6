@@ -3,14 +3,14 @@ use crate::bitboard::pawn_attacks;
 use shakmaty::{Bitboard, attacks};
 
 impl Side {
-    fn king_zone(&self, b: &EvalBoard, them: &Self, white: bool, x: &mut Weights) {
+    fn king_zone(&self, queens: u64, them: &Self, white: bool, x: &mut Weights) {
         let rel = orient(white);
         x.escapes = count(them.zone & !(them.own | self.all));
         x.king_pressure = count(self.all & them.zone);
         x.king_weak = count(self.all & them.zone & !them.twice);
         x.king_double = count(self.twice & them.zone);
         x.danger = x.attack_power * (x.king_pressure + x.king_weak);
-        x.queen_danger = i32::from(self.own & b.queens != 0) * (x.king_pressure + x.king_weak);
+        x.queen_danger = i32::from(self.own & queens != 0) * (x.king_pressure + x.king_weak);
         x.shelter = count(them.zone & them.pawns);
         x.open_file = count((them.zone & !them.pawn_files) & rel(0xff00_0000_0000_0000));
         x.storm = count(self.pawns & (them.zone | rel_shift(them.zone, !white)));
@@ -18,25 +18,26 @@ impl Side {
 
     // Slider rays through the first blocker identify absolute pins and
     // discovered attacks. The pressure terms also account for defenders.
-    pub(super) fn king_safety(
+    pub(super) fn king_safety<const QUEENLESS: bool>(
         &self,
         b: &EvalBoard,
         them: &Self,
         white: bool,
         x: &mut Weights,
     ) -> (u64, u64) {
-        self.king_zone(b, them, white, x);
+        let queens = if QUEENLESS { 0 } else { b.queens };
+        self.king_zone(queens, them, white, x);
         let occ = Bitboard(self.own | them.own);
         let diag = attacks::bishop_attacks(them.king, occ).0;
         let straight = attacks::rook_attacks(them.king, occ).0;
         let lines = diag | straight;
         let diag2 = attacks::bishop_attacks(them.king, Bitboard(occ.0 & !diag)).0
             & self.own
-            & (b.queens | b.bishops)
+            & (queens | b.bishops)
             & !diag;
         let straight2 = attacks::rook_attacks(them.king, Bitboard(occ.0 & !straight)).0
             & self.own
-            & (b.queens | b.rooks)
+            & (queens | b.rooks)
             & !straight;
         let mut pinned = 0;
         for sq in Bitboard(diag2 | straight2) {
@@ -47,8 +48,8 @@ impl Side {
         x.pinned_piece = count(pinned & them.own & !b.pawns);
         x.pinned_twice = count(pinned & them.own & self.twice);
         x.exposed = count(lines);
-        x.queen_exposed = count(lines) * i32::from(self.own & b.queens != 0);
-        let major = them.own & (b.queens | b.rooks);
+        x.queen_exposed = count(lines) * i32::from(self.own & queens != 0);
+        let major = them.own & (queens | b.rooks);
         let undefended = them.own & !them.all;
         let minor = them.own & (b.knights | b.bishops);
         let vulnerable = (major | minor) & (!them.moves[0]);
@@ -58,8 +59,10 @@ impl Side {
         let safe = !self.own & (!them.all | (self.twice & weak));
         let knight = attacks::knight_attacks(them.king).0;
         let [p, n, m, r, q, _] = self.moves;
+        let q = if QUEENLESS { 0 } else { q };
         let checks = (knight & n) | (diag & m) | (straight & r) | (lines & q);
-        for (i, ray) in [knight, diag, straight, lines].into_iter().enumerate() {
+        let rays = [knight, diag, straight, lines];
+        for (i, &ray) in rays[..if QUEENLESS { 3 } else { 4 }].iter().enumerate() {
             let moves = self.moves[i + 1] & safe;
             x.safe_mobility[i + 1] = count(moves);
             x.checks[i] = count(moves & ray);
@@ -84,12 +87,12 @@ impl Side {
             + i32::from(diag & m & safe != 0)
             + i32::from(straight & r & safe != 0)
             + i32::from(lines & q & safe != 0);
-        x.queen_target = count((n | m | r | p) & them.own & b.queens);
+        x.queen_target = count((n | m | r | p) & them.own & queens);
         x.under_attack = count(self.all & vulnerable);
         x.threats = count(
             (p & (minor | major))
                 | (major & (n | m))
-                | (r & them.own & b.queens)
+                | (r & them.own & queens)
                 | (undefended & self.all & !b.pawns),
         );
         x.double_threat = i32::from(x.threats >= 2);
@@ -110,11 +113,11 @@ impl Side {
         x.advanced_king = i32::from(them.king_rank >= 2);
         x.king_in_middle = i32::from(them.king_center_file == 3);
         x.at_home = i32::from(them.king_center_file < 2 && them.king_rank == 0);
-        x.queen_flank = x.flank * i32::from(self.own & b.queens != 0);
+        x.queen_flank = x.flank * i32::from(self.own & queens != 0);
         x.defenders = count((b.knights | b.bishops | b.rooks) & them.own & zones);
         let checkers = self.own
-            & ((diag & (b.queens | b.bishops))
-                | (straight & (b.queens | b.rooks))
+            & ((diag & (queens | b.bishops))
+                | (straight & (queens | b.rooks))
                 | (knight & b.knights)
                 | (pawn_attacks(b.kings & them.own, !white) & b.pawns));
         (pinned & them.own, checkers)

@@ -1,4 +1,5 @@
 mod attacks;
+mod endgame;
 mod geometry;
 mod king_safety;
 mod material;
@@ -78,7 +79,7 @@ struct Side {
 }
 
 impl Side {
-    fn terms(
+    fn terms<const QUEENLESS: bool>(
         &mut self,
         b: &EvalBoard,
         them: &Self,
@@ -91,20 +92,24 @@ impl Side {
         x.rook_semi_open = count(open_rooks & them.pawn_files);
         self.positional += self.pawns(b, them, white, x, pst);
 
-        self.threats(b, them, white, x);
+        self.threats::<QUEENLESS>(b, them, white, x);
         let rel = orient(white);
         x.center_control = count(self.all & CENTER);
         x.space = count(self.all & rel(0xffff_ffff_0000_0000) & !them.moves[0]);
-        self.king_safety(b, them, white, x)
+        self.king_safety::<QUEENLESS>(b, them, white, x)
     }
 }
 
 #[cfg(test)]
 pub(super) fn features(b: &EvalBoard, white: bool) -> Features {
-    extract(b, white, &[[[0; 32]; 4]; 6]).0
+    extract::<false>(b, white, &[[[0; 32]; 4]; 6]).0
 }
 #[inline(always)]
-pub(super) fn extract(b: &EvalBoard, white: bool, pst: &[PieceSquares; 6]) -> (Features, i32) {
+pub(super) fn extract<const QUEENLESS: bool>(
+    b: &EvalBoard,
+    white: bool,
+    pst: &[PieceSquares; 6],
+) -> (Features, i32) {
     // Keep the two feature buffers aligned for the vectorized dot product.
     #[repr(align(32))]
     struct Aligned(Weights);
@@ -112,12 +117,12 @@ pub(super) fn extract(b: &EvalBoard, white: bool, pst: &[PieceSquares; 6]) -> (F
     let mut d_storage = Aligned(Weights::default());
     let a = &mut a_storage.0;
     let d = &mut d_storage.0;
-    let mut us = Side::new(b, white, a, pst);
-    let mut them = Side::new(b, !white, d, pst);
-    us.terms(b, &them, white, a, &pst[0]);
-    let (pinned, checkers) = them.terms(b, &us, !white, d, &pst[0]);
+    let mut us = Side::new::<QUEENLESS>(b, white, a, pst);
+    let mut them = Side::new::<QUEENLESS>(b, !white, d, pst);
+    us.terms::<QUEENLESS>(b, &them, white, a, &pst[0]);
+    let (pinned, checkers) = them.terms::<QUEENLESS>(b, &us, !white, d, &pst[0]);
 
-    let (won, lost) = us.exchanges(b, &them, white, pinned, checkers);
+    let (won, lost) = us.exchanges::<QUEENLESS>(b, &them, white, pinned, checkers);
     a.tempo = 1;
     a.stm_contact_mate = a.contact_mate;
     a.stm_queen_check = a.queen_check;
@@ -147,6 +152,9 @@ pub(super) fn extract(b: &EvalBoard, white: bool, pst: &[PieceSquares; 6]) -> (F
     a.stm_passer_threat = d.passer_weak;
     a.stm_hanging = d.hanging;
     let net = material::balance(a, d, won, lost);
+    if QUEENLESS {
+        a.phase = endgame::conversion(&us, &them, white, won);
+    }
     let x = a.as_array();
     let y = d.as_array();
     (
@@ -172,6 +180,23 @@ mod tests {
             ..Weights::default()
         };
         features(&board, white).score(weights.as_array())
+    }
+
+    #[test]
+    fn queenless_terms_replace_development_for_either_side() {
+        let pst = &[[[0; 32]; 4]; 6];
+        for (fen, expected) in [
+            ("7k/8/8/8/p7/8/6P1/3N3K w", [0, 1]),
+            ("3n3k/6p1/8/P7/8/8/8/7K b", [0, 1]),
+            ("7k/8/8/3p4/8/8/P7/3R3K w", [1, 0]),
+        ] {
+            let (board, white) = position(fen);
+            let (general, _) = extract::<false>(&board, white, pst);
+            let (endgame, _) = extract::<true>(&board, white, pst);
+            assert_eq!(endgame.values[..2], expected, "{fen}");
+            assert_eq!(endgame.values[2..], general.values[2..], "{fen}");
+            assert_eq!(endgame.expert, general.expert);
+        }
     }
 
     #[test]

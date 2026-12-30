@@ -30,13 +30,14 @@ pub use bitboard::EvalBoard;
 pub use sample::{Sample, total_error};
 
 use hce::Hce;
-pub use registry::{EvaluatorId, HceId, MaterialFamily, PawnId};
+pub use registry::{EvaluatorId, HceId, MaterialFamily, PawnId, QueenlessId};
 use std::sync::LazyLock;
 
 /// Opaque to C++. Rust owns the evaluator instances for the process lifetime.
 #[derive(Clone)]
 pub struct EvalState {
     hce: Box<[Hce]>,
+    queenless: Box<[hce::Queenless]>,
     rvb: rook_minor::RookMinor,
     rvn: rook_minor::RookMinor,
     pawns: Box<[pawns::Pawns]>,
@@ -81,6 +82,7 @@ pub trait Evaluator: Sync {
 impl EvalState {
     pub fn evaluator(&self, id: EvaluatorId) -> &dyn Evaluator {
         match id {
+            EvaluatorId::Queenless(id) => &self.queenless[id as usize],
             EvaluatorId::Hce(id) => &self.hce[id as usize],
             EvaluatorId::RookBishop => &self.rvb,
             EvaluatorId::RookKnight => &self.rvn,
@@ -101,6 +103,7 @@ impl EvalState {
             self.hce
                 .iter_mut()
                 .map(|h| h as &mut dyn Evaluator)
+                .chain(self.queenless.iter_mut().map(|h| h as &mut dyn Evaluator))
                 .chain([&mut self.rvb as &mut dyn Evaluator, &mut self.rvn])
                 .chain(self.pawns.iter_mut().map(|p| p as &mut dyn Evaluator)),
         )
