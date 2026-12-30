@@ -1,5 +1,6 @@
 //! Static evaluation in Stockfish internal units, from the side to move.
 
+mod binary;
 mod bitboard;
 mod calibration;
 mod draw;
@@ -12,6 +13,7 @@ mod params;
 #[cfg(feature = "scoring")]
 mod sample;
 mod see;
+mod tables;
 #[cfg(feature = "training")]
 mod train;
 mod weights;

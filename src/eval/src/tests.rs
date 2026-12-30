@@ -150,11 +150,15 @@ fn bishop_pair_override_only_affects_its_bucket() {
     let mut state = params::init();
     let early = board("rnbqk1nr/pppppppp/8/8/8/8/PPPPPPPP/RNBQKB1R");
     let late = board("4k3/8/8/8/8/8/8/2B1KB2");
-    state.endgames[16].calibration = Default::default();
+    for expert in state.endgames[16].experts.iter_mut() {
+        expert.calibration = Default::default();
+    }
     let before = chess_evaluate(&state, &late, true);
     let unchanged = chess_evaluate(&state, &early, true);
     let other_side = chess_evaluate(&state, &late, false);
-    state.endgames[16].weights.bishop_pair += 50;
+    for expert in state.endgames[16].experts.iter_mut() {
+        expert.weights.bishop_pair += 50;
+    }
     assert_eq!(chess_evaluate(&state, &late, false), other_side - 50);
     assert_eq!(chess_evaluate(&state, &late, true), before + 50);
     assert_eq!(chess_evaluate(&state, &early, true), unchanged);
@@ -165,7 +169,9 @@ fn bishop_pairs_cancel() {
     let mut state = params::init();
     let both = board("rnb1kbnr/pppppppp/8/8/8/8/PPPPPPPP/RNB1KBNR");
     let before = chess_evaluate(&state, &both, true);
-    state.openings[2].weights.bishop_pair += 50;
+    for expert in state.openings[2].experts.iter_mut() {
+        expert.weights.bishop_pair += 50;
+    }
     assert_eq!(chess_evaluate(&state, &both, true), before);
 }
 
@@ -200,9 +206,13 @@ fn king_prefers_safety_early_and_activity_late() {
 fn promoted_queens_use_supplied_material() {
     let mut state = params::init();
     let b = board("4k3/8/8/8/8/8/QQ6/4K3 w - - 0 1");
-    state.endgames[16].calibration = Default::default();
+    for expert in state.endgames[16].experts.iter_mut() {
+        expert.calibration = Default::default();
+    }
     let before = chess_evaluate(&state, &b, true);
-    state.endgames[16].weights.material[4] += 100;
+    for expert in state.endgames[16].experts.iter_mut() {
+        expert.weights.material[4] += 100;
+    }
     assert_eq!(chess_evaluate(&state, &b, true), before + 200);
 }
 
@@ -287,12 +297,16 @@ fn color_reversal_preserves_rooks_scores() {
 #[test]
 fn blocked_rook_cannot_support_a_passer() {
     let mut rooks = chess_init().rooks[1].clone();
-    rooks.calibration = Default::default();
+    for expert in rooks.experts.iter_mut() {
+        expert.calibration = Default::default();
+    }
     let clear = board("4k2r/6p1/8/1P6/8/8/8/1R2K3");
     let blocked = board("4k2r/6p1/8/1P6/8/1K6/8/1R6");
     let before = rooks.eval(&clear, true);
     let other = rooks.eval(&blocked, true);
-    rooks.weights.passer_rook_behind += 100;
+    for expert in rooks.experts.iter_mut() {
+        expert.weights.passer_rook_behind += 100;
+    }
     assert_eq!(rooks.eval(&clear, true), before + 100);
     assert_eq!(rooks.eval(&blocked, true), other);
 }
@@ -328,7 +342,7 @@ fn training_targets_the_same_instances_as_inference() {
         .collect();
     let actual: Vec<_> = state
         .instances()
-        .map(|(id, model)| (id, std::ptr::from_ref(model).cast::<()>()))
+        .map(|(id, expert)| (id, std::ptr::from_ref(expert).cast::<()>()))
         .collect();
     assert_eq!(actual, expected);
 }

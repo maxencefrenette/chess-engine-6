@@ -419,9 +419,7 @@ dependencies = [
  "anyhow",
  "bytemuck",
  "nalgebra",
- "serde",
  "shakmaty",
- "toml",
 ]
 
 [[package]]

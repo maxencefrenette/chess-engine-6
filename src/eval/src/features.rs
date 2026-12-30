@@ -4,6 +4,7 @@ use crate::{
     EvalBoard,
     bitboard::{CENTRALITY, orient, passed_pawns, pawn_attacks},
     see::See,
+    tables::{PieceSquares, orientation, position},
     weights::{N, Weights},
 };
 use geometry::distance;
@@ -37,8 +38,29 @@ fn king(b: &EvalBoard, side: u64) -> Square {
 fn rel_shift(b: u64, w: bool) -> u64 {
     if w { b << 8 } else { b >> 8 }
 }
+pub(super) const EXPERTS: usize = 24;
+
+// Each material bucket has a different set of weights for these situations.
+// The exchange gains are in nominal pawn units, so 1 separates a pawn from
+// a more valuable capture. In check, only legal evasions count as gains.
+#[inline(always)]
+fn tactical_index(in_check: bool, won: i32, lost: i32, checks: i32) -> usize {
+    if in_check {
+        if won > 0 { 5 } else { 1 }
+    } else if won > 0 {
+        if won >= 2 { 6 } else { 2 }
+    } else if lost > 0 {
+        if lost >= 2 { 7 } else { 3 }
+    } else if checks > 0 {
+        4
+    } else {
+        0
+    }
+}
+
 pub(super) struct Features {
     pub values: [i32; N],
+    pub expert: usize,
     pub net: i32,
     pub pawns: usize,
 }
@@ -62,6 +84,7 @@ struct Side {
     pawn_files: u64,
     king_rank: i32,
     king_center_file: i32,
+    positional: i32,
 }
 
 impl Side {
@@ -133,7 +156,7 @@ impl Side {
         i32::from(targets & loose != 0)
     }
 
-    fn new(b: &EvalBoard, white: bool, x: &mut Weights) -> Self {
+    fn new(b: &EvalBoard, white: bool, x: &mut Weights, pst: &[PieceSquares; 6]) -> Self {
         let (own, enemy) = if white {
             (b.white, b.black)
         } else {
@@ -174,6 +197,7 @@ impl Side {
         x.mobility[5] = count(zone & !own);
         x.material[0] = count(pawns);
         let safe = !(own | ep);
+        let flip = orientation(k, foe, white);
         let mut side = Self {
             own,
             pawns,
@@ -183,13 +207,14 @@ impl Side {
             twice,
             zone,
             pawn_files: files(pawns),
+            positional: position(&pst[5], k, flip),
             king_rank: x.king_rank,
             king_center_file: x.king_center_file,
         };
-        side.add_pieces::<0>(b, foe, safe, x);
-        side.add_pieces::<1>(b, foe, safe, x);
-        side.add_pieces::<2>(b, foe, safe, x);
-        side.add_pieces::<3>(b, foe, safe, x);
+        side.add_pieces::<0>(b, foe, safe, x, &pst[1], flip);
+        side.add_pieces::<1>(b, foe, safe, x, &pst[2], flip);
+        side.add_pieces::<2>(b, foe, safe, x, &pst[3], flip);
+        side.add_pieces::<3>(b, foe, safe, x, &pst[4], flip);
         x.connected_rooks = i32::from(side.moves[3] & own & b.rooks != 0);
         side
     }
@@ -202,6 +227,8 @@ impl Side {
         foe: Square,
         safe: u64,
         x: &mut Weights,
+        pst: &PieceSquares,
+        flip: usize,
     ) {
         let pieces = [b.knights, b.bishops, b.rooks, b.queens][I];
         let occupied = Bitboard(b.white | b.black);
@@ -232,6 +259,7 @@ impl Side {
                         },
                 );
             }
+            self.positional += position(pst, sq, flip);
             self.moves[I + 1] |= a;
             self.twice |= self.all & a;
             self.all |= a;
@@ -246,7 +274,14 @@ impl Side {
         }
     }
 
-    fn pawns(&self, b: &EvalBoard, them: &Self, white: bool, x: &mut Weights) {
+    fn pawns(
+        &self,
+        b: &EvalBoard,
+        them: &Self,
+        white: bool,
+        x: &mut Weights,
+        pst: &PieceSquares,
+    ) -> i32 {
         let rel = orient(white);
         let p = rel(self.pawns) & 0x00ff_ffff_ffff_ff00;
         x.king_pawn_attacks = count(self.zone & them.pawns);
@@ -258,7 +293,7 @@ impl Side {
             x.king_nearest = 7;
             x.own_nearest = 7;
             x.enemy_nearest = 7;
-            return;
+            return 0;
         }
         let foe = rel(them.pawns);
         let passed = passed_pawns(p, foe);
@@ -297,10 +332,11 @@ impl Side {
         x.two_up = i32::from(count(p) >= 2 + count(foe));
         x.extra_pieces = count(self.own & !(b.kings | b.pawns)) * count(p);
 
-        geometry::pawn_terms(x, p, us, enemy);
+        let value = geometry::pawn_terms(x, p, us, enemy, pst);
         if passed != 0 {
             self.passers(b, them, white, passed, x);
         }
+        value
     }
 
     // Keep the less common passed-pawn loop out of the main feature path.
@@ -360,6 +396,7 @@ impl Side {
             x.king_prom += weight * (distance(enemy, prom) as i32 - distance(us, prom) as i32);
             x.prom_king += i32::from(distance(enemy, prom) <= 1) * weight;
             x.prom_us += i32::from(distance(us, prom) <= 1) * weight;
+            x.passer_queens += i32::from(safe && r >= 5) * weight;
             x.unstoppable += i32::from(safe && runner) * weight;
             x.passer_safe += i32::from(safe) * weight;
             x.passer_delayed += i32::from(attacked && !protected) * weight;
@@ -428,6 +465,11 @@ impl Side {
         }
         x.safe_checks = count(checks & safe);
         x.queen_contact = count(q & safe & them.zone);
+        x.check_takes = count(checks & safe & them.own);
+        x.contact_mate = i32::from(x.escapes == 0) * x.queen_contact;
+        x.queen_check = i32::from(x.checks[3] > 0);
+        x.double_loose = (x.hanging - 1).max(0);
+        x.sell_check = x.threatened_pawns * i32::from(x.safe_checks > 0);
         x.unsafe_checks = count(checks & !self.own & !safe);
         x.holes = count(zones & !defense);
         x.zone_pressure = count(zones & self.all);
@@ -477,11 +519,18 @@ impl Side {
         (pinned & them.own, checkers)
     }
 
-    fn terms(&self, b: &EvalBoard, them: &Self, white: bool, x: &mut Weights) -> (u64, u64) {
+    fn terms(
+        &mut self,
+        b: &EvalBoard,
+        them: &Self,
+        white: bool,
+        x: &mut Weights,
+        pst: &PieceSquares,
+    ) -> (u64, u64) {
         let open_rooks = self.own & b.rooks & !self.pawn_files;
         x.rook_open = count(open_rooks & !them.pawn_files);
         x.rook_semi_open = count(open_rooks & them.pawn_files);
-        self.pawns(b, them, white, x);
+        self.positional += self.pawns(b, them, white, x, pst);
 
         let [p, n, bish, r, _, _] = self.moves;
         let targets = them.own & !b.kings;
@@ -526,8 +575,12 @@ impl Side {
     }
 }
 
-#[inline(always)]
+#[cfg(test)]
 pub(super) fn features(b: &EvalBoard, white: bool) -> Features {
+    extract(b, white, &[[[0; 32]; 4]; 6]).0
+}
+#[inline(always)]
+pub(super) fn extract(b: &EvalBoard, white: bool, pst: &[PieceSquares; 6]) -> (Features, i32) {
     // Keep the two feature buffers aligned for the vectorized dot product.
     #[repr(align(32))]
     struct Aligned(Weights);
@@ -535,10 +588,10 @@ pub(super) fn features(b: &EvalBoard, white: bool) -> Features {
     let mut d_storage = Aligned(Weights::default());
     let a = &mut a_storage.0;
     let d = &mut d_storage.0;
-    let us = Side::new(b, white, a);
-    let them = Side::new(b, !white, d);
-    us.terms(b, &them, white, a);
-    let (pinned, checkers) = them.terms(b, &us, !white, d);
+    let mut us = Side::new(b, white, a, pst);
+    let mut them = Side::new(b, !white, d, pst);
+    us.terms(b, &them, white, a, &pst[0]);
+    let (pinned, checkers) = them.terms(b, &us, !white, d, &pst[0]);
 
     // The side to move must answer check. A double check permits only king moves.
     // The opponent's potential reply is just a pressure estimate.
@@ -558,6 +611,10 @@ pub(super) fn features(b: &EvalBoard, white: bool) -> Features {
     let lost = them.capture_gain(b, &us, !white, them.all & us.own & !b.kings);
 
     a.tempo = 1;
+    a.stm_contact_mate = a.contact_mate;
+    a.stm_queen_check = a.queen_check;
+    a.stm_passer_queens = a.passer_queens;
+    a.stm_passed_push = a.passer_advance;
     a.in_check = i32::from(checkers != 0);
     a.capture = won;
     a.capture_two = i32::from(won >= 2);
@@ -583,20 +640,13 @@ pub(super) fn features(b: &EvalBoard, white: bool) -> Features {
     let gap = material(a) - material(d);
     a.mat_gap = gap.signum();
     a.pawn_gap = (a.material[0] - d.material[0]).signum();
-    a.strong_pawns = gap.signum()
-        * if gap > 0 {
-            a.material[0]
-        } else {
-            d.material[0]
-        };
-    a.low_pawns = gap.signum()
-        * i32::from(
-            if gap > 0 {
-                a.material[0]
-            } else {
-                d.material[0]
-            } == 0,
-        );
+    let strong_pawns = if gap > 0 {
+        a.material[0]
+    } else {
+        d.material[0]
+    };
+    a.strong_pawns = gap.signum() * strong_pawns;
+    a.low_pawns = gap.signum() * i32::from(strong_pawns == 0);
     a.stm_threat = a.threats;
     a.stm_weak = a.overloaded;
     a.stm_checks = a.safe_checks;
@@ -624,11 +674,17 @@ pub(super) fn features(b: &EvalBoard, white: bool) -> Features {
     a.bad_capture = i32::from(won > 0 && lost > 0);
     let x = a.as_array();
     let y = d.as_array();
-    Features {
-        values: std::array::from_fn(|i| x[i] - y[i]),
-        net,
-        pawns: b.pawns.count_ones().min(4) as usize,
-    }
+    // Eight tactical experts each for equal, ahead and behind after the exchange.
+    let balance = usize::from(net > 0) + 2 * usize::from(net < 0);
+    (
+        Features {
+            values: std::array::from_fn(|i| x[i] - y[i]),
+            expert: tactical_index(checkers != 0, won, lost, a.safe_checks) + 8 * balance,
+            net,
+            pawns: b.pawns.count_ones().min(4) as usize,
+        },
+        us.positional - them.positional,
+    )
 }
 
 #[cfg(test)]

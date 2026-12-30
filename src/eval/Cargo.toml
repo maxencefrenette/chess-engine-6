@@ -6,14 +6,12 @@ edition.workspace = true
 [features]
 scoring = []
 experiment = []
-training = ["scoring", "dep:nalgebra", "toml/display"]
+training = ["scoring", "dep:nalgebra"]
 
 [dependencies]
 anyhow = "1"
 bytemuck = { version = "1", features = ["derive", "must_cast"] }
 nalgebra = { version = "0.34", optional = true, default-features = false, features = ["std"] }
-serde = { version = "1", features = ["derive"] }
-toml = { version = "0.9", default-features = false, features = ["parse", "serde"] }
 shakmaty = "0.30"
 
 [lib]

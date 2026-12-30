@@ -1,4 +1,5 @@
 use super::{Bitboard, CENTRALITY, Square, Weights, count};
+use crate::tables::{PieceSquares, orientation, position};
 
 // Each entry describes one king and one pawn facing north. Up to eight
 // entries add without carries in the low 48 bits. Distances need 6 bits
@@ -52,7 +53,15 @@ pub(super) fn distance(a: Square, b: Square) -> u8 {
 }
 
 #[inline(always)]
-pub(super) fn pawn_terms(x: &mut Weights, p: u64, us: Square, enemy: Square) {
+pub(super) fn pawn_terms(
+    x: &mut Weights,
+    p: u64,
+    us: Square,
+    enemy: Square,
+    pst: &PieceSquares,
+) -> i32 {
+    let flip = orientation(us, enemy, true);
+    let mut value = 0;
     for (i, n) in x.pawn_rank.iter_mut().enumerate() {
         *n = count(p & (255 << (8 * (i + 1))));
     }
@@ -63,6 +72,7 @@ pub(super) fn pawn_terms(x: &mut Weights, p: u64, us: Square, enemy: Square) {
     let mut own_seen = 0u64;
     let mut enemy_seen = 0u64;
     for sq in Bitboard(p) {
+        value += position(pst, sq, flip);
         let own = own_row[sq as usize];
         let other = enemy_row[sq as usize];
         own_sum = own_sum.wrapping_add(own);
@@ -83,6 +93,7 @@ pub(super) fn pawn_terms(x: &mut Weights, p: u64, us: Square, enemy: Square) {
     x.king_nearest = (own_seen >> 48).trailing_zeros().min(7) as i32;
     x.own_nearest = (own_seen >> 56).trailing_zeros().min(7) as i32;
     x.enemy_nearest = (enemy_seen >> 56).trailing_zeros().min(7) as i32;
+    value
 }
 
 #[cfg(test)]
@@ -99,7 +110,7 @@ mod tests {
             for king in Square::ALL {
                 let enemy = king.flip_vertical();
                 let mut x = Weights::default();
-                pawn_terms(&mut x, pawns, king, enemy);
+                pawn_terms(&mut x, pawns, king, enemy, &[[0; 32]; 4]);
                 let mut expected = Weights {
                     king_nearest: 7,
                     own_nearest: 7,

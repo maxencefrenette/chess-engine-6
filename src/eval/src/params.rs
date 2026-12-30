@@ -4,12 +4,12 @@ use crate::{EvalState, hce::Hce};
 pub(super) struct Config {
     pub name: &'static str,
     pub range: (u32, u32),
-    weights: &'static str,
+    weights: &'static [u8],
 }
 
 impl Config {
     fn load(&self) -> Hce {
-        toml::from_str(self.weights)
+        Hce::decode(self.weights)
             .unwrap_or_else(|e| panic!("invalid weights for {}: {e}", self.name))
     }
 }
@@ -19,7 +19,7 @@ macro_rules! config {
         Config {
             name: $name,
             range: ($min, $max),
-            weights: include_str!(concat!("../../../config/", $name, ".toml")),
+            weights: include_bytes!(concat!("../../../weights/", $name, ".bin")),
         }
     };
 }
@@ -112,5 +112,19 @@ pub(super) fn init() -> EvalState {
         pawns: PAWNS.load(),
         rooks: ROOKS.map(|c| c.load()),
         minors: [BVB_SAME, BVB_OPPOSITE, BVN, NVN].map(|c| c.load()),
+    }
+}
+
+#[cfg(test)]
+#[test]
+fn all_embedded_weights_round_trip() {
+    for config in OPENINGS
+        .iter()
+        .chain(&MIDDLEGAMES)
+        .chain(&ENDGAMES)
+        .chain(&ROOKS)
+        .chain([&PAWNS, &BVB_SAME, &BVB_OPPOSITE, &BVN, &NVN])
+    {
+        assert_eq!(config.load().encode(), config.weights, "{}", config.name);
     }
 }

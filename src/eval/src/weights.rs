@@ -1,9 +1,7 @@
-use serde::{Deserialize, Serialize};
 // Feature values and weights have the same shape and order.
 macro_rules! terms {
     ($($name:ident),* ; $($array:ident:$len:literal),* $(,)?) => {
-        #[derive(Default, Clone, Copy, Deserialize, Serialize, Debug, bytemuck::Pod, bytemuck::Zeroable)]
-        #[serde(deny_unknown_fields)]
+        #[derive(Default, Clone, Copy, Debug, bytemuck::Pod, bytemuck::Zeroable)]
         // Preserve declaration order for the array view. Pod rejects padding.
         #[repr(C)]
         pub(super) struct Weights {
@@ -67,7 +65,9 @@ terms! {
     mat_gap, pawn_gap, strong_pawns, low_pawns, stm_threat, stm_weak, stm_checks, stm_multiple,
     stm_check_type, stm_passer_safe, stm_passer_threat, stm_hanging, stronger, gap_two,
     gap_three, gap_five, corrected, even, close, extra_queen, extra_rook, imbalance, end_gap,
-    end_margin, takes_pawn, recapture, still_winning, bad_capture;
+    end_margin, takes_pawn, recapture, still_winning, bad_capture,
+    check_takes, contact_mate, stm_contact_mate, queen_check, stm_queen_check, sell_check, double_loose,
+    stm_passed_push, passer_queens, stm_passer_queens;
     material: 5,center: 6, pawn_rank: 6,passed_pawn: 6, mobility: 6, safe_mobility: 6, trapped: 4, attacks: 4, checks: 4,
     undefended: 5, weak: 5
 }

@@ -5,7 +5,7 @@ from `config/eval.toml` into `dataset.parquet` (default `data/positions/`).
 The input stays in place. Training and benchmarking read the first `dataset.sequences`
 complete sequences from Parquet. The limit applies before evaluator selection.
 
-Both tasks accept evaluator paths relative to `config/` without the `.toml`
+Both tasks accept evaluator paths relative to `weights/` without the `.bin`
 extension, or whole folders (`openings`, `middlegame`, `endgame`). With no
 arguments they use all positions. Use `--list` to see the available names. The exact evaluators
 `draw` and `kpk` are available for benchmarking only.

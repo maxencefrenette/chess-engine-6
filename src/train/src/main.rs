@@ -39,7 +39,7 @@ fn main() -> Result<()> {
             continue;
         };
         let name = id.name();
-        let path = Path::new("config").join(format!("{name}.toml"));
+        let path = Path::new("weights").join(format!("{name}.bin"));
         evaluator
             .load(&path)
             .with_context(|| format!("reading {}", path.display()))?;

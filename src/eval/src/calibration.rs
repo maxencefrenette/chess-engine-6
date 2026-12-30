@@ -1,14 +1,14 @@
 //! Correct the linear score for drawing tendencies at different material balances.
 //! Entries are offsets in engine units. Rows count pawns (0, 1, 2, 3, 4+).
 use crate::features::Features;
-use serde::{Deserialize, Serialize};
 
 const WIDTH: i32 = 80;
 const BINS: usize = 16;
 type Curves = [[i32; BINS]; 5];
 
-#[derive(Clone, Default, Serialize, Deserialize)]
-#[serde(deny_unknown_fields)]
+#[derive(Clone, Default)]
+#[repr(C)]
+#[derive(Copy, bytemuck::Pod, bytemuck::Zeroable)]
 pub(super) struct Calibration {
     behind: Curves,
     equal: Curves,
@@ -23,6 +23,7 @@ impl Calibration {
         ((x.net * score.signum()).clamp(-1, 2) + 1) as usize
     }
 
+    #[inline(always)]
     pub fn apply(&self, x: &Features, score: i32) -> i32 {
         let magnitude = score.abs();
         if magnitude == 0 || magnitude >= WIDTH * BINS as i32 {
@@ -98,6 +99,7 @@ mod tests {
         table.behind[2][0] = 10;
         let mut x = Features {
             values: [0; N],
+            expert: 0,
             net: 1,
             pawns: 2,
         };
