@@ -1,5 +1,7 @@
 //! Stable CLI names and weight paths. Evaluator indices are internal to this build.
-use crate::{EvalState, hce::Hce};
+use crate::EvalState;
+#[cfg(not(feature = "training"))]
+use crate::hce::Hce;
 use MaterialFamily::*;
 
 /// Material classes that can contain positions for an evaluator.
@@ -29,6 +31,7 @@ struct Metadata {
 struct Entry<T> {
     id: T,
     metadata: Metadata,
+    #[cfg(not(feature = "training"))]
     weights: &'static [u8],
 }
 
@@ -40,6 +43,7 @@ macro_rules! registry {
         static $entries: &[Entry<$kind>] = &[$(Entry {
             id: $kind::$id,
             metadata: Metadata { name: $name, range: ($min, $max), families: $families },
+            #[cfg(not(feature="training"))]
             weights: include_bytes!(concat!("../../../weights/", $name, ".bin")),
         }),+];
     };
@@ -226,6 +230,36 @@ impl EvaluatorId {
     }
 }
 
+// Training can start before a new evaluator has a weight file. Load only
+// selected instances in the CLI. Inference still requires every weight file.
+#[cfg(feature = "training")]
+impl EvalState {
+    pub fn for_training() -> Self {
+        Self {
+            hce: REGISTRY.iter().map(|_| Default::default()).collect(),
+            pawns: PAWN_REGISTRY.iter().map(|_| Default::default()).collect(),
+            rvb: Default::default(),
+            rvn: Default::default(),
+        }
+    }
+}
+
+#[cfg(feature = "training")]
+pub(super) fn init() -> EvalState {
+    let mut state = EvalState::for_training();
+    for (id, evaluator) in state.instances() {
+        evaluator
+            .load(
+                &std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
+                    .join("../..")
+                    .join(id.weight_path()),
+            )
+            .unwrap();
+    }
+    state
+}
+
+#[cfg(not(feature = "training"))]
 pub(super) fn init() -> EvalState {
     let hce = REGISTRY
         .iter()
@@ -259,20 +293,23 @@ pub(super) fn init() -> EvalState {
 fn every_id_loads_its_registered_weights() {
     let state = init();
     let mut names = std::collections::HashSet::new();
+    let check = |id: EvaluatorId, bytes: Vec<u8>| {
+        let path = std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
+            .join("../../weights")
+            .join(format!("{}.bin", id.name()));
+        assert_eq!(bytes, std::fs::read(path).unwrap(), "{}", id.name());
+    };
+    check(EvaluatorId::RookBishop, state.rvb.encode());
+    check(EvaluatorId::RookKnight, state.rvn.encode());
     for entry in PAWN_REGISTRY {
         let id = EvaluatorId::Pawns(entry.id);
         assert!(names.insert(id.name()));
-        assert_eq!(state.pawns[entry.id as usize].encode(), entry.weights);
+        check(id, state.pawns[entry.id as usize].encode());
     }
     for entry in REGISTRY {
         let id = EvaluatorId::Hce(entry.id);
         assert!(names.insert(id.name()));
         assert_eq!(id.name(), entry.metadata.name);
-        assert_eq!(
-            state.hce[entry.id as usize].encode(),
-            entry.weights,
-            "{}",
-            id.name()
-        );
+        check(id, state.hce[entry.id as usize].encode());
     }
 }

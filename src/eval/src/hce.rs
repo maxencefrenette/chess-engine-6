@@ -50,18 +50,7 @@ impl Evaluator for Hce {
     }
 
     #[cfg(feature = "training")]
-    fn load(&mut self, path: &std::path::Path) -> anyhow::Result<()> {
-        *self = Self::decode(&std::fs::read(path)?)?;
-        Ok(())
-    }
-
-    #[cfg(feature = "training")]
-    fn save(&self, path: &std::path::Path) -> anyhow::Result<()> {
-        let temp = path.with_extension("bin.tmp");
-        std::fs::write(&temp, self.encode())?;
-        std::fs::rename(temp, path)?;
-        Ok(())
-    }
+    crate::persistence::weight_io!();
 }
 
 #[cfg(test)]

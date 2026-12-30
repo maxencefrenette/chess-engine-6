@@ -12,6 +12,8 @@ mod hce;
 mod kpk;
 mod orchestrator;
 mod pawns;
+#[cfg(feature = "training")]
+mod persistence;
 mod registry;
 mod rook_minor;
 #[cfg(feature = "scoring")]
@@ -20,6 +22,7 @@ mod see;
 mod tables;
 #[cfg(feature = "training")]
 mod train;
+mod trees;
 mod weights;
 
 pub use bitboard::EvalBoard;

@@ -421,6 +421,7 @@ dependencies = [
  "nalgebra",
  "polars-core",
  "shakmaty",
+ "tempfile",
 ]
 
 [[package]]

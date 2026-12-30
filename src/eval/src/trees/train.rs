@@ -1,7 +1,6 @@
 //! Fit symmetric gradient-boosted trees on search scores in engine units.
 //! Select splits on a rotating sample, then fit leaf values on every row.
 use super::*;
-use crate::{Sample, TrainingLoss, total_error};
 
 #[derive(Default, Clone, Copy)]
 struct Bin {
@@ -16,8 +15,8 @@ impl Bin {
 
 // At each level choose one feature and threshold for all nodes. The gain
 // sums the reduction in squared residuals across the resulting leaves.
-fn split(
-    rows: &[(Features, i32)],
+fn split<const N: usize>(
+    rows: &[([i8; N], i32)],
     scores: &[i32],
     indices: &[usize],
     nodes: usize,
@@ -67,20 +66,9 @@ fn split(
     result
 }
 
-impl Pawns {
-    pub(super) fn fit(&mut self, samples: &[Sample], limit: i32) -> TrainingLoss {
-        let before = total_error(self, samples, limit);
-        let rows: Vec<_> = samples
-            .iter()
-            .map(|s| {
-                (
-                    features(&s.board, s.white_to_move),
-                    (f64::from(s.search_cp.clamp(-limit, limit)) * s.units_per_pawn / 100.).round()
-                        as i32,
-                )
-            })
-            .collect();
-        let mut candidate = self.clone();
+impl<const N: usize, const TREES: usize> Ensemble<N, TREES> {
+    pub(crate) fn fit(rows: Vec<([i8; N], i32)>) -> Self {
+        let mut candidate = Self::default();
         let mut scores = vec![0; rows.len()];
         let mut indices = vec![0; rows.len()];
         for (round, tree) in candidate.trees.iter_mut().enumerate() {
@@ -119,13 +107,26 @@ impl Pawns {
             }
             *v = last;
         }
-        let after = total_error(&candidate, samples, limit);
-        if after < before {
-            *self = candidate;
-        }
-        TrainingLoss {
-            before,
-            after: before.min(after),
-        }
+        candidate
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn fits_and_reloads_a_non_chess_model() {
+        type Model = Ensemble<2, 8>;
+        let rows = (0..128)
+            .map(|i| {
+                let x = (i % 2) as i8;
+                ([0, x], if x == 0 { -200 } else { 200 })
+            })
+            .collect();
+        let model = Model::fit(rows);
+        let restored = Model::decode(b"TEST", &model.encode(b"TEST")).unwrap();
+        assert_eq!(restored.score(&[0, 0]), -200);
+        assert_eq!(restored.score(&[0, 1]), 200);
     }
 }

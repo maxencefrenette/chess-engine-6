@@ -56,7 +56,20 @@ fn cell(b: &EvalBoard, white: bool) -> (usize, i32) {
     (index, if attacking { 1 } else { -1 })
 }
 
+impl Default for RookMinor {
+    fn default() -> Self {
+        Self([0; SIZE])
+    }
+}
+
 impl RookMinor {
+    #[cfg(any(test, feature = "training"))]
+    pub(super) fn encode(&self) -> Vec<u8> {
+        let mut bytes = b"RVM1".to_vec();
+        bytes.extend(self.0.iter().flat_map(|x| x.to_le_bytes()));
+        bytes
+    }
+
     pub(super) fn decode(bytes: &[u8]) -> anyhow::Result<Self> {
         anyhow::ensure!(
             bytes.len() == 4 + SIZE * 2 && bytes.starts_with(b"RVM1"),
@@ -104,20 +117,7 @@ impl Evaluator for RookMinor {
     }
 
     #[cfg(feature = "training")]
-    fn load(&mut self, path: &std::path::Path) -> anyhow::Result<()> {
-        *self = Self::decode(&std::fs::read(path)?)?;
-        Ok(())
-    }
-
-    #[cfg(feature = "training")]
-    fn save(&self, path: &std::path::Path) -> anyhow::Result<()> {
-        let mut bytes = b"RVM1".to_vec();
-        bytes.extend(self.0.iter().flat_map(|x| x.to_le_bytes()));
-        let temp = path.with_extension("bin.tmp");
-        std::fs::write(&temp, bytes)?;
-        std::fs::rename(temp, path)?;
-        Ok(())
-    }
+    crate::persistence::weight_io!();
 }
 
 #[cfg(test)]

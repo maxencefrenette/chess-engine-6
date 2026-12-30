@@ -1,7 +1,7 @@
 use anyhow::{Context, Result};
 use chess_dataset::{Config, Mae, Split, Targets, Task};
-use chess_eval::{EvaluatorId, Sample, chess_init, total_error};
-use std::{collections::HashMap, path::Path};
+use chess_eval::{EvalState, EvaluatorId, Sample, total_error};
+use std::collections::HashMap;
 
 #[derive(Default)]
 struct Samples {
@@ -15,7 +15,7 @@ fn main() -> Result<()> {
     };
     let config = Config::load()?;
     let limit = config.mae.limit_cp;
-    let mut state = chess_init().clone();
+    let mut state = EvalState::for_training();
     let mut buckets = HashMap::<EvaluatorId, Samples>::new();
     let mut training = Mae::default();
     let mut validation = Mae::default();
@@ -39,10 +39,11 @@ fn main() -> Result<()> {
             continue;
         };
         let name = id.name();
-        let path = Path::new("weights").join(format!("{name}.bin"));
-        evaluator
-            .load(&path)
-            .with_context(|| format!("reading {}", path.display()))?;
+        let path = id.weight_path();
+        let initialize = !path.try_exists()?;
+        if !initialize {
+            evaluator.load(&path)?;
+        }
         let held_out = total_error(evaluator, &samples.validation, limit);
         let mut final_validation = held_out;
         let n = samples.training.len();
@@ -52,7 +53,7 @@ fn main() -> Result<()> {
         }
         let loss = evaluator.train(&samples.training, limit)?;
         training.add(n, loss.before, Some(loss.after));
-        if loss.after < loss.before {
+        if initialize || loss.after < loss.before {
             evaluator
                 .save(&path)
                 .with_context(|| format!("saving {}", path.display()))?;
@@ -63,7 +64,9 @@ fn main() -> Result<()> {
             "{name} ({n} positions): {:.3} -> {:.3} cp  {}",
             loss.before as f64 / n as f64,
             loss.after as f64 / n as f64,
-            if loss.after < loss.before {
+            if initialize {
+                "initialized"
+            } else if loss.after < loss.before {
                 "saved"
             } else {
                 "unchanged"

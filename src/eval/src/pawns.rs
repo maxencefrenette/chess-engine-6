@@ -1,19 +1,63 @@
-//! King and pawn endings. Each shallow tree uses one threshold per level,
-//! so evaluation packs the comparisons directly into a leaf index.
+//! King and pawn endings. PKT1 stores indices into Features in declaration order.
 use crate::{
     EvalBoard, Evaluator,
     bitboard::{orient, passed_pawns, pawn_attacks},
     kpk::KPK,
+    trees::Ensemble,
 };
 use shakmaty::{Bitboard, Square, attacks};
 
-#[cfg(feature = "training")]
-mod train;
+#[repr(C)]
+#[derive(Clone, Copy, bytemuck::Pod, bytemuck::Zeroable)]
+struct Side {
+    count: i8,
+    passed: i8,
+    kpk_wins: i8,
+    race: i8,
+    passer_rank: i8,
+    best_passer_lead: i8,
+    nearest_enemy_king: i8,
+    enemy_king_advantage: i8,
+    king_proximity: i8,
+    loose_to_king: i8,
+    loose_to_pawn: i8,
+    attacks: i8,
+    defended: i8,
+    connected_passers: i8,
+    phalanx: i8,
+    king_defended: i8,
+    safe_pushes: i8,
+    safe_passer_pushes: i8,
+    safe_promotions: i8,
+    king_moves: i8,
+    king_rank: i8,
+    rook_pawns: i8,
+    blocked_by_pawn: i8,
+    nearest_unsupported: i8,
+    rank_sum: i8,
+    passer_lead: i8,
+    exposed_passers: i8,
+    clear_path: i8,
+    furthest_passer: i8,
+    best_push_lead: i8,
+    loose_targets: i8,
+    protected_passers: i8,
+    escorted_passers: i8,
+    push_threats: i8,
+}
 
-// PKT1 stores feature indices. Changing the order requires retraining.
-const SIDE: usize = 34;
-const N: usize = SIDE * 3 + 2;
-type Features = [i8; N];
+#[repr(C)]
+#[derive(Clone, Copy, bytemuck::Pod, bytemuck::Zeroable)]
+struct Features {
+    us: Side,
+    them: Side,
+    difference: Side,
+    total: i8,
+    balance_after_capture: i8,
+}
+
+const N: usize = size_of::<Features>();
+const TAG: &[u8; 4] = b"PKT1";
 
 // Moves to promote by the rule of the square and by current attacks.
 // Eight means the pawn fails that test, even with an initial double push.
@@ -37,7 +81,7 @@ fn promotion(
     )
 }
 
-fn side(b: &EvalBoard, white: bool, turn: bool) -> [i8; SIDE] {
+fn side(b: &EvalBoard, white: bool, turn: bool) -> Side {
     let rel = orient(white);
     let us = rel(if white { b.white } else { b.black });
     let them = rel(if white { b.black } else { b.white });
@@ -103,162 +147,108 @@ fn side(b: &EvalBoard, white: bool, turn: bool) -> [i8; SIDE] {
     let n = |bits: u64| bits.count_ones() as i8;
     let adjacent =
         ((pawns & !0x8080_8080_8080_8080) << 1) | ((pawns & !0x0101_0101_0101_0101) >> 1);
-    [
-        n(pawns),
-        n(passed),
-        wins,
+    Side {
+        count: n(pawns),
+        passed: n(passed),
+        kpk_wins: wins,
         race,
-        advance,
-        best,
-        nearest,
-        attack,
-        proximity,
-        n(zone & loose),
-        n(support & loose),
-        n(enemy & support),
-        n(pawns & support),
-        n(passed & (support | adjacent)),
-        n(pawns & adjacent),
-        n(zone & pawns),
-        n(safe_push),
-        n(safe_push & (passed << 8)),
-        n(safe_push >> 56),
-        n(zone & !(us | danger | guard)),
-        king.rank().to_u32() as i8,
-        n(pawns & 0x8181_8181_8181_8181),
-        n(pawns & (enemy >> 8)),
-        weak,
-        space,
-        escort,
-        caught,
-        fastest,
-        furthest,
-        best_push,
-        n((support | zone) & loose),
-        n(passed & support),
-        n(passed & zone),
-        n(pawn_attacks(safe_push, true) & loose),
-    ]
-}
-
-fn features(b: &EvalBoard, white: bool) -> Features {
-    let a = side(b, white, true);
-    let d = side(b, !white, false);
-    let mut x = [0; N];
-    x[..SIDE].copy_from_slice(&a);
-    x[SIDE..2 * SIDE].copy_from_slice(&d);
-    for i in 0..SIDE {
-        x[2 * SIDE + i] = a[i] - d[i];
-    }
-    const COUNT: usize = 0;
-    const LOOSE_TO_KING: usize = 9;
-    const LOOSE_TO_PAWN: usize = 10;
-    x[N - 2] = a[COUNT] + d[COUNT];
-    let capture = (a[LOOSE_TO_KING] + a[LOOSE_TO_PAWN]).min(1);
-    x[N - 1] = a[COUNT] - d[COUNT] + capture;
-    x
-}
-
-const DEPTH: usize = 8;
-const LEAVES: usize = 1 << DEPTH;
-const TREES: usize = 64;
-const BINS: usize = 32;
-
-fn score_bin(score: i32) -> usize {
-    ((score.unsigned_abs() / 32) as usize).min(BINS - 1)
-}
-
-#[derive(Clone, Copy)]
-struct Tree {
-    splits: [(u8, i8); DEPTH],
-    values: [i16; LEAVES],
-}
-impl Tree {
-    fn leaf(&self, x: &Features) -> usize {
-        let mut index = 0;
-        for (feature, cut) in self.splits {
-            index = index * 2 + usize::from(x[feature as usize] > cut);
-        }
-        index
+        passer_rank: advance,
+        best_passer_lead: best,
+        nearest_enemy_king: nearest,
+        enemy_king_advantage: attack,
+        king_proximity: proximity,
+        loose_to_king: n(zone & loose),
+        loose_to_pawn: n(support & loose),
+        attacks: n(enemy & support),
+        defended: n(pawns & support),
+        connected_passers: n(passed & (support | adjacent)),
+        phalanx: n(pawns & adjacent),
+        king_defended: n(zone & pawns),
+        safe_pushes: n(safe_push),
+        safe_passer_pushes: n(safe_push & (passed << 8)),
+        safe_promotions: n(safe_push >> 56),
+        king_moves: n(zone & !(us | danger | guard)),
+        king_rank: king.rank().to_u32() as i8,
+        rook_pawns: n(pawns & 0x8181_8181_8181_8181),
+        blocked_by_pawn: n(pawns & (enemy >> 8)),
+        nearest_unsupported: weak,
+        rank_sum: space,
+        passer_lead: escort,
+        exposed_passers: caught,
+        clear_path: fastest,
+        furthest_passer: furthest,
+        best_push_lead: best_push,
+        loose_targets: n((support | zone) & loose),
+        protected_passers: n(passed & support),
+        escorted_passers: n(passed & zone),
+        push_threats: n(pawn_attacks(safe_push, true) & loose),
     }
 }
 
-#[derive(Clone)]
-pub(super) struct Pawns {
-    trees: Box<[Tree]>,
-    curve: [i16; BINS],
+fn features(b: &EvalBoard, white: bool) -> [i8; N] {
+    let us = side(b, white, true);
+    let them = side(b, !white, false);
+    let a: [i8; size_of::<Side>()] = bytemuck::must_cast(us);
+    let d: [i8; size_of::<Side>()] = bytemuck::must_cast(them);
+    let delta: [i8; size_of::<Side>()] = std::array::from_fn(|i| a[i] - d[i]);
+    let difference: Side = bytemuck::must_cast(delta);
+    let capture = (us.loose_to_king + us.loose_to_pawn).min(1);
+    bytemuck::must_cast(Features {
+        us,
+        them,
+        difference,
+        total: us.count + them.count,
+        balance_after_capture: difference.count + capture,
+    })
 }
+
+#[derive(Clone, Default)]
+pub(super) struct Pawns(Ensemble<N, 64>);
 
 impl Pawns {
     pub(super) fn decode(bytes: &[u8]) -> anyhow::Result<Self> {
-        anyhow::ensure!(
-            bytes.starts_with(b"PKT1")
-                && bytes.len() == 4 + BINS * 2 + TREES * (DEPTH + LEAVES) * 2,
-            "invalid pawn weights"
-        );
-        let mut words = bytes[4..].as_chunks::<2>().0.iter().copied();
-        let curve = std::array::from_fn(|_| i16::from_le_bytes(words.next().unwrap()));
-        let mut trees = Vec::with_capacity(TREES);
-        for _ in 0..TREES {
-            let splits = std::array::from_fn(|_| {
-                let [i, t] = words.next().unwrap();
-                (i, t as i8)
-            });
-            anyhow::ensure!(
-                splits.iter().all(|&(i, _)| (i as usize) < N),
-                "invalid pawn feature"
-            );
-            let values = std::array::from_fn(|_| i16::from_le_bytes(words.next().unwrap()));
-            trees.push(Tree { splits, values });
-        }
-        Ok(Self {
-            trees: trees.into_boxed_slice(),
-            curve,
-        })
+        Ensemble::decode(TAG, bytes).map(Self)
     }
-
     #[cfg(any(test, feature = "training"))]
     pub(super) fn encode(&self) -> Vec<u8> {
-        let mut bytes = b"PKT1".to_vec();
-        bytes.extend(self.curve.iter().flat_map(|v| v.to_le_bytes()));
-        for tree in &self.trees {
-            bytes.extend(tree.splits.iter().flat_map(|&(f, t)| [f, t as u8]));
-            bytes.extend(tree.values.iter().flat_map(|v| v.to_le_bytes()));
-        }
-        bytes
+        self.0.encode(TAG)
     }
 }
 
 impl Evaluator for Pawns {
     fn eval(&self, b: &EvalBoard, white: bool) -> i32 {
-        let x = features(b, white);
-        let score: i32 = self
-            .trees
-            .iter()
-            .map(|tree| i32::from(tree.values[tree.leaf(&x)]))
-            .sum();
-        score.signum() * i32::from(self.curve[score_bin(score)])
+        self.0.score(&features(b, white))
     }
+
     #[cfg(feature = "training")]
     fn train(
         &mut self,
         samples: &[crate::Sample],
         limit: i32,
     ) -> anyhow::Result<crate::TrainingLoss> {
-        Ok(self.fit(samples, limit))
+        let before = crate::total_error(self, samples, limit);
+        let rows: Vec<_> = samples
+            .iter()
+            .map(|s| {
+                (
+                    features(&s.board, s.white_to_move),
+                    (f64::from(s.search_cp.clamp(-limit, limit)) * s.units_per_pawn / 100.).round()
+                        as i32,
+                )
+            })
+            .collect();
+        let candidate = Self(Ensemble::fit(rows));
+        let after = crate::total_error(&candidate, samples, limit);
+        if after < before {
+            *self = candidate;
+        }
+        Ok(crate::TrainingLoss {
+            before,
+            after: before.min(after),
+        })
     }
     #[cfg(feature = "training")]
-    fn load(&mut self, path: &std::path::Path) -> anyhow::Result<()> {
-        *self = Self::decode(&std::fs::read(path)?)?;
-        Ok(())
-    }
-    #[cfg(feature = "training")]
-    fn save(&self, path: &std::path::Path) -> anyhow::Result<()> {
-        let temp = path.with_extension("bin.tmp");
-        std::fs::write(&temp, self.encode())?;
-        std::fs::rename(temp, path)?;
-        Ok(())
-    }
+    crate::persistence::weight_io!();
 }
 
 #[cfg(test)]
@@ -269,24 +259,16 @@ mod tests {
     #[test]
     fn a_tempo_changes_whether_the_king_can_catch_a_passer() {
         let b = board("3k4/7p/P7/8/8/8/8/K7");
-        let [_, _, wins, race, ..] = side(&b, true, true);
-        assert_eq!((wins, race), (1, 2));
-        let [_, _, wins, race, ..] = side(&b, true, false);
-        assert_eq!((wins, race), (0, 8));
+        let Side { kpk_wins, race, .. } = side(&b, true, true);
+        assert_eq!((kpk_wins, race), (1, 2));
+        let Side { kpk_wins, race, .. } = side(&b, true, false);
+        assert_eq!((kpk_wins, race), (0, 8));
     }
 
     #[test]
     fn blocked_passers_cannot_race() {
         let b = board("7k/K7/P7/8/8/8/7p/8");
-        let [_, passed, _, race, ..] = side(&b, true, true);
+        let Side { passed, race, .. } = side(&b, true, true);
         assert_eq!((passed, race), (1, 8));
-    }
-
-    #[test]
-    fn rejects_invalid_tree_indices_and_truncated_weights() {
-        let mut bytes = crate::chess_init().pawns[0].encode();
-        assert!(Pawns::decode(&bytes[4..]).is_err());
-        bytes[4 + 2 * BINS] = N as u8;
-        assert!(Pawns::decode(&bytes).is_err());
     }
 }
