@@ -18,7 +18,12 @@ pub fn play(
     let mut log = File::create(dir.join("match.log"))?;
     let (reader, writer) = io::pipe()?;
     let (noise, delay) = experiment.map_or((0, 0), crate::Experiment::values);
-    let mut child = Command::new("fastchess")
+    let mut command = Command::new("fastchess");
+    command
+        .env(
+            "CHESS_EVAL_NOISE_KIND",
+            experiment.map_or("uniform", crate::Experiment::kind),
+        )
         .env("CHESS_EVAL_NOISE", noise.to_string())
         .env("CHESS_EVAL_DELAY_NS", delay.to_string())
         .current_dir(dir)
@@ -26,8 +31,14 @@ pub fn play(
         .arg("-engine")
         .arg(format!("cmd={}", baseline.display()))
         .arg(format!("name={}", stockfish.name()))
-        .arg("option.UCI_LimitStrength=true")
-        .arg(format!("option.UCI_Elo={}", stockfish.uci_elo))
+        .arg(format!(
+            "option.UCI_LimitStrength={}",
+            stockfish.uci_elo.is_some()
+        ));
+    if let Some(elo) = stockfish.uci_elo {
+        command.arg(format!("option.UCI_Elo={elo}"));
+    }
+    let mut child = command
         .args(["-each", "proto=uci", &format!("tc={CLOCK}")])
         .args(["option.Threads=1", "option.Hash=16", "option.Ponder=false"])
         .args([
@@ -44,6 +55,8 @@ pub fn play(
         .stdout(writer.try_clone()?)
         .stderr(writer)
         .spawn()?;
+    // Release the parent copies of both writers before reading to EOF.
+    drop(command);
 
     let mut summary = String::new();
     for line in BufReader::new(reader).lines() {

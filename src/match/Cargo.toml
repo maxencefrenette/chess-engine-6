@@ -5,15 +5,17 @@ edition.workspace = true
 publish = false
 
 [features]
-calibration = ["dep:chess-dataset", "dep:chess-eval"]
+calibration = ["dep:chess-dataset", "dep:chess-eval", "dep:blake3"]
 
 [dependencies]
+blake3 = { version = "1", optional = true }
 chess-calibration = { path = "../calibration" }
 chess-dataset = { path = "../dataset", features = ["polars"], optional = true }
-chess-eval = { path = "../eval", features = ["experiment"], optional = true }
+chess-eval = { path = "../eval", features = ["experiment", "runtime-weights"], optional = true }
 anyhow = "1"
+fastrand = "2"
 serde = { version = "1", features = ["derive"] }
-toml = { version = "0.9", default-features = false, features = ["parse", "serde"] }
+toml = { version = "0.9", default-features = false, features = ["parse", "serde", "display"] }
 zip = { version = "9", default-features = false, features = ["deflate-flate2-zlib-rs"] }
 
 [lints]

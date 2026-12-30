@@ -1,6 +1,10 @@
 [stockfish]
 uci_elo = 3000
 
+[study]
+# Omit uci_elo for unrestricted Stockfish 19.
+opening_pairs = 100
+
 [mae]
 limit_cp = 300
 

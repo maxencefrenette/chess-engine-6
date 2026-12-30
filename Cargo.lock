@@ -478,9 +478,11 @@ name = "chess-match"
 version = "0.1.0"
 dependencies = [
  "anyhow",
+ "blake3",
  "chess-calibration",
  "chess-dataset",
  "chess-eval",
+ "fastrand",
  "serde",
  "toml",
  "zip",

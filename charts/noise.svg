@@ -1,0 +1,349 @@
+<svg xmlns='http://www.w3.org/2000/svg' width='1120' height='1780' viewBox='0 0 1120 1780'>
+    <title>How well do test metrics predict Elo?</title>
+    <style>
+    text {font-family:DejaVu Sans,sans-serif;font-size:14px;fill:#465970}
+    .title {font-weight:bold;font-size:19px;fill:#12243b}
+    .stats {fill:#036b67;font-weight:bold}
+    .grid {stroke:#e2e8ef;stroke-width:1}
+    </style>
+    <rect width='1120' height='1780' fill='#f2f5f8'/>
+    <text x='30' y='45' class='title' style='font-size:30px'>How well do test metrics predict Elo?</text>
+    <text x='30' y='78' style='font-size:17px'>1000000 test positions   ·   1350 games   ·   45 opening pairs per condition   ·   3+0.03   ·   one thread</text>
+    <text x='30' y='107'>Vertical axis: Elo relative to Stockfish 19 (unrestricted). Horizontal axis: error on the same test sample, clipped at ±300 cp.</text><g transform='translate(30 130)'><rect width='520' height='294' rx='14' fill='white'/>
+<text x='24' y='32' class='title'>Clipped MAE (cp)</text>
+    <text x='24' y='55' class='stats'>R² 0.193 [0.02, 0.34]</text>
+    <text x='494' y='55' text-anchor='end' class='stats'>Error 44.9 [36.9, 68.8] Elo</text>
+<path class='grid' d='M66 252.0h424 M66.0 76v176'/>
+        <text x='55' y='257.0' text-anchor='end'>-500</text>
+        <text x='66.0' y='275' text-anchor='middle'>43.5</text>
+<path class='grid' d='M66 208.0h424 M172.0 76v176'/>
+        <text x='55' y='213.0' text-anchor='end'>-400</text>
+        <text x='172.0' y='275' text-anchor='middle'>47.7</text>
+<path class='grid' d='M66 164.0h424 M278.0 76v176'/>
+        <text x='55' y='169.0' text-anchor='end'>-300</text>
+        <text x='278.0' y='275' text-anchor='middle'>51.8</text>
+<path class='grid' d='M66 120.0h424 M384.0 76v176'/>
+        <text x='55' y='125.0' text-anchor='end'>-200</text>
+        <text x='384.0' y='275' text-anchor='middle'>56.0</text>
+<path class='grid' d='M66 76.0h424 M490.0 76v176'/>
+        <text x='55' y='81.0' text-anchor='end'>-100</text>
+        <text x='490.0' y='275' text-anchor='middle'>60.1</text>
+<clipPath id='p0'><rect x='66' y='76' width='424' height='176'/></clipPath>
+    <path clip-path='url(#p0)' d='M66 107.33L490 144.72' stroke='#475569' stroke-width='2'/>
+<circle cx='99.85' cy='110.47' r='5.5' fill='#08796d' stroke='white'><title>44.8348 cp · -178.3 Elo</title></circle>
+<circle cx='204.72' cy='102.04' r='5.5' fill='#08796d' stroke='white'><title>48.9451 cp · -159.2 Elo</title></circle>
+<circle cx='399.79' cy='131.31' r='5.5' fill='#08796d' stroke='white'><title>56.5908 cp · -225.7 Elo</title></circle>
+<circle cx='154.95' cy='124.03' r='5.5' fill='#08796d' stroke='white'><title>46.9943 cp · -209.2 Elo</title></circle>
+<circle cx='232.47' cy='121.68' r='5.5' fill='#08796d' stroke='white'><title>50.0328 cp · -203.8 Elo</title></circle>
+<circle cx='238.61' cy='117.10' r='5.5' fill='#08796d' stroke='white'><title>50.2733 cp · -193.4 Elo</title></circle>
+<circle cx='470.73' cy='126.41' r='5.5' fill='#08796d' stroke='white'><title>59.3710 cp · -214.6 Elo</title></circle>
+<circle cx='151.41' cy='114.86' r='5.5' fill='#08796d' stroke='white'><title>46.8555 cp · -188.3 Elo</title></circle>
+<circle cx='275.23' cy='133.83' r='5.5' fill='#08796d' stroke='white'><title>51.7085 cp · -231.4 Elo</title></circle>
+<circle cx='199.24' cy='133.83' r='5.5' fill='#08796d' stroke='white'><title>48.7302 cp · -231.4 Elo</title></circle>
+<circle cx='384.30' cy='221.94' r='5.5' fill='#08796d' stroke='white'><title>55.9835 cp · -431.7 Elo</title></circle>
+<circle cx='85.27' cy='97.97' r='5.5' fill='#08796d' stroke='white'><title>44.2634 cp · -149.9 Elo</title></circle>
+<circle cx='359.51' cy='104.11' r='5.5' fill='#08796d' stroke='white'><title>55.0120 cp · -163.9 Elo</title></circle>
+<circle cx='218.87' cy='131.31' r='5.5' fill='#08796d' stroke='white'><title>49.4994 cp · -225.7 Elo</title></circle>
+<circle cx='363.46' cy='150.09' r='5.5' fill='#08796d' stroke='white'><title>55.1668 cp · -268.4 Elo</title></circle>
+</g>
+<g transform='translate(570 130)'><rect width='520' height='294' rx='14' fill='white'/>
+<text x='24' y='32' class='title'>Clipped RMSE (cp)</text>
+    <text x='24' y='55' class='stats'>R² 0.370 [0.11, 0.58]</text>
+    <text x='494' y='55' text-anchor='end' class='stats'>Error 27.6 [27.4, 53.1] Elo</text>
+<path class='grid' d='M66 252.0h424 M66.0 76v176'/>
+        <text x='55' y='257.0' text-anchor='end'>-500</text>
+        <text x='66.0' y='275' text-anchor='middle'>72.4</text>
+<path class='grid' d='M66 208.0h424 M172.0 76v176'/>
+        <text x='55' y='213.0' text-anchor='end'>-400</text>
+        <text x='172.0' y='275' text-anchor='middle'>77.4</text>
+<path class='grid' d='M66 164.0h424 M278.0 76v176'/>
+        <text x='55' y='169.0' text-anchor='end'>-300</text>
+        <text x='278.0' y='275' text-anchor='middle'>82.5</text>
+<path class='grid' d='M66 120.0h424 M384.0 76v176'/>
+        <text x='55' y='125.0' text-anchor='end'>-200</text>
+        <text x='384.0' y='275' text-anchor='middle'>87.6</text>
+<path class='grid' d='M66 76.0h424 M490.0 76v176'/>
+        <text x='55' y='81.0' text-anchor='end'>-100</text>
+        <text x='490.0' y='275' text-anchor='middle'>92.6</text>
+<clipPath id='p1'><rect x='66' y='76' width='424' height='176'/></clipPath>
+    <path clip-path='url(#p1)' d='M66 96.37L490 152.64' stroke='#475569' stroke-width='2'/>
+<circle cx='157.87' cy='110.47' r='5.5' fill='#08796d' stroke='white'><title>76.7610 cp · -178.3 Elo</title></circle>
+<circle cx='202.66' cy='102.04' r='5.5' fill='#08796d' stroke='white'><title>78.9017 cp · -159.2 Elo</title></circle>
+<circle cx='329.28' cy='131.31' r='5.5' fill='#08796d' stroke='white'><title>84.9526 cp · -225.7 Elo</title></circle>
+<circle cx='206.60' cy='124.03' r='5.5' fill='#08796d' stroke='white'><title>79.0899 cp · -209.2 Elo</title></circle>
+<circle cx='330.99' cy='121.68' r='5.5' fill='#08796d' stroke='white'><title>85.0343 cp · -203.8 Elo</title></circle>
+<circle cx='212.73' cy='117.10' r='5.5' fill='#08796d' stroke='white'><title>79.3831 cp · -193.4 Elo</title></circle>
+<circle cx='366.90' cy='126.41' r='5.5' fill='#08796d' stroke='white'><title>86.7502 cp · -214.6 Elo</title></circle>
+<circle cx='212.16' cy='114.86' r='5.5' fill='#08796d' stroke='white'><title>79.3557 cp · -188.3 Elo</title></circle>
+<circle cx='355.76' cy='133.83' r='5.5' fill='#08796d' stroke='white'><title>86.2179 cp · -231.4 Elo</title></circle>
+<circle cx='230.61' cy='133.83' r='5.5' fill='#08796d' stroke='white'><title>80.2376 cp · -231.4 Elo</title></circle>
+<circle cx='397.88' cy='221.94' r='5.5' fill='#08796d' stroke='white'><title>88.2308 cp · -431.7 Elo</title></circle>
+<circle cx='85.27' cy='97.97' r='5.5' fill='#08796d' stroke='white'><title>73.2920 cp · -149.9 Elo</title></circle>
+<circle cx='265.97' cy='104.11' r='5.5' fill='#08796d' stroke='white'><title>81.9271 cp · -163.9 Elo</title></circle>
+<circle cx='309.63' cy='131.31' r='5.5' fill='#08796d' stroke='white'><title>84.0134 cp · -225.7 Elo</title></circle>
+<circle cx='470.73' cy='150.09' r='5.5' fill='#08796d' stroke='white'><title>91.7121 cp · -268.4 Elo</title></circle>
+</g>
+<g transform='translate(30 440)'><rect width='520' height='294' rx='14' fill='white'/>
+<text x='24' y='32' class='title'>Huber loss (cp)</text>
+    <text x='24' y='55' class='stats'>R² 0.256 [0.06, 0.46]</text>
+    <text x='494' y='55' text-anchor='end' class='stats'>Error 38.9 [32.6, 61.3] Elo</text>
+<path class='grid' d='M66 252.0h424 M66.0 76v176'/>
+        <text x='55' y='257.0' text-anchor='end'>-500</text>
+        <text x='66.0' y='275' text-anchor='middle'>29.1</text>
+<path class='grid' d='M66 208.0h424 M172.0 76v176'/>
+        <text x='55' y='213.0' text-anchor='end'>-400</text>
+        <text x='172.0' y='275' text-anchor='middle'>32.4</text>
+<path class='grid' d='M66 164.0h424 M278.0 76v176'/>
+        <text x='55' y='169.0' text-anchor='end'>-300</text>
+        <text x='278.0' y='275' text-anchor='middle'>35.7</text>
+<path class='grid' d='M66 120.0h424 M384.0 76v176'/>
+        <text x='55' y='125.0' text-anchor='end'>-200</text>
+        <text x='384.0' y='275' text-anchor='middle'>38.9</text>
+<path class='grid' d='M66 76.0h424 M490.0 76v176'/>
+        <text x='55' y='81.0' text-anchor='end'>-100</text>
+        <text x='490.0' y='275' text-anchor='middle'>42.2</text>
+<clipPath id='p2'><rect x='66' y='76' width='424' height='176'/></clipPath>
+    <path clip-path='url(#p2)' d='M66 105.11L490 141.95' stroke='#475569' stroke-width='2'/>
+<circle cx='118.55' cy='110.47' r='5.5' fill='#08796d' stroke='white'><title>30.7486 cp · -178.3 Elo</title></circle>
+<circle cx='190.17' cy='102.04' r='5.5' fill='#08796d' stroke='white'><title>32.9507 cp · -159.2 Elo</title></circle>
+<circle cx='390.53' cy='131.31' r='5.5' fill='#08796d' stroke='white'><title>39.1115 cp · -225.7 Elo</title></circle>
+<circle cx='178.74' cy='124.03' r='5.5' fill='#08796d' stroke='white'><title>32.5991 cp · -209.2 Elo</title></circle>
+<circle cx='275.25' cy='121.68' r='5.5' fill='#08796d' stroke='white'><title>35.5667 cp · -203.8 Elo</title></circle>
+<circle cx='216.98' cy='117.10' r='5.5' fill='#08796d' stroke='white'><title>33.7752 cp · -193.4 Elo</title></circle>
+<circle cx='470.73' cy='126.41' r='5.5' fill='#08796d' stroke='white'><title>41.5775 cp · -214.6 Elo</title></circle>
+<circle cx='178.19' cy='114.86' r='5.5' fill='#08796d' stroke='white'><title>32.5824 cp · -188.3 Elo</title></circle>
+<circle cx='327.29' cy='133.83' r='5.5' fill='#08796d' stroke='white'><title>37.1671 cp · -231.4 Elo</title></circle>
+<circle cx='212.64' cy='133.83' r='5.5' fill='#08796d' stroke='white'><title>33.6415 cp · -231.4 Elo</title></circle>
+<circle cx='430.46' cy='221.94' r='5.5' fill='#08796d' stroke='white'><title>40.3394 cp · -431.7 Elo</title></circle>
+<circle cx='85.27' cy='97.97' r='5.5' fill='#08796d' stroke='white'><title>29.7252 cp · -149.9 Elo</title></circle>
+<circle cx='366.53' cy='104.11' r='5.5' fill='#08796d' stroke='white'><title>38.3735 cp · -163.9 Elo</title></circle>
+<circle cx='263.53' cy='131.31' r='5.5' fill='#08796d' stroke='white'><title>35.2063 cp · -225.7 Elo</title></circle>
+<circle cx='436.15' cy='150.09' r='5.5' fill='#08796d' stroke='white'><title>40.5143 cp · -268.4 Elo</title></circle>
+</g>
+<g transform='translate(570 440)'><rect width='520' height='294' rx='14' fill='white'/>
+<text x='24' y='32' class='title'>Sigmoid MAE (%)</text>
+    <text x='24' y='55' class='stats'>R² 0.097 [-0.05, 0.24]</text>
+    <text x='494' y='55' text-anchor='end' class='stats'>Error 55.2 [41.6, 80.9] Elo</text>
+<path class='grid' d='M66 252.0h424 M66.0 76v176'/>
+        <text x='55' y='257.0' text-anchor='end'>-500</text>
+        <text x='66.0' y='275' text-anchor='middle'>7.3</text>
+<path class='grid' d='M66 208.0h424 M172.0 76v176'/>
+        <text x='55' y='213.0' text-anchor='end'>-400</text>
+        <text x='172.0' y='275' text-anchor='middle'>8.2</text>
+<path class='grid' d='M66 164.0h424 M278.0 76v176'/>
+        <text x='55' y='169.0' text-anchor='end'>-300</text>
+        <text x='278.0' y='275' text-anchor='middle'>9.1</text>
+<path class='grid' d='M66 120.0h424 M384.0 76v176'/>
+        <text x='55' y='125.0' text-anchor='end'>-200</text>
+        <text x='384.0' y='275' text-anchor='middle'>10.0</text>
+<path class='grid' d='M66 76.0h424 M490.0 76v176'/>
+        <text x='55' y='81.0' text-anchor='end'>-100</text>
+        <text x='490.0' y='275' text-anchor='middle'>11.0</text>
+<clipPath id='p3'><rect x='66' y='76' width='424' height='176'/></clipPath>
+    <path clip-path='url(#p3)' d='M66 111.37L490 141.44' stroke='#475569' stroke-width='2'/>
+<circle cx='85.27' cy='110.47' r='5.5' fill='#08796d' stroke='white'><title>7.4270 % · -178.3 Elo</title></circle>
+<circle cx='192.15' cy='102.04' r='5.5' fill='#08796d' stroke='white'><title>8.3650 % · -159.2 Elo</title></circle>
+<circle cx='379.05' cy='131.31' r='5.5' fill='#08796d' stroke='white'><title>10.0053 % · -225.7 Elo</title></circle>
+<circle cx='134.92' cy='124.03' r='5.5' fill='#08796d' stroke='white'><title>7.8628 % · -209.2 Elo</title></circle>
+<circle cx='188.71' cy='121.68' r='5.5' fill='#08796d' stroke='white'><title>8.3348 % · -203.8 Elo</title></circle>
+<circle cx='235.33' cy='117.10' r='5.5' fill='#08796d' stroke='white'><title>8.7440 % · -193.4 Elo</title></circle>
+<circle cx='470.73' cy='126.41' r='5.5' fill='#08796d' stroke='white'><title>10.8099 % · -214.6 Elo</title></circle>
+<circle cx='115.21' cy='114.86' r='5.5' fill='#08796d' stroke='white'><title>7.6898 % · -188.3 Elo</title></circle>
+<circle cx='195.20' cy='133.83' r='5.5' fill='#08796d' stroke='white'><title>8.3918 % · -231.4 Elo</title></circle>
+<circle cx='177.18' cy='133.83' r='5.5' fill='#08796d' stroke='white'><title>8.2336 % · -231.4 Elo</title></circle>
+<circle cx='337.19' cy='221.94' r='5.5' fill='#08796d' stroke='white'><title>9.6379 % · -431.7 Elo</title></circle>
+<circle cx='87.84' cy='97.97' r='5.5' fill='#08796d' stroke='white'><title>7.4496 % · -149.9 Elo</title></circle>
+<circle cx='252.62' cy='104.11' r='5.5' fill='#08796d' stroke='white'><title>8.8958 % · -163.9 Elo</title></circle>
+<circle cx='140.75' cy='131.31' r='5.5' fill='#08796d' stroke='white'><title>7.9139 % · -225.7 Elo</title></circle>
+<circle cx='212.72' cy='150.09' r='5.5' fill='#08796d' stroke='white'><title>8.5456 % · -268.4 Elo</title></circle>
+</g>
+<g transform='translate(30 750)'><rect width='520' height='294' rx='14' fill='white'/>
+<text x='24' y='32' class='title'>WDL cross-entropy (nats)</text>
+    <text x='24' y='55' class='stats'>R² 0.403 [0.14, 0.64]</text>
+    <text x='494' y='55' text-anchor='end' class='stats'>Error 25.4 [25.5, 51.6] Elo</text>
+<path class='grid' d='M66 252.0h424 M66.0 76v176'/>
+        <text x='55' y='257.0' text-anchor='end'>-500</text>
+        <text x='66.0' y='275' text-anchor='middle'>0.630</text>
+<path class='grid' d='M66 208.0h424 M172.0 76v176'/>
+        <text x='55' y='213.0' text-anchor='end'>-400</text>
+        <text x='172.0' y='275' text-anchor='middle'>0.725</text>
+<path class='grid' d='M66 164.0h424 M278.0 76v176'/>
+        <text x='55' y='169.0' text-anchor='end'>-300</text>
+        <text x='278.0' y='275' text-anchor='middle'>0.820</text>
+<path class='grid' d='M66 120.0h424 M384.0 76v176'/>
+        <text x='55' y='125.0' text-anchor='end'>-200</text>
+        <text x='384.0' y='275' text-anchor='middle'>0.916</text>
+<path class='grid' d='M66 76.0h424 M490.0 76v176'/>
+        <text x='55' y='81.0' text-anchor='end'>-100</text>
+        <text x='490.0' y='275' text-anchor='middle'>1.011</text>
+<clipPath id='p4'><rect x='66' y='76' width='424' height='176'/></clipPath>
+    <path clip-path='url(#p4)' d='M66 95.24L490 155.20' stroke='#475569' stroke-width='2'/>
+<circle cx='173.70' cy='110.47' r='5.5' fill='#08796d' stroke='white'><title>0.7267 nats · -178.3 Elo</title></circle>
+<circle cx='205.21' cy='102.04' r='5.5' fill='#08796d' stroke='white'><title>0.7550 nats · -159.2 Elo</title></circle>
+<circle cx='303.76' cy='131.31' r='5.5' fill='#08796d' stroke='white'><title>0.8435 nats · -225.7 Elo</title></circle>
+<circle cx='215.73' cy='124.03' r='5.5' fill='#08796d' stroke='white'><title>0.7645 nats · -209.2 Elo</title></circle>
+<circle cx='338.84' cy='121.68' r='5.5' fill='#08796d' stroke='white'><title>0.8750 nats · -203.8 Elo</title></circle>
+<circle cx='207.00' cy='117.10' r='5.5' fill='#08796d' stroke='white'><title>0.7566 nats · -193.4 Elo</title></circle>
+<circle cx='328.49' cy='126.41' r='5.5' fill='#08796d' stroke='white'><title>0.8657 nats · -214.6 Elo</title></circle>
+<circle cx='223.93' cy='114.86' r='5.5' fill='#08796d' stroke='white'><title>0.7718 nats · -188.3 Elo</title></circle>
+<circle cx='351.36' cy='133.83' r='5.5' fill='#08796d' stroke='white'><title>0.8862 nats · -231.4 Elo</title></circle>
+<circle cx='233.54' cy='133.83' r='5.5' fill='#08796d' stroke='white'><title>0.7805 nats · -231.4 Elo</title></circle>
+<circle cx='386.12' cy='221.94' r='5.5' fill='#08796d' stroke='white'><title>0.9174 nats · -431.7 Elo</title></circle>
+<circle cx='85.27' cy='97.97' r='5.5' fill='#08796d' stroke='white'><title>0.6474 nats · -149.9 Elo</title></circle>
+<circle cx='133.05' cy='104.11' r='5.5' fill='#08796d' stroke='white'><title>0.6903 nats · -163.9 Elo</title></circle>
+<circle cx='313.68' cy='131.31' r='5.5' fill='#08796d' stroke='white'><title>0.8524 nats · -225.7 Elo</title></circle>
+<circle cx='470.73' cy='150.09' r='5.5' fill='#08796d' stroke='white'><title>0.9934 nats · -268.4 Elo</title></circle>
+</g>
+<g transform='translate(570 750)'><rect width='520' height='294' rx='14' fill='white'/>
+<text x='24' y='32' class='title'>Sign disagreement (%)</text>
+    <text x='24' y='55' class='stats'>R² -0.022 [-0.16, 0.05]</text>
+    <text x='494' y='55' text-anchor='end' class='stats'>Error 59.6 [43.3, 94.5] Elo</text>
+<path class='grid' d='M66 252.0h424 M66.0 76v176'/>
+        <text x='55' y='257.0' text-anchor='end'>-500</text>
+        <text x='66.0' y='275' text-anchor='middle'>17.8</text>
+<path class='grid' d='M66 208.0h424 M172.0 76v176'/>
+        <text x='55' y='213.0' text-anchor='end'>-400</text>
+        <text x='172.0' y='275' text-anchor='middle'>20.4</text>
+<path class='grid' d='M66 164.0h424 M278.0 76v176'/>
+        <text x='55' y='169.0' text-anchor='end'>-300</text>
+        <text x='278.0' y='275' text-anchor='middle'>23.0</text>
+<path class='grid' d='M66 120.0h424 M384.0 76v176'/>
+        <text x='55' y='125.0' text-anchor='end'>-200</text>
+        <text x='384.0' y='275' text-anchor='middle'>25.6</text>
+<path class='grid' d='M66 76.0h424 M490.0 76v176'/>
+        <text x='55' y='81.0' text-anchor='end'>-100</text>
+        <text x='490.0' y='275' text-anchor='middle'>28.3</text>
+<clipPath id='p5'><rect x='66' y='76' width='424' height='176'/></clipPath>
+    <path clip-path='url(#p5)' d='M66 116.31L490 134.61' stroke='#475569' stroke-width='2'/>
+<circle cx='101.35' cy='110.47' r='5.5' fill='#08796d' stroke='white'><title>18.6448 % · -178.3 Elo</title></circle>
+<circle cx='318.22' cy='102.04' r='5.5' fill='#08796d' stroke='white'><title>24.0193 % · -159.2 Elo</title></circle>
+<circle cx='413.60' cy='131.31' r='5.5' fill='#08796d' stroke='white'><title>26.3830 % · -225.7 Elo</title></circle>
+<circle cx='132.08' cy='124.03' r='5.5' fill='#08796d' stroke='white'><title>19.4064 % · -209.2 Elo</title></circle>
+<circle cx='147.03' cy='121.68' r='5.5' fill='#08796d' stroke='white'><title>19.7768 % · -203.8 Elo</title></circle>
+<circle cx='352.45' cy='117.10' r='5.5' fill='#08796d' stroke='white'><title>24.8675 % · -193.4 Elo</title></circle>
+<circle cx='470.73' cy='126.41' r='5.5' fill='#08796d' stroke='white'><title>27.7986 % · -214.6 Elo</title></circle>
+<circle cx='101.35' cy='114.86' r='5.5' fill='#08796d' stroke='white'><title>18.6448 % · -188.3 Elo</title></circle>
+<circle cx='138.87' cy='133.83' r='5.5' fill='#08796d' stroke='white'><title>19.5746 % · -231.4 Elo</title></circle>
+<circle cx='196.59' cy='133.83' r='5.5' fill='#08796d' stroke='white'><title>21.0051 % · -231.4 Elo</title></circle>
+<circle cx='263.18' cy='221.94' r='5.5' fill='#08796d' stroke='white'><title>22.6552 % · -431.7 Elo</title></circle>
+<circle cx='101.35' cy='97.97' r='5.5' fill='#08796d' stroke='white'><title>18.6448 % · -149.9 Elo</title></circle>
+<circle cx='85.27' cy='104.11' r='5.5' fill='#08796d' stroke='white'><title>18.2464 % · -163.9 Elo</title></circle>
+<circle cx='101.35' cy='131.31' r='5.5' fill='#08796d' stroke='white'><title>18.6448 % · -225.7 Elo</title></circle>
+<circle cx='101.35' cy='150.09' r='5.5' fill='#08796d' stroke='white'><title>18.6448 % · -268.4 Elo</title></circle>
+</g>
+<g transform='translate(30 1060)'><rect width='520' height='294' rx='14' fill='white'/>
+<text x='24' y='32' class='title'>Pairwise ordering error (%)</text>
+    <text x='24' y='55' class='stats'>R² 0.092 [-0.09, 0.17]</text>
+    <text x='494' y='55' text-anchor='end' class='stats'>Error 62.5 [44.4, 92.2] Elo</text>
+<path class='grid' d='M66 252.0h424 M66.0 76v176'/>
+        <text x='55' y='257.0' text-anchor='end'>-500</text>
+        <text x='66.0' y='275' text-anchor='middle'>9.5</text>
+<path class='grid' d='M66 208.0h424 M172.0 76v176'/>
+        <text x='55' y='213.0' text-anchor='end'>-400</text>
+        <text x='172.0' y='275' text-anchor='middle'>11.1</text>
+<path class='grid' d='M66 164.0h424 M278.0 76v176'/>
+        <text x='55' y='169.0' text-anchor='end'>-300</text>
+        <text x='278.0' y='275' text-anchor='middle'>12.8</text>
+<path class='grid' d='M66 120.0h424 M384.0 76v176'/>
+        <text x='55' y='125.0' text-anchor='end'>-200</text>
+        <text x='384.0' y='275' text-anchor='middle'>14.4</text>
+<path class='grid' d='M66 76.0h424 M490.0 76v176'/>
+        <text x='55' y='81.0' text-anchor='end'>-100</text>
+        <text x='490.0' y='275' text-anchor='middle'>16.1</text>
+<clipPath id='p6'><rect x='66' y='76' width='424' height='176'/></clipPath>
+    <path clip-path='url(#p6)' d='M66 112.82L490 144.14' stroke='#475569' stroke-width='2'/>
+<circle cx='88.84' cy='110.47' r='5.5' fill='#08796d' stroke='white'><title>9.8095 % · -178.3 Elo</title></circle>
+<circle cx='287.24' cy='102.04' r='5.5' fill='#08796d' stroke='white'><title>12.9178 % · -159.2 Elo</title></circle>
+<circle cx='411.69' cy='131.31' r='5.5' fill='#08796d' stroke='white'><title>14.8674 % · -225.7 Elo</title></circle>
+<circle cx='144.21' cy='124.03' r='5.5' fill='#08796d' stroke='white'><title>10.6769 % · -209.2 Elo</title></circle>
+<circle cx='183.72' cy='121.68' r='5.5' fill='#08796d' stroke='white'><title>11.2959 % · -203.8 Elo</title></circle>
+<circle cx='329.59' cy='117.10' r='5.5' fill='#08796d' stroke='white'><title>13.5812 % · -193.4 Elo</title></circle>
+<circle cx='470.73' cy='126.41' r='5.5' fill='#08796d' stroke='white'><title>15.7924 % · -214.6 Elo</title></circle>
+<circle cx='93.56' cy='114.86' r='5.5' fill='#08796d' stroke='white'><title>9.8834 % · -188.3 Elo</title></circle>
+<circle cx='115.65' cy='133.83' r='5.5' fill='#08796d' stroke='white'><title>10.2295 % · -231.4 Elo</title></circle>
+<circle cx='248.57' cy='133.83' r='5.5' fill='#08796d' stroke='white'><title>12.3120 % · -231.4 Elo</title></circle>
+<circle cx='366.57' cy='221.94' r='5.5' fill='#08796d' stroke='white'><title>14.1606 % · -431.7 Elo</title></circle>
+<circle cx='85.64' cy='97.97' r='5.5' fill='#08796d' stroke='white'><title>9.7593 % · -149.9 Elo</title></circle>
+<circle cx='85.27' cy='104.11' r='5.5' fill='#08796d' stroke='white'><title>9.7536 % · -163.9 Elo</title></circle>
+<circle cx='94.50' cy='131.31' r='5.5' fill='#08796d' stroke='white'><title>9.8981 % · -225.7 Elo</title></circle>
+<circle cx='100.09' cy='150.09' r='5.5' fill='#08796d' stroke='white'><title>9.9858 % · -268.4 Elo</title></circle>
+</g>
+<g transform='translate(570 1060)'><rect width='520' height='294' rx='14' fill='white'/>
+<text x='24' y='32' class='title'>Fixed blend (RMSE + 75 × WDL)</text>
+    <text x='24' y='55' class='stats'>R² 0.409 [0.14, 0.63]</text>
+    <text x='494' y='55' text-anchor='end' class='stats'>Error 26.8 [25.8, 52.0] Elo</text>
+<path class='grid' d='M66 252.0h424 M66.0 76v176'/>
+        <text x='55' y='257.0' text-anchor='end'>-500</text>
+        <text x='66.0' y='275' text-anchor='middle'>119.6</text>
+<path class='grid' d='M66 208.0h424 M172.0 76v176'/>
+        <text x='55' y='213.0' text-anchor='end'>-400</text>
+        <text x='172.0' y='275' text-anchor='middle'>131.8</text>
+<path class='grid' d='M66 164.0h424 M278.0 76v176'/>
+        <text x='55' y='169.0' text-anchor='end'>-300</text>
+        <text x='278.0' y='275' text-anchor='middle'>144.0</text>
+<path class='grid' d='M66 120.0h424 M384.0 76v176'/>
+        <text x='55' y='125.0' text-anchor='end'>-200</text>
+        <text x='384.0' y='275' text-anchor='middle'>156.2</text>
+<path class='grid' d='M66 76.0h424 M490.0 76v176'/>
+        <text x='55' y='81.0' text-anchor='end'>-100</text>
+        <text x='490.0' y='275' text-anchor='middle'>168.4</text>
+<clipPath id='p7'><rect x='66' y='76' width='424' height='176'/></clipPath>
+    <path clip-path='url(#p7)' d='M66 95.22L490 155.76' stroke='#475569' stroke-width='2'/>
+<circle cx='167.13' cy='110.47' r='5.5' fill='#08796d' stroke='white'><title>131.2665 RMSE + 75 × WDL · -178.3 Elo</title></circle>
+<circle cx='204.15' cy='102.04' r='5.5' fill='#08796d' stroke='white'><title>135.5286 RMSE + 75 × WDL · -159.2 Elo</title></circle>
+<circle cx='314.35' cy='131.31' r='5.5' fill='#08796d' stroke='white'><title>148.2141 RMSE + 75 × WDL · -225.7 Elo</title></circle>
+<circle cx='211.94' cy='124.03' r='5.5' fill='#08796d' stroke='white'><title>136.4246 RMSE + 75 × WDL · -209.2 Elo</title></circle>
+<circle cx='335.58' cy='121.68' r='5.5' fill='#08796d' stroke='white'><title>150.6574 RMSE + 75 × WDL · -203.8 Elo</title></circle>
+<circle cx='209.38' cy='117.10' r='5.5' fill='#08796d' stroke='white'><title>136.1305 RMSE + 75 × WDL · -193.4 Elo</title></circle>
+<circle cx='344.43' cy='126.41' r='5.5' fill='#08796d' stroke='white'><title>151.6764 RMSE + 75 × WDL · -214.6 Elo</title></circle>
+<circle cx='219.04' cy='114.86' r='5.5' fill='#08796d' stroke='white'><title>137.2424 RMSE + 75 × WDL · -188.3 Elo</title></circle>
+<circle cx='353.19' cy='133.83' r='5.5' fill='#08796d' stroke='white'><title>152.6843 RMSE + 75 × WDL · -231.4 Elo</title></circle>
+<circle cx='232.33' cy='133.83' r='5.5' fill='#08796d' stroke='white'><title>138.7716 RMSE + 75 × WDL · -231.4 Elo</title></circle>
+<circle cx='391.00' cy='221.94' r='5.5' fill='#08796d' stroke='white'><title>157.0372 RMSE + 75 × WDL · -431.7 Elo</title></circle>
+<circle cx='85.27' cy='97.97' r='5.5' fill='#08796d' stroke='white'><title>121.8439 RMSE + 75 × WDL · -149.9 Elo</title></circle>
+<circle cx='188.23' cy='104.11' r='5.5' fill='#08796d' stroke='white'><title>133.6959 RMSE + 75 × WDL · -163.9 Elo</title></circle>
+<circle cx='312.00' cy='131.31' r='5.5' fill='#08796d' stroke='white'><title>147.9428 RMSE + 75 × WDL · -225.7 Elo</title></circle>
+<circle cx='470.73' cy='150.09' r='5.5' fill='#08796d' stroke='white'><title>166.2145 RMSE + 75 × WDL · -268.4 Elo</title></circle>
+</g>
+<g transform='translate(30 1370)'><rect width='1060' height='315' rx='14' fill='white'/>
+    <text x='24' y='35' class='title'>Held-out prediction error</text>
+    <text x='1035' y='35' text-anchor='end'>Median baseline 43.2 [37.2, 64.5] Elo</text>
+    <text x='24' y='65' class='stats'>Lower is better</text>
+    <text x='765' y='65' class='stats' text-anchor='end'>Error (Elo)</text>
+    <text x='1035' y='65' class='stats' text-anchor='end'>Difference from MAE (Elo)</text>
+<text x='24' y='90'>WDL cross-entropy</text>
+        <g transform='translate(0 85)'><path d='M341.12 0H436.30' stroke='#08796d' stroke-width='4'/><circle cx='340.59' cy='0' r='6' fill='#07586c'/></g>
+        <text x='765' y='90' text-anchor='end'>25.4 [25.5, 51.6]</text>
+        <text x='1035' y='90' text-anchor='end'>-19.5 [-32.1, +2.2]</text>
+<text x='24' y='119'>Fixed blend</text>
+        <g transform='translate(0 114)'><path d='M342.26 0H437.95' stroke='#98afc3' stroke-width='4'/><circle cx='345.71' cy='0' r='6' fill='#07586c'/></g>
+        <text x='765' y='119' text-anchor='end'>26.8 [25.8, 52.0]</text>
+        <text x='1035' y='119' text-anchor='end'>-18.1 [-31.4, +1.9]</text>
+<text x='24' y='148'>Clipped RMSE</text>
+        <g transform='translate(0 143)'><path d='M347.85 0H441.77' stroke='#98afc3' stroke-width='4'/><circle cx='348.78' cy='0' r='6' fill='#07586c'/></g>
+        <text x='765' y='148' text-anchor='end'>27.6 [27.4, 53.1]</text>
+        <text x='1035' y='148' text-anchor='end'>-17.3 [-28.3, +1.7]</text>
+<text x='24' y='177'>Huber loss</text>
+        <g transform='translate(0 172)'><path d='M367.15 0H471.85' stroke='#98afc3' stroke-width='4'/><circle cx='390.06' cy='0' r='6' fill='#07586c'/></g>
+        <text x='765' y='177' text-anchor='end'>38.9 [32.6, 61.3]</text>
+        <text x='1035' y='177' text-anchor='end'>-6.0 [-15.4, +1.4]</text>
+<text x='24' y='206'>Clipped MAE</text>
+        <g transform='translate(0 201)'><path d='M382.59 0H499.26' stroke='#98afc3' stroke-width='4'/><circle cx='411.92' cy='0' r='6' fill='#07586c'/></g>
+        <text x='765' y='206' text-anchor='end'>44.9 [36.9, 68.8]</text>
+        <text x='1035' y='206' text-anchor='end'>reference</text>
+<text x='24' y='235'>Sigmoid MAE</text>
+        <g transform='translate(0 230)'><path d='M399.81 0H543.38' stroke='#98afc3' stroke-width='4'/><circle cx='449.56' cy='0' r='6' fill='#07586c'/></g>
+        <text x='765' y='235' text-anchor='end'>55.2 [41.6, 80.9]</text>
+        <text x='1035' y='235' text-anchor='end'>+10.3 [-2.6, +19.8]</text>
+<text x='24' y='264'>Sign disagreement</text>
+        <g transform='translate(0 259)'><path d='M405.97 0H593.00' stroke='#98afc3' stroke-width='4'/><circle cx='465.70' cy='0' r='6' fill='#07586c'/></g>
+        <text x='765' y='264' text-anchor='end'>59.6 [43.3, 94.5]</text>
+        <text x='1035' y='264' text-anchor='end'>+14.7 [-2.9, +37.9]</text>
+<text x='24' y='293'>Pairwise ordering error</text>
+        <g transform='translate(0 288)'><path d='M409.94 0H584.39' stroke='#98afc3' stroke-width='4'/><circle cx='476.06' cy='0' r='6' fill='#07586c'/></g>
+        <text x='765' y='293' text-anchor='end'>62.5 [44.4, 92.2]</text>
+        <text x='1035' y='293' text-anchor='end'>+17.6 [-0.6, +32.5]</text>
+</g><text x='30' y='1710'>Lines show Theil–Sen fits. Brackets show 95% intervals from 10,000 paired bootstraps over openings.</text>
+    <text x='30' y='1735'>R² uses all conditions. Error measures mean absolute Elo error on unseen noise types. One draw is added per condition.</text>
+    <text x='30' y='1760'>The fixed blend adds RMSE in cp to 75 times WDL cross-entropy in nats. Lower values mean smaller errors.</text>
+    </svg>

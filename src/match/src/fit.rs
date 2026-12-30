@@ -1,5 +1,5 @@
 //! Compare each perturbation with the control on the same opening pairs.
-use crate::{Experiment, Stockfish, results};
+use crate::{Experiment, Stockfish, experiment::Run, results};
 use anyhow::{Context, Result, ensure};
 use chess_calibration::{Arm, elo, fit};
 use std::{
@@ -8,27 +8,17 @@ use std::{
     path::Path,
 };
 
-#[derive(serde::Deserialize)]
-struct Run {
-    noise: u32,
-    delay_ns: u32,
-    uci_elo: u16,
-    pairs: usize,
-    control_mae_cp: Option<f64>,
-    mae_cp: Option<f64>,
-    extra_ns: Option<f64>,
-}
-
-#[derive(Default)]
-struct Group {
-    scores: BTreeMap<String, (f64, usize)>,
+pub(super) struct Group {
+    pub(super) run: Run,
+    pub(super) extra: BTreeMap<String, f64>,
+    pub(super) scores: BTreeMap<String, (f64, usize)>,
     total_delta: f64,
     pairs: usize,
 }
 
 // Compare the same engine binaries and CPU assignment while allowing the
 // book slice and the working tree's git status to change between blocks.
-fn conditions(dir: &Path) -> Result<String> {
+pub(super) fn conditions(dir: &Path) -> Result<String> {
     let manifest = fs::read_to_string(dir.join("manifest.txt"))?;
     let lines: Vec<_> = manifest.lines().collect();
     let [.., settings, _book, engine, opponent, _openings] = lines.as_slice() else {
@@ -55,7 +45,7 @@ fn conditions(dir: &Path) -> Result<String> {
 
 // Retain the opening as the sampling unit. Repeated controls for an opening
 // are averaged before computing Elo, never counted as independent openings.
-fn read(dirs: &[String]) -> Result<BTreeMap<Experiment, Group>> {
+pub(super) fn read(dirs: &[String], prefix: Option<usize>) -> Result<BTreeMap<Experiment, Group>> {
     let mut groups = BTreeMap::<Experiment, Group>::new();
     let mut seen = HashSet::new();
     let mut reference = None;
@@ -74,7 +64,11 @@ fn read(dirs: &[String]) -> Result<BTreeMap<Experiment, Group>> {
             &fs::read_to_string(dir.join("experiment.toml"))
                 .with_context(|| format!("reading experiment in {name}"))?,
         )?;
-        let experiment = Experiment::new(run.noise, run.delay_ns)?;
+        let experiment = Experiment::named(
+            run.kind.as_deref().unwrap_or("uniform"),
+            run.noise,
+            run.delay_ns,
+        )?;
         let identity = (run.uci_elo, conditions(dir)?);
         ensure!(
             reference.get_or_insert_with(|| identity.clone()) == &identity,
@@ -95,29 +89,55 @@ fn read(dirs: &[String]) -> Result<BTreeMap<Experiment, Group>> {
         )?;
         let delta = match experiment {
             Experiment::Control => 0.,
-            Experiment::Noise(_) => {
-                let base = run.control_mae_cp.context("missing control MAE")?;
+            Experiment::Noise(..) => {
+                let base = run
+                    .measurement
+                    .control_mae_cp
+                    .context("missing control MAE")?;
                 ensure!(
                     *baseline.get_or_insert(base) == base,
                     "different validation samples in {name}"
                 );
-                run.mae_cp.context("missing noisy MAE")? - base
+                run.measurement.mae_cp.context("missing noisy MAE")? - base
             }
             Experiment::Latency(ns) => {
-                let measured = run.extra_ns.context("missing measured delay")?;
+                let measured = run.measurement.extra_ns.context("missing measured delay")?;
                 ensure!(measured >= ns as f64, "invalid measured latency in {name}");
                 measured
             }
         };
         ensure!(delta.is_finite(), "invalid input change in {name}");
-        let group = groups.entry(experiment).or_default();
-        group.total_delta += delta * run.pairs as f64;
-        group.pairs += run.pairs;
-        for (fen, score) in fens.into_iter().zip(points) {
+        let pairs = prefix.unwrap_or(run.pairs);
+        ensure!(pairs <= run.pairs, "too few opening pairs in {name}");
+        let group = groups.entry(experiment).or_insert_with(|| Group {
+            run,
+            scores: BTreeMap::new(),
+            extra: BTreeMap::new(),
+            total_delta: 0.,
+            pairs: 0,
+        });
+        group.total_delta += delta * pairs as f64;
+        group.pairs += pairs;
+        let mut games = fens.into_iter().zip(points);
+        for (fen, score) in games.by_ref().take(pairs) {
             let (sum, n) = group.scores.entry(fen).or_default();
             *sum += score;
             *n += 1;
         }
+        group.extra.extend(games);
+    }
+    let baseline = groups
+        .get(&Experiment::Control)
+        .context("include a zero-noise or zero-delay control")?;
+    ensure!(
+        baseline.scores.len() >= 2 && groups.len() >= 2,
+        "need at least two opening pairs and a perturbation"
+    );
+    for (trial, group) in &groups {
+        ensure!(
+            group.scores.keys().eq(baseline.scores.keys()),
+            "unmatched openings for {trial:?}"
+        );
     }
     Ok(groups)
 }
@@ -141,20 +161,8 @@ pub fn report(dirs: &[String]) -> Result<()> {
         !dirs.is_empty(),
         "usage: chess-match fit <experiment directories ...>"
     );
-    let groups = read(dirs)?;
-    let baseline = groups
-        .get(&Experiment::Control)
-        .context("include a zero-noise or zero-delay control")?;
-    ensure!(
-        baseline.scores.len() >= 2 && groups.len() >= 2,
-        "need at least two opening pairs and a perturbation"
-    );
-    for (trial, group) in &groups {
-        ensure!(
-            group.scores.keys().eq(baseline.scores.keys()),
-            "unmatched openings for {trial:?}"
-        );
-    }
+    let groups = read(dirs, None)?;
+    let baseline = &groups[&Experiment::Control];
     let mut control = Vec::new();
     let mut noise = Vec::new();
     let mut latency = Vec::new();
@@ -169,7 +177,7 @@ pub fn report(dirs: &[String]) -> Result<()> {
         let p = scores.iter().sum::<f64>() / scores.len() as f64;
         let metric = match trial {
             Experiment::Control => String::new(),
-            Experiment::Noise(_) => format!("{delta:+.4} cp MAE, "),
+            Experiment::Noise(..) => format!("{delta:+.4} cp MAE, "),
             Experiment::Latency(_) => format!("{delta:+.1} ns/eval, "),
         };
         println!(
@@ -180,7 +188,7 @@ pub fn report(dirs: &[String]) -> Result<()> {
         );
         match trial {
             Experiment::Control => control = scores,
-            Experiment::Noise(_) => noise.push(Arm { delta, scores }),
+            Experiment::Noise(..) => noise.push(Arm { delta, scores }),
             Experiment::Latency(_) => latency.push(Arm { delta, scores }),
         }
     }
