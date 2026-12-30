@@ -117,9 +117,39 @@ fn candidate(id: EvaluatorId) -> Expr {
         })
         .reduce(Expr::or)
         .expect("every evaluator has a material family");
+    // Dedicated Hive families already imply the material key. Mixed files
+    // are sorted by material, so equality can skip entire row groups.
+    let files = if id.families() == [Other]
+        && let Some(key) = material_key(id)
+    {
+        files.and(col("material").eq(lit(i64::from(key))))
+    } else {
+        files
+    };
     files
         .and(col("piece_count").gt_eq(lit(lo as i32)))
         .and(col("piece_count").lt_eq(lit(hi as i32)))
+}
+
+// The Syzygy label gives QRBN counts, independently of color and pawns.
+fn material_key(id: EvaluatorId) -> Option<u32> {
+    fn side(label: &str) -> Option<u32> {
+        let mut key = 0;
+        for piece in label.strip_prefix('K')?.bytes() {
+            key += match piece {
+                b'Q' => 0x1000,
+                b'R' => 0x100,
+                b'B' => 0x10,
+                b'N' => 1,
+                b'P' => 0,
+                _ => return None,
+            };
+        }
+        Some(key)
+    }
+    let (left, right) = id.name().rsplit('/').next()?.split_once('v')?;
+    let (a, b) = (side(left)?, side(right)?);
+    Some(super::material_key(a, b))
 }
 
 #[cfg(test)]
@@ -173,9 +203,18 @@ mod tests {
     }
 
     #[test]
+    fn material_keys_ignore_pawns_and_side_order() {
+        assert_eq!(material_key(Queenless(KRNPPvKRBP)), Some(0x0110_0101));
+        assert_eq!(material_key(Queenless(KRBPPvKRNP)), Some(0x0110_0101));
+        assert_eq!(material_key(EvaluatorId::KRvKN), Some(0x0100_0001));
+        assert_eq!(material_key(General(OpeningEqualPawns)), None);
+    }
+
+    #[test]
     fn exact_endgames_select_their_material_partition_and_piece_count() {
-        let rows = df!("family"=>["rvr","rvr","qvq","qvq","other09-10","bvb"],
-                       "piece_count"=>[7,8,5,7,10,10])
+        let rows = df!("family"=>["rvr","rvr","qvq","qvq","other09-10","bvb","other09-10"],
+                       "material"=>[0i64,0,0,0,0x0110_0110,0,0x0110_0101],
+                       "piece_count"=>[7,8,5,7,10,10,10])
         .unwrap();
         for id in [Queenless(KRPPvKRP), General(KQPvKQ), Queenless(KRBPPvKRBPP)] {
             let selected = rows.clone().lazy().filter(candidate(id)).collect().unwrap();

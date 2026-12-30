@@ -62,9 +62,12 @@ impl Position {
                 | ((b.bishops & color).count_ones() << 4)
                 | (b.knights & color).count_ones()
         };
-        let (x, y) = (side(b.white), side(b.black));
-        x.max(y) << 16 | x.min(y)
+        material_key(side(b.white), side(b.black))
     }
+}
+
+fn material_key(x: u32, y: u32) -> u32 {
+    x.max(y) << 16 | x.min(y)
 }
 
 #[derive(Default)]
@@ -75,6 +78,10 @@ pub struct Mae {
 }
 
 impl Mae {
+    pub fn count(&self) -> usize {
+        self.count
+    }
+
     pub fn mean_cp(&self) -> Option<f64> {
         (self.count > 0).then(|| self.before as f64 / self.count as f64)
     }

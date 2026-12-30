@@ -1,9 +1,10 @@
 //! Lazy scans over the Hive partitions produced by chess-convert.
 use super::{Position, Split, Targets};
 use anyhow::{Context, Result, ensure};
-use chess_eval::{EvalBoard, Sample};
+use chess_eval::{EvalBoard, EvaluatorId, Sample};
 use polars::prelude::*;
 use serde::Deserialize;
+use std::{collections::HashMap, sync::LazyLock};
 use std::{
     fs,
     path::{Path, PathBuf},
@@ -48,48 +49,91 @@ impl Config {
         Ok(config)
     }
 
-    pub fn for_each_sample(
+    /// Stream positions with an evaluator index and a sequence-level validation flag.
+    pub fn for_each_batch(
         &self,
         targets: &Targets,
-        mut visit: impl FnMut(chess_eval::EvaluatorId, Split, Sample),
+        mut visit: impl FnMut(DataFrame) -> Result<()>,
     ) -> Result<()> {
         let mut predicate = targets.predicate();
+        let validation = (col("sequence_id") % lit(Split::EVERY as i64)).eq(lit(0i64));
         if self.dataset.validation_only {
-            predicate =
-                predicate.and((col("sequence_id") % lit(Split::EVERY as i64)).eq(lit(0i64)));
+            predicate = predicate.and(validation.clone());
         }
-        read_range(
+        let routes: HashMap<_, _> = EVALUATORS
+            .iter()
+            .enumerate()
+            .filter(|(_, id)| targets.matches(**id))
+            .map(|(i, &id)| (id, i as u32))
+            .collect();
+        let query = scan(
             &self.dataset.parquet,
             self.dataset.offset,
             self.dataset.sequences,
             predicate,
-            |sequence, position| {
-                let id = position.board.evaluator_id();
-                if targets.matches(id) {
-                    visit(id, Split::for_sequence(sequence), position.sample());
-                }
-            },
-        )
+        )?
+        .with_column(validation.alias("validation"));
+        batches(query, |mut data| {
+            let ids: UInt32Chunked = positions(&data)?
+                .map(|p| routes.get(&p.board.evaluator_id()).copied())
+                .collect();
+            data.drop_in_place("sequence_id")?;
+            data.with_column(ids.with_name("evaluator".into()).into_column())?;
+            if data.column("evaluator")?.null_count() != 0 {
+                data = data.filter(&data.column("evaluator")?.is_not_null())?;
+            }
+            if data.height() > 0 {
+                visit(data)?;
+            }
+            Ok(())
+        })
+    }
+
+    pub fn for_each_sample(
+        &self,
+        targets: &Targets,
+        mut visit: impl FnMut(EvaluatorId, Split, Sample),
+    ) -> Result<()> {
+        self.for_each_batch(targets, |frame| {
+            let ids = frame.column("evaluator")?.u32()?.no_null_iter();
+            let validation = frame.column("validation")?.bool()?.no_null_iter();
+            for ((id, valid), p) in ids.zip(validation).zip(positions(&frame)?) {
+                let split = if valid {
+                    Split::Validation
+                } else {
+                    Split::Training
+                };
+                visit(EVALUATORS[id as usize], split, p.sample());
+            }
+            Ok(())
+        })
     }
 }
+
+// Only used inside a process. The registry order can change between builds.
+pub static EVALUATORS: LazyLock<Vec<EvaluatorId>> = LazyLock::new(|| {
+    EvaluatorId::trainable()
+        .chain(EvaluatorId::FIXED.iter().copied())
+        .collect()
+});
 
 /// Scan the first complete sequences and push the candidate predicate into Polars.
 pub fn read(
     root: &Path,
     sequences: usize,
     predicate: Expr,
-    visit: impl FnMut(usize, Position),
-) -> Result<()> {
-    read_range(root, 0, sequences, predicate, visit)
-}
-
-fn read_range(
-    root: &Path,
-    skip: usize,
-    sequences: usize,
-    predicate: Expr,
     mut visit: impl FnMut(usize, Position),
 ) -> Result<()> {
+    batches(scan(root, 0, sequences, predicate)?, |frame| {
+        let ids = frame.column("sequence_id")?.i64()?.no_null_iter();
+        for (id, p) in ids.zip(positions(&frame)?) {
+            visit(id as usize, p);
+        }
+        Ok(())
+    })
+}
+
+fn scan(root: &Path, skip: usize, sequences: usize, predicate: Expr) -> Result<LazyFrame> {
     let last = skip
         .checked_add(sequences)
         .filter(|&n| n <= i64::MAX as usize)
@@ -155,8 +199,18 @@ fn read_range(
             ]
             .map(col),
         );
+    Ok(query)
+}
+
+fn batches(query: LazyFrame, mut visit: impl FnMut(DataFrame) -> Result<()>) -> Result<()> {
     for batch in query.collect_batches(Engine::Streaming, true, None, false)? {
-        visit_batch(batch?, &mut visit)?;
+        let mut frame = batch?;
+        frame.rechunk_mut();
+        ensure!(
+            frame.columns().iter().all(|c| c.null_count() == 0),
+            "null position data"
+        );
+        visit(frame)?;
     }
     Ok(())
 }
@@ -179,9 +233,8 @@ fn schema() -> Schema {
     ])
 }
 
-fn visit_batch(mut data: DataFrame, visit: &mut impl FnMut(usize, Position)) -> Result<()> {
-    data.rechunk_mut();
-    let ids = data.column("sequence_id")?.i64()?.cont_slice()?;
+/// Borrow the columns of a single contiguous position batch.
+pub fn positions(data: &DataFrame) -> Result<impl ExactSizeIterator<Item = Position> + Clone + '_> {
     let scores = data.column("score")?.i16()?.cont_slice()?;
     let turns = data.column("white_to_move")?.bool()?;
     let bits = |name| data.column(name)?.u64()?.cont_slice();
@@ -192,8 +245,8 @@ fn visit_batch(mut data: DataFrame, visit: &mut impl FnMut(usize, Position)) -> 
     let rooks = bits("rooks")?;
     let queens = bits("queens")?;
     let kings = bits("kings")?;
-    for (i, white_to_move) in turns.iter().enumerate() {
-        let white_to_move = white_to_move.context("null side to move")?;
+    Ok((0..data.height()).map(move |i| {
+        let white_to_move = turns.get(i).unwrap();
         let occupied = pawns[i] | knights[i] | bishops[i] | rooks[i] | queens[i] | kings[i];
         let board = EvalBoard {
             white: white[i],
@@ -205,14 +258,10 @@ fn visit_batch(mut data: DataFrame, visit: &mut impl FnMut(usize, Position)) -> 
             queens: queens[i],
             kings: kings[i],
         };
-        visit(
-            ids[i] as usize,
-            Position {
-                board,
-                score: scores[i],
-                white_to_move,
-            },
-        );
-    }
-    Ok(())
+        Position {
+            board,
+            score: scores[i],
+            white_to_move,
+        }
+    }))
 }

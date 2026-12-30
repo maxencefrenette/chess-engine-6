@@ -105,7 +105,7 @@ impl Evaluator for Activity {
     #[cfg(feature = "training")]
     fn train(
         &mut self,
-        samples: &[crate::Sample],
+        samples: &dyn crate::Samples,
         limit: i32,
         config: &crate::TrainingConfig,
     ) -> anyhow::Result<crate::TrainingLoss> {

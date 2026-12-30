@@ -1,5 +1,6 @@
 use crate::{EvalBoard, Evaluator};
 
+#[derive(Clone, Copy)]
 pub struct Sample {
     pub board: EvalBoard,
     pub white_to_move: bool,
@@ -47,9 +48,27 @@ pub(super) fn to_cp(score: i32, units_per_pawn: f64) -> i32 {
     (100.0 * f64::from(score) / units_per_pawn).round() as i32
 }
 
-pub fn total_error(evaluator: &(impl Evaluator + ?Sized), samples: &[Sample], limit: i32) -> u64 {
+/// Replay a partition for fitting and scoring without copying it into a Vec.
+#[cfg(feature = "training")]
+pub trait Samples {
+    fn rows(&self) -> Box<dyn ExactSizeIterator<Item = Sample> + '_>;
+}
+
+#[cfg(feature = "training")]
+impl<T: AsRef<[Sample]>> Samples for T {
+    fn rows(&self) -> Box<dyn ExactSizeIterator<Item = Sample> + '_> {
+        Box::new(self.as_ref().iter().copied())
+    }
+}
+
+#[cfg(feature = "training")]
+pub fn total_error(
+    evaluator: &(impl Evaluator + ?Sized),
+    samples: &dyn Samples,
+    limit: i32,
+) -> u64 {
     samples
-        .iter()
+        .rows()
         .map(|s| s.residual(evaluator, limit).unsigned_abs())
         .sum()
 }

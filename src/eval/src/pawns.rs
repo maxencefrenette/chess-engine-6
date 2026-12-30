@@ -223,13 +223,13 @@ impl Evaluator for Pawns {
     #[cfg(feature = "training")]
     fn train(
         &mut self,
-        samples: &[crate::Sample],
+        samples: &dyn crate::Samples,
         limit: i32,
         config: &crate::TrainingConfig,
     ) -> anyhow::Result<crate::TrainingLoss> {
         let before = crate::total_error(self, samples, limit);
         let rows: Vec<_> = samples
-            .iter()
+            .rows()
             .map(|s| {
                 (
                     features(&s.board, s.white_to_move),

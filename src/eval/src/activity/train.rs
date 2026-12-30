@@ -3,23 +3,19 @@
 mod frame;
 
 use super::*;
-use crate::{Sample, TrainingLoss, total_error};
+#[cfg(test)]
+use crate::Sample;
+use crate::{TrainingLoss, total_error};
 use anyhow::Result;
 use bytemuck::{Pod, Zeroable};
 
 impl Activity {
     pub(super) fn fit(
         &mut self,
-        samples: &[Sample],
+        samples: &dyn crate::Samples,
         limit: i32,
         config: &crate::training::ActivityConfig,
     ) -> Result<TrainingLoss> {
-        if samples.is_empty() {
-            return Ok(TrainingLoss {
-                before: 0,
-                after: 0,
-            });
-        }
         let (data, before) = frame::prepare(self, samples, limit)?;
         if before == 0 {
             return Ok(TrainingLoss {

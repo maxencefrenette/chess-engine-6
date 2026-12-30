@@ -26,7 +26,9 @@ pub use training::TrainingConfig;
 
 pub use bitboard::EvalBoard;
 #[cfg(feature = "scoring")]
-pub use sample::{Sample, total_error};
+pub use sample::Sample;
+#[cfg(feature = "training")]
+pub use sample::{Samples, total_error};
 
 use activity::Activity;
 pub use registry::{EvaluatorId, GeneralId, MaterialFamily, PawnId, QueenlessId};
@@ -61,7 +63,7 @@ pub trait Evaluator: Send + Sync {
     #[cfg(feature = "training")]
     fn train(
         &mut self,
-        samples: &[Sample],
+        samples: &dyn crate::Samples,
         limit: i32,
         _config: &TrainingConfig,
     ) -> anyhow::Result<TrainingLoss> {

@@ -5,7 +5,7 @@ edition.workspace = true
 publish = false
 
 [dependencies]
-polars = { optional = true, version = "0.55.2", default-features = false, features = ["lazy", "parquet", "dtype-i16", "async"] }
+polars = { optional = true, version = "0.55.2", default-features = false, features = ["lazy", "parquet", "dtype-i16", "async", "partition_by"] }
 anyhow = "1"
 chess-eval = { path = "../eval", features = ["scoring"] }
 serde = { version = "1", features = ["derive"] }

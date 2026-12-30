@@ -5,6 +5,7 @@ edition.workspace = true
 publish = false
 
 [dependencies]
+polars = { version = "0.55.2", default-features = false }
 clap = { version = "4", features = ["derive"] }
 anyhow = "1"
 rayon = "1"

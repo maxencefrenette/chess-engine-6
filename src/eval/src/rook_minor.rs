@@ -89,12 +89,12 @@ impl Evaluator for RookMinor {
     #[cfg(feature = "training")]
     fn train(
         &mut self,
-        samples: &[crate::Sample],
+        samples: &dyn crate::Samples,
         limit: i32,
         config: &crate::TrainingConfig,
     ) -> anyhow::Result<crate::TrainingLoss> {
         let mut cells = vec![Vec::new(); SIZE];
-        for s in samples {
+        for s in samples.rows() {
             let (i, sign) = cell(&s.board, s.white_to_move);
             let target = sign * s.search_cp.clamp(-limit, limit);
             cells[i].push((f64::from(target) * s.units_per_pawn / 100.).round() as i16);

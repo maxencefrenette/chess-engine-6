@@ -417,6 +417,7 @@ dependencies = [
  "chess-eval",
  "chrono",
  "clap",
+ "polars",
  "serde",
  "tempfile",
  "toml",
@@ -493,6 +494,7 @@ dependencies = [
  "chess-dataset",
  "chess-eval",
  "clap",
+ "polars",
  "rayon",
 ]
 

@@ -45,10 +45,15 @@ and uses replay for overall latency. Breakdown rows still time validation positi
 Use `--trace --save-baseline` to replace the single local baseline with a trace run.
 Comparisons require the same trace and validation window.
 
-Targeted runs read candidate partitions once and use the engine's router to
-select matching rows. For example, both bishop-versus-bishop evaluators use
-the same partition. Metrics cover the combined selection. Only the selected
-trainable evaluators can save weights.
+Polars filters by family, piece count and sequence range. For exact material
+classes in mixed partitions, it also filters on the non-pawn material key
+to skip unrelated row groups. The Rust router then checks each candidate,
+including pawn distribution and bishop colors.
+
+Training partitions each batch by evaluator and split, preserving source
+order within each group. Benchmarking aggregates errors batch by batch.
+With `--breakdown`, it also groups validation errors by evaluator. Metrics
+cover the combined selection. Only selected trainable evaluators can save weights.
 
 For another dataset, give it a separate output directory.
 

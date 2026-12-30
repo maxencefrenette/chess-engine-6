@@ -5,10 +5,13 @@ use polars_core::prelude::*;
 
 pub(super) fn prepare(
     model: &Activity,
-    samples: &[Sample],
+    samples: &dyn crate::Samples,
     limit: i32,
 ) -> Result<(DataFrame, u64)> {
+    let samples = samples.rows();
     let n = samples.len();
+    let mut target = Vec::with_capacity(n);
+    let mut scale = Vec::with_capacity(n);
     let mut ids = ListPrimitiveChunkedBuilder::<UInt32Type>::new(
         "indices".into(),
         n,
@@ -21,6 +24,8 @@ pub(super) fn prepare(
     for s in samples {
         let x = Features::extract(&s.board, s.white_to_move, model.profile);
         before += s.residual_from_score(model.score(&x), limit).unsigned_abs();
+        target.push(s.search_cp.clamp(-limit, limit) as f32);
+        scale.push(UNITS * 100.0 / s.units_per_pawn as f32);
         mid.push(x.sides[0].as_slice().len() as u32);
         base.push(x.material as f32 + x.capture as f32 * CAPTURE);
         ids.append_values_iter(
@@ -33,8 +38,8 @@ pub(super) fn prepare(
     let mut frame = df!(
         "split" => mid,
         "base" => base,
-        "target" => samples.iter().map(|s| s.search_cp.clamp(-limit, limit) as f32).collect::<Vec<_>>(),
-        "scale" => samples.iter().map(|s| UNITS * 100.0 / s.units_per_pawn as f32).collect::<Vec<_>>(),
+        "target" => target,
+        "scale" => scale,
     )?;
     frame.with_column(ids.finish().into_column())?;
     Ok((frame, before))
