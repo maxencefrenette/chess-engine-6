@@ -282,14 +282,9 @@ impl EvalState {
 #[cfg(feature = "training")]
 pub(super) fn init() -> EvalState {
     let mut state = EvalState::for_training();
+    let weights = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../../weights");
     for (id, evaluator) in state.instances() {
-        evaluator
-            .load(
-                &std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
-                    .join("../..")
-                    .join(id.weight_path()),
-            )
-            .unwrap();
+        evaluator.load(&id.weight_path(&weights)).unwrap();
     }
     state
 }

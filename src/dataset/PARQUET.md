@@ -14,9 +14,18 @@ arguments they use all positions. Use `--list` to see the available names. The e
 mise run benchmark -- --list
 mise run benchmark middlegame
 mise run benchmark endgame/bvb-same endgame/bvb-opposite
-mise run train endgame/bvn
-mise run train endgame/09-10-gap0-1
+mise run train -- --weights results/run-1 endgame/bvn
+mise run benchmark -- --weights results/run-1 endgame/bvn
+mise run train -- --from results/run-1 --weights results/run-2 endgame/bvn
 ```
+
+Training reads starting weights from `weights/` and initializes missing models.
+An explicit `--from DIR` requires all selected input files. Training writes to
+`--weights DIR` (default `weights/`) and refuses to replace any existing file.
+It saves unchanged models too, so you can benchmark the same selection from
+the output directory. Benchmarking defaults to `weights/` and requires all
+selected files in the chosen directory. Stockfish release builds always embed
+the repository's `weights/` files.
 
 Targeted runs read candidate partitions once and use the engine's router to
 select matching rows. For example, both bishop-versus-bishop evaluators use

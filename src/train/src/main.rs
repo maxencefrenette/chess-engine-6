@@ -1,8 +1,8 @@
-use anyhow::{Context, Result};
-use chess_dataset::{Config, Mae, Split, Targets, Task};
+use anyhow::{Context, Result, ensure};
+use chess_dataset::{Config, Mae, Split, Targets, Task, directory_arg};
 use chess_eval::{EvalState, Evaluator, EvaluatorId, Sample, TrainingLoss, total_error};
 use rayon::prelude::*;
-use std::collections::HashMap;
+use std::{collections::HashMap, path::Path};
 
 #[derive(Default)]
 struct Samples {
@@ -17,11 +17,10 @@ struct Fit {
 }
 
 impl Samples {
-    fn fit(&self, id: EvaluatorId, model: &mut dyn Evaluator, limit: i32) -> Result<Fit> {
-        let path = id.weight_path();
+    fn fit(&self, path: &Path, model: &mut dyn Evaluator, limit: i32) -> Result<Fit> {
         let initialize = !path.try_exists()?;
         if !initialize {
-            model.load(&path)?;
+            model.load(path)?;
         }
         let before = total_error(model, &self.validation, limit);
         let training = if self.training.is_empty() {
@@ -46,9 +45,27 @@ impl Samples {
 }
 
 fn main() -> Result<()> {
-    let Some(targets) = Targets::from_args(Task::Train, std::env::args().skip(1))? else {
+    let mut args: Vec<_> = std::env::args().skip(1).collect();
+    let output = directory_arg(&mut args, "--weights")?.unwrap_or_else(|| "weights".into());
+    let source = directory_arg(&mut args, "--from")?;
+    let Some(targets) = Targets::from_args(Task::Train, args.into_iter())? else {
         return Ok(());
     };
+    // Check the entire selection before scanning Parquet. The final save also
+    // refuses existing files in case two runs race for the same destination.
+    for id in EvaluatorId::trainable().filter(|&id| targets.matches(id)) {
+        let path = id.weight_path(&output);
+        ensure!(
+            !path.try_exists()? && !path.is_symlink(),
+            "refusing to overwrite {}. Use --weights <new-directory>",
+            path.display()
+        );
+        if let Some(dir) = &source {
+            let input = id.weight_path(dir);
+            ensure!(input.is_file(), "missing input weights {}", input.display());
+        }
+    }
+    let source = source.as_deref().unwrap_or(Path::new("weights"));
     let config = Config::load()?;
     let limit = config.mae.limit_cp;
     let mut state = EvalState::for_training();
@@ -77,7 +94,7 @@ fn main() -> Result<()> {
         .collect();
     let results: Vec<_> = jobs
         .par_iter_mut()
-        .map(|(id, model, samples)| samples.fit(*id, *model, limit))
+        .map(|(id, model, samples)| samples.fit(&id.weight_path(source), *model, limit))
         .collect::<Result<_>>()?;
     for ((id, evaluator, samples), fit) in jobs.into_iter().zip(results) {
         validation.add(
@@ -93,12 +110,10 @@ fn main() -> Result<()> {
         let initialize = fit.initialize;
         let loss = fit.training;
         training.add(n, loss.before, Some(loss.after));
-        if initialize || loss.after < loss.before {
-            let path = id.weight_path();
-            evaluator
-                .save(&path)
-                .with_context(|| format!("saving {}", path.display()))?;
-        }
+        let path = id.weight_path(&output);
+        evaluator
+            .save(&path)
+            .with_context(|| format!("saving {}", path.display()))?;
         println!(
             "{name} ({n} positions): {:.3} -> {:.3} cp  {}",
             loss.before as f64 / n as f64,
@@ -108,7 +123,7 @@ fn main() -> Result<()> {
             } else if loss.after < loss.before {
                 "saved"
             } else {
-                "unchanged"
+                "saved unchanged"
             }
         );
     }

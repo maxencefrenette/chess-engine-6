@@ -9,8 +9,8 @@ use std::{
 use tempfile::NamedTempFile;
 
 impl EvaluatorId {
-    pub fn weight_path(self) -> PathBuf {
-        Path::new("weights").join(format!("{}.bin", self.name()))
+    pub fn weight_path(self, directory: &Path) -> PathBuf {
+        directory.join(format!("{}.bin", self.name()))
     }
 }
 
@@ -39,7 +39,7 @@ pub(super) fn save(bytes: &[u8], path: &Path) -> Result<()> {
     fs::create_dir_all(dir)?;
     let mut temp = NamedTempFile::new_in(dir)?;
     temp.write_all(bytes)?;
-    temp.persist(path)?;
+    temp.persist_noclobber(path)?;
     Ok(())
 }
 
@@ -54,7 +54,7 @@ mod tests {
     };
 
     #[test]
-    fn initializes_nested_paths_and_replaces_files_without_leaving_temps() {
+    fn creates_nested_paths_and_refuses_replacements_without_leaving_temps() {
         let dir = tempfile::tempdir().unwrap();
         let path = dir.path().join("endgame/model.bin");
         let first = Activity::new(Profile::Attack);
@@ -62,9 +62,23 @@ mod tests {
         assert_eq!(fs::read(&path).unwrap(), first.encode());
 
         let next = Pawns::default();
-        next.save(&path).unwrap();
-        assert_eq!(fs::read(&path).unwrap(), next.encode());
+        assert!(next.save(&path).is_err());
+        assert_eq!(fs::read(&path).unwrap(), first.encode());
         assert_eq!(fs::read_dir(path.parent().unwrap()).unwrap().count(), 1);
+    }
+
+    #[test]
+    fn concurrent_saves_publish_only_one_complete_file() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("model.bin");
+        let results = std::thread::scope(|scope| {
+            let a = scope.spawn(|| save(b"first", &path));
+            let b = scope.spawn(|| save(b"second", &path));
+            (a.join().unwrap().is_ok(), b.join().unwrap().is_ok())
+        });
+        assert_ne!(results.0, results.1);
+        let winner: &[u8] = if results.0 { b"first" } else { b"second" };
+        assert_eq!(fs::read(path).unwrap(), winner);
     }
 
     #[test]

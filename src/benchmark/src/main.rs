@@ -1,7 +1,7 @@
 use anyhow::{Result, ensure};
 use chess_calibration::Calibration;
-use chess_dataset::{Config, Mae, Split, Targets, Task};
-use chess_eval::{EvalBoard, EvalState, EvaluatorId, chess_evaluate, chess_init};
+use chess_dataset::{Config, Mae, Split, Targets, Task, directory_arg};
+use chess_eval::{EvalBoard, EvalState, EvaluatorId, chess_evaluate};
 use serde::{Deserialize, Serialize};
 use std::{collections::HashMap, fs, hint::black_box, path::PathBuf, time::Instant};
 
@@ -89,6 +89,7 @@ fn report_breakdown(state: &EvalState, groups: HashMap<EvaluatorId, Group>, tota
 
 fn main() -> Result<()> {
     let mut args: Vec<_> = std::env::args().skip(1).collect();
+    let weights = directory_arg(&mut args, "--weights")?.unwrap_or_else(|| "weights".into());
     let breakdown = args.iter().any(|a| a == "--breakdown");
     args.retain(|a| a != "--breakdown");
     let full = args.is_empty();
@@ -105,7 +106,12 @@ fn main() -> Result<()> {
 
     let config = Config::load()?;
     let limit = config.mae.limit_cp;
-    let state = chess_init();
+    let mut state = EvalState::for_training();
+    for (id, model) in state.instances() {
+        if targets.matches(id) {
+            model.load(&id.weight_path(&weights))?;
+        }
+    }
     let mut training = Mae::default();
     let mut validation = Mae::default();
     let mut positions = Vec::new();
@@ -140,14 +146,14 @@ fn main() -> Result<()> {
         limit_cp: limit,
         validation_positions: positions.len(),
         mae_cp,
-        eval_ns: latency(state, &positions),
+        eval_ns: latency(&state, &positions),
     };
     println!(
         "Evaluation latency: {:.1} ns/eval (validation, median of 5 passes)",
         current.eval_ns
     );
     if breakdown {
-        report_breakdown(state, groups, positions.len());
+        report_breakdown(&state, groups, positions.len());
     }
     if save {
         fs::create_dir_all("results/benchmark")?;
