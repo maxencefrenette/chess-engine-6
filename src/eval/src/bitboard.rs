@@ -1,3 +1,15 @@
+use shakmaty::Square;
+
+pub(super) fn square(piece: u64) -> Square {
+    Square::new(piece.trailing_zeros())
+}
+
+pub(super) fn edge_distance(king: Square) -> u32 {
+    let file = king.file().to_u32();
+    let rank = king.rank().to_u32();
+    file.min(7 - file).min(rank.min(7 - rank))
+}
+
 /// Stockfish bitboards, with bit 0 at a1. Field order matches the C++ adapter.
 #[repr(C)]
 #[derive(Clone, Copy, bytemuck::Pod, bytemuck::Zeroable)]

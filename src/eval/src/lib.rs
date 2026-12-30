@@ -22,6 +22,7 @@ mod rook_minor;
 #[cfg(feature = "scoring")]
 mod sample;
 mod see;
+mod single_pawn;
 #[cfg(feature = "training")]
 mod training;
 mod trees;
@@ -37,7 +38,7 @@ pub use sample::{Sample, wdl_cross_entropy, win_rate_params};
 pub use sample::{boards, samples};
 
 use activity::Activity;
-pub use registry::{EvaluatorId, GeneralId, MaterialFamily, PawnId, QueenlessId};
+pub use registry::{EvaluatorId, GeneralId, MaterialFamily, PawnId, QueenlessId, SinglePawnId};
 use std::sync::LazyLock;
 
 /// Opaque to C++. Rust owns the evaluator instances for the process lifetime.
@@ -48,6 +49,7 @@ pub struct EvalState {
     rvb: rook_minor::RookMinor,
     rvn: rook_minor::RookMinor,
     pawns: Box<[pawns::Pawns]>,
+    single_pawn: Box<[single_pawn::SinglePawn]>,
 }
 
 #[unsafe(no_mangle)]
@@ -106,11 +108,17 @@ impl EvalState {
             EvaluatorId::General(id) => &self.general[id as usize],
             EvaluatorId::KRvKB => &self.rvb,
             EvaluatorId::KRvKN => &self.rvn,
+            EvaluatorId::SinglePawn(id) => &self.single_pawn[id as usize],
             EvaluatorId::Pawns(id) => &self.pawns[id as usize],
             EvaluatorId::KRvK => &endgame::LoneMajor::<false>,
             EvaluatorId::KQvK => &endgame::LoneMajor::<true>,
-            EvaluatorId::KRvKR => &endgame::RookDuel,
-            EvaluatorId::MinorDuel => &endgame::MinorDuel,
+            EvaluatorId::KRvKR => &endgame::MajorDuel::<false>,
+            EvaluatorId::KQvKQ => &endgame::MajorDuel::<true>,
+            EvaluatorId::KRBvKR => &endgame::RookPlusMinor::<true>,
+            EvaluatorId::KRNvKR => &endgame::RookPlusMinor::<false>,
+            EvaluatorId::MinorDuel
+            | EvaluatorId::QuietOppositeBishops
+            | EvaluatorId::RookFortress => &endgame::LikelyDraw,
             EvaluatorId::KBPvKB => &endgame::OppositeBishopsPawn,
             EvaluatorId::Draw => &draw::Draw,
             EvaluatorId::KPvK => &*kpk::KPK,

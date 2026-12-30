@@ -25,6 +25,7 @@ const INITIAL_BASE: [f32; 2] = [1.0, 0.75];
 struct Row([i16; WIDTH]);
 
 #[derive(Clone)]
+#[repr(align(128))]
 pub(super) struct Activity {
     profile: Profile,
     #[cfg(any(test, feature = "runtime-weights", target_endian = "big"))]

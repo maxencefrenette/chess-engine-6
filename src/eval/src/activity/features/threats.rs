@@ -7,15 +7,26 @@ impl Side {
         let occupied = self.own | them.own;
         let diagonal = (board.bishops | board.queens) & them.own;
         let straight = (board.rooks | board.queens) & them.own;
-        let behind = (attacks::bishop_attacks(self.king, Bitboard(occupied & !self.diagonal)).0
-            & diagonal
-            & !self.diagonal)
-            | (attacks::rook_attacks(self.king, Bitboard(occupied & !self.straight)).0
-                & straight
-                & !self.straight);
+        static RAYS: [(u64, u64); 64] = {
+            let mut t = [(0, 0); 64];
+            let mut i = 0;
+            while i < 64 {
+                let k = Square::ALL[i];
+                t[i] = (
+                    attacks::bishop_attacks(k, Bitboard::EMPTY).0,
+                    attacks::rook_attacks(k, Bitboard::EMPTY).0,
+                );
+                i += 1;
+            }
+            t
+        };
+        let (diags, ranks) = RAYS[self.king as usize];
         let mut mask = 0;
-        for slider in Bitboard(behind) {
-            mask |= attacks::between(self.king, slider).0 & occupied;
+        for slider in Bitboard((diagonal & diags) | (straight & ranks)) {
+            let between = attacks::between(self.king, slider).0 & occupied;
+            if between.is_power_of_two() {
+                mask |= between;
+            }
         }
         mask
     }
@@ -32,6 +43,7 @@ impl Side {
     }
 
     // Store the cheapest attacker and the defenders of each threatened piece.
+    #[inline(always)]
     fn attacked(&self, board: &EvalBoard, them: &Side, pinned: u64, rows: &mut Indices) {
         let low = board.pawns | board.knights | board.rooks;
         let minor = board.bishops | board.knights;

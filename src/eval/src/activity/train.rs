@@ -121,6 +121,25 @@ impl Network {
             .fill_with(|| rng.uniform(1. / (HIDDEN as f32).sqrt()));
     }
 
+    fn active_rows(&mut self, indices: &[u16], minimum: usize) -> Vec<usize> {
+        let mut counts = vec![0usize; self.table.len()];
+        for &id in indices {
+            counts[id as usize] += 1;
+        }
+        // A specialized model can inherit thousands of rows from its parent
+        // that never occur here. Zero rows compress away. Preserve strong
+        // weights for rare patterns that a warm-start sample may have missed.
+        let mut active = Vec::new();
+        for (i, (row, count)) in self.table.iter_mut().zip(counts).enumerate() {
+            if count >= minimum {
+                active.push(i);
+            } else if count == 0 && row.iter().all(|w| w.abs() <= 0.125) {
+                row.fill(0.);
+            }
+        }
+        active
+    }
+
     fn accumulate(&self, row: &frame::Row<'_>, limit: f32, grad: &mut Network) {
         let mut sums = [[0.0; WIDTH]; 2];
         for (sum, ids) in sums.iter_mut().zip(row.sides) {
@@ -169,12 +188,16 @@ impl Network {
         }
         for (side, terms) in inputs.iter_mut().enumerate() {
             for (i, term) in terms.iter_mut().enumerate() {
+                // A clipped zero contributes neither weights nor input gradients.
+                if *term == 0.0 {
+                    continue;
+                }
                 let mut partial = [0.0; 8];
                 for (j, &dh) in hidden.iter().enumerate() {
                     partial[j % 8] += h.hidden[side][i][j] * dh;
                     g.hidden[side][i][j] += *term * dh;
                 }
-                *term = if *term > 0.0 && *term < 1.0 {
+                *term = if *term < 1.0 {
                     partial.iter().sum()
                 } else {
                     0.0
@@ -207,15 +230,7 @@ struct Adam {
 }
 
 impl Adam {
-    fn new(rows: usize, indices: &[u16], warm: Option<&crate::training::ActivityConfig>) -> Self {
-        // Keep rarely observed features at the checkpoint value. Active rows
-        // retain momentum even in batches with no matching features.
-        let threshold = warm.map_or(1, |c| c.warm_min_occurrences);
-        let mut counts = vec![0usize; rows];
-        for &id in indices {
-            counts[id as usize] += 1;
-        }
-        let active: Vec<_> = (0..rows).filter(|&i| counts[i] >= threshold).collect();
+    fn new(active: Vec<usize>, warm: Option<&crate::training::ActivityConfig>) -> Self {
         Self {
             first: Network::zero(active.len()),
             second: Network::zero(active.len()),
@@ -294,18 +309,22 @@ mod tests {
     use super::*;
 
     #[test]
-    fn warm_start_freezes_rare_features_only() {
-        let mut config = crate::TrainingConfig::test().activity;
-        config.warm_min_occurrences = 2;
+    fn prune_only_unseen_rows_with_small_weights() {
+        let mut net = Network::zero(4);
+        net.table.fill([0.1; WIDTH]);
+        net.table[3][0] = -0.5;
         let indices = [1, 2, 1];
-        assert_eq!(Adam::new(3, &indices, Some(&config)).active, [1]);
-        assert_eq!(Adam::new(3, &indices, None).active, [1, 2]);
+        assert_eq!(net.active_rows(&indices, 2), [1]);
+        assert_eq!(net.table[0], [0.; WIDTH]);
+        assert_eq!(net.table[2], [0.1; WIDTH]);
+        assert_eq!(net.table[3][0], -0.5);
+        assert_eq!(net.active_rows(&indices, 1), [1, 2]);
     }
 
     #[test]
     fn sparse_adam_matches_dense_updates_across_batches() {
-        let mut sparse = Adam::new(5, &[4, 1, 4], None);
-        let mut dense = Adam::new(5, &[0, 1, 2, 3, 4], None);
+        let mut sparse = Adam::new(vec![1, 4], None);
+        let mut dense = Adam::new((0..5).collect(), None);
         let mut a = Network::zero(5);
         let mut b = Network::zero(5);
         let mut gradient = Network::zero(5);

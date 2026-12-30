@@ -3,7 +3,7 @@
 //! within a weight version, including features which can occur more than once.
 use crate::{
     EvalBoard,
-    bitboard::{orient, passed_pawns, pawn_attacks},
+    bitboard::{orient, passed_pawns, pawn_attacks, square},
     see::See,
 };
 use shakmaty::{Bitboard, Square, attacks};
@@ -120,10 +120,6 @@ fn forward(bits: u64, white: bool) -> u64 {
     if white { bits << 8 } else { bits >> 8 }
 }
 
-fn square(bits: u64) -> Square {
-    Square::new(bits.trailing_zeros())
-}
-
 // All piece features use the same rank and file reflections. The king
 // and endgame tables distinguish same-flank from opposite-flank kings.
 struct Squares<const ATTACK: bool> {
@@ -157,7 +153,14 @@ impl<const ATTACK: bool> Squares<ATTACK> {
     }
 
     #[inline(always)]
-    fn pawns(&self, board: &EvalBoard, white: bool, king: Square, pawns: u64, rows: &mut Indices) {
+    fn pawns(
+        &self,
+        board: &EvalBoard,
+        white: bool,
+        king: Square,
+        pawns: u64,
+        rows: &mut Indices,
+    ) -> u64 {
         let relative = orient(white);
         let ours = relative(pawns);
         let theirs = relative(board.pawns ^ pawns);
@@ -197,6 +200,7 @@ impl<const ATTACK: bool> Squares<ATTACK> {
             let shelter = (window >> 8 & 7) | (window >> 13 & 56) | (window >> 18 & 448);
             rows.push(SHELTER.row(file * 512 + shelter as usize));
         }
+        passed
     }
 }
 
@@ -204,6 +208,7 @@ struct Side {
     white: bool,
     own: u64,
     pawns: u64,
+    passers: u64,
     king: Square,
     moves: [u64; 6],
     all: u64,
@@ -239,7 +244,7 @@ impl Side {
         let mut material = pawns.count_ones() as i32;
 
         let squares = Squares::<ATTACK>::new(white, king, enemy);
-        squares.pawns(board, white, king, pawns, rows);
+        let passers = squares.pawns(board, white, king, pawns, rows);
         // Include defended pieces as well as captures. The first occupied
         // square on each ray is already in the piece's attack mask.
         let contacts = |rows: &mut Indices, role: usize, from: Square, moves: u64| {
@@ -298,6 +303,7 @@ impl Side {
             white,
             own,
             pawns,
+            passers,
             king,
             moves,
             all,

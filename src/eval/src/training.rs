@@ -7,7 +7,7 @@ use std::{fs, path::Path};
 #[serde(deny_unknown_fields)]
 pub struct TrainingConfig {
     pub(crate) activity: ActivityConfig,
-    pub(crate) pawns: PawnConfig,
+    pub(crate) trees: TreeConfig,
     pub(crate) rook_minor: RookMinorConfig,
 }
 
@@ -31,7 +31,7 @@ pub(crate) struct ActivityConfig {
 
 #[derive(Deserialize)]
 #[serde(deny_unknown_fields)]
-pub(crate) struct PawnConfig {
+pub(crate) struct TreeConfig {
     pub learning_rate: f64,
     pub split_sample: usize,
     pub split_regularization: u32,
@@ -80,14 +80,14 @@ impl TrainingConfig {
             f64::from(a.warm_rate),
             f64::from(a.warm_dense_multiplier),
             f64::from(a.warm_table_epsilon),
-            self.pawns.learning_rate,
+            self.trees.learning_rate,
         ] {
             ensure!(
                 rate.is_finite() && rate > 0.,
                 "optimizer parameters must be positive and finite"
             );
         }
-        let p = &self.pawns;
+        let p = &self.trees;
         ensure!(
             a.warm_min_occurrences > 0
                 && p.split_sample > 0

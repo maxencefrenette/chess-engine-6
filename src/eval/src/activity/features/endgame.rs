@@ -14,7 +14,7 @@ impl Side {
         let enemy = square(relative(them.own & board.kings));
         let pawns = relative(self.pawns);
         let foes = relative(them.pawns);
-        let passers = passed_pawns(pawns, foes);
+        let passers = self.passers;
         let attacked = relative(them.all);
         let defended = relative(self.all);
         let occupied = relative(self.own | them.own);

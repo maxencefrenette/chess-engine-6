@@ -100,7 +100,7 @@ fn routes_general_by_count_and_material() {
         ),
         (
             "r4rk1/pppppppp/8/8/8/8/PPPPPPPP/R4RK1",
-            Route(MidFlanksCloseOther),
+            Route(Mid21To24FlanksCloseOther4R),
         ),
         (
             "2kr1q1r/pppppppp/8/8/8/8/PPPPPPPP/R2Q1RK1",
@@ -209,7 +209,7 @@ fn distinguishes_material_within_a_piece_count_bucket() {
             Route(End9To12WideOddQueenDuel),
         ),
         (
-            "3qk3/pppp4/8/8/8/8/PP6/3QK3",
+            "3qk3/ppppp3/8/8/8/8/P7/3QK3",
             Route(End9To12WideEvenQueenDuel),
         ),
     ] {
@@ -275,11 +275,23 @@ fn material_names_route_to_their_own_evaluators() {
         let (b, bp) = ranks(black);
         let b = if id.name().starts_with("endgame/bvb-same/") {
             "K1B5".to_owned()
+        } else if id.name().starts_with("endgame/rbvrb-same/") {
+            "KR1B4".to_owned()
         } else {
             b
         };
         let top = format!("{b}/{bp}").to_ascii_lowercase();
-        let position = board(&format!("{top}/8/8/8/8/{wp}/{w}"));
+        // Put an advanced pawn on the other wing to avoid the quiet draw route.
+        let position = if id.name().starts_with("endgame/bvb-opposite/") && white == black {
+            let n = white.len() - 2;
+            let pawns = format!("{}{}", 8 - n, "p".repeat(n));
+            board(&format!(
+                "{}/8/8/8/8/{pawns}/{wp}/{w}",
+                b.to_ascii_lowercase()
+            ))
+        } else {
+            board(&format!("{top}/8/8/8/8/{wp}/{w}"))
+        };
         assert_eq!(position.evaluator_id(), id, "{label}");
         let reversed = EvalBoard {
             white: position.black,
@@ -298,7 +310,7 @@ fn exact_endgames_preserve_pawn_ownership_under_color_reversal() {
         ("4k2r/8/8/8/8/8/PPP5/4K2R", Queenless(KRPPPvKR)),
         ("4k2q/8/8/8/8/8/P7/4K2Q", Route(KQPvKQ)),
         ("4k2q/p7/8/8/8/8/PP6/4K2Q", Route(KQPPvKQP)),
-        ("4k2q/p7/8/8/8/8/P7/4K2Q", Route(Equal2P)),
+        ("4k2q/p7/8/8/8/8/P7/4K2Q", Route(KQPvKQP)),
         ("r2nk3/pp6/8/8/8/8/P7/R2BK3", Queenless(KRNPPvKRBP)),
         ("r2nk3/p7/8/8/8/8/PP6/R2BK3", Queenless(KRBPPvKRNP)),
         ("r2nk3/p7/8/8/8/8/PP6/R2NK3", Queenless(KRNPPvKRNP)),
@@ -458,7 +470,7 @@ fn requires_one_rook_each_and_at_least_one_pawn() {
         ),
         ("4k2r/8/8/8/8/8/8/R3K3", EvaluatorId::KRvKR),
         ("4k3/8/8/8/8/8/P7/R3K2R", Route(UnequalWideWithRook1P)),
-        ("4k2r/8/8/8/8/8/P7/RN2K3", Route(UnequalWideWithRook1P)),
+        ("4k2r/8/8/8/8/8/P7/RN2K3", Route(KRNPvKR)),
     ] {
         assert_eq!(board(fen).evaluator_id(), expected);
     }

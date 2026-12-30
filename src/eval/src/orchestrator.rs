@@ -4,7 +4,7 @@ use crate::{
     GeneralId::{self, *},
     PawnId,
     QueenlessId::{self, *},
-    draw,
+    SinglePawnId, draw,
 };
 
 impl EvalBoard {
@@ -28,7 +28,7 @@ impl EvalBoard {
     }
 
     fn pawnless(&self, count: u32) -> Option<EvaluatorId> {
-        if count > 4 || !self.standard_kings_and_pawns() {
+        if count > 5 || !self.standard_kings_and_pawns() {
             return None;
         }
         if count == 3 {
@@ -38,6 +38,19 @@ impl EvalBoard {
                 EvaluatorId::KQvK
             });
         }
+        if count == 5 {
+            if !self.one_each(self.rooks) {
+                return None;
+            }
+            return match (self.bishops != 0, self.knights != 0) {
+                (true, _) => Some(EvaluatorId::KRBvKR),
+                (_, true) => Some(EvaluatorId::KRNvKR),
+                _ => None,
+            };
+        }
+        if self.one_each(self.queens) {
+            return Some(EvaluatorId::KQvKQ);
+        }
         if self.queens != 0 || self.white.count_ones() != 2 || self.black.count_ones() != 2 {
             return None;
         }
@@ -45,7 +58,7 @@ impl EvalBoard {
             2 => Some(EvaluatorId::KRvKR),
             1 if self.bishops != 0 => Some(EvaluatorId::KRvKB),
             1 => Some(EvaluatorId::KRvKN),
-            0 if self.knights != 0 => Some(EvaluatorId::MinorDuel),
+            0 => Some(EvaluatorId::MinorDuel),
             _ => None,
         }
     }
@@ -64,8 +77,13 @@ impl EvalBoard {
             }
             return Some(EvaluatorId::General(match self.pawn_counts() {
                 (1, 0) => KQPvKQ,
+                (2, 0) => KQPPvKQ,
+                (1, 1) => KQPvKQP,
                 (2, 1) => KQPPvKQP,
+                (3, 1) => KQPPPvKQP,
+                (2, 2) => KQPPvKQPP,
                 (3, 2) => KQPPPvKQPP,
+                (4, 2) => KQPPPPvKQPP,
                 (3, 3) => KQPPPvKQPPP,
                 (4, 3) => KQPPPPvKQPPP,
                 (5, 5) => KQPPPPPvKQPPPPP,
@@ -74,6 +92,15 @@ impl EvalBoard {
         }
         if !self.standard_kings_and_pawns() {
             return None;
+        }
+        if count <= 6
+            && self.pawns.is_power_of_two()
+            && let Some(id) = self.single_pawn(minors)
+        {
+            return Some(EvaluatorId::SinglePawn(id));
+        }
+        if count <= 8 && minors.is_power_of_two() && self.rooks != 0 {
+            return self.rook_vs_minor(minors).map(EvaluatorId::General);
         }
         let id = if self.rooks == 0 && minors == 0 {
             if count == 3 {
@@ -90,6 +117,9 @@ impl EvalBoard {
             }));
         } else if self.one_each(self.rooks) {
             if minors == 0 {
+                if count == 5 && self.rook_fortress() {
+                    return Some(EvaluatorId::RookFortress);
+                }
                 self.rook_ending()
             } else if self.one_each(minors) {
                 self.rook_and_minor()?
@@ -104,7 +134,11 @@ impl EvalBoard {
                     if count == 5 {
                         return Some(EvaluatorId::KBPvKB);
                     }
-                    BishopsOpposite.by_pawns(self.pawn_counts())
+                    let pawns = self.pawn_counts();
+                    if self.quiet_opposite_bishops(pawns) {
+                        return Some(EvaluatorId::QuietOppositeBishops);
+                    }
+                    BishopsOpposite.by_pawns(pawns)
                 }
                 _ => BishopsSame.by_pawns(self.pawn_counts()),
             }
@@ -147,44 +181,78 @@ impl EvalBoard {
 
     fn rook_and_minor(&self) -> Option<QueenlessId> {
         if self.bishops == 0 {
-            return Some(match self.pawn_counts() {
-                (2, 1) => KRNPPvKRNP,
-                (2, 2) => KRNPPvKRNPP,
-                (3, 2) => KRNPPPvKRNPP,
-                (3, 3) => KRNPPPvKRNPPP,
-                (4, 3) => KRNPPPPvKRNPPP,
-                (4, 4) => KRNPPPPvKRNPPPP,
-                (5, 4) => KRNPPPPPvKRNPPPP,
-                _ => return None,
-            });
+            QueenlessId::rnvrn(self.pawn_counts())
+        } else if self.knights != 0 {
+            QueenlessId::rbvrn(self.bishop_knight_pawns())
+        } else if self.opposite_bishops() {
+            QueenlessId::rbvrb_opposite(self.pawn_counts())
+        } else {
+            QueenlessId::rbvrb_same(self.pawn_counts())
         }
-        if self.knights == 0 {
-            if !self.opposite_bishops() {
-                return None;
+    }
+
+    fn single_pawn(&self, minors: u64) -> Option<SinglePawnId> {
+        use SinglePawnId::*;
+        let us = if self.pawns & self.white != 0 {
+            self.white
+        } else {
+            self.black
+        };
+        if self.rooks == 0 {
+            return (minors.is_power_of_two() && minors & us == 0)
+                .then_some(if self.bishops != 0 { KBvKP } else { KNvKP });
+        }
+        if !(self.rooks & !us).is_power_of_two() {
+            return None;
+        }
+        match (self.rooks & us, minors & us, minors & !us) {
+            (0, 0, 0) => Some(KRvKP),
+            (0, ours, 0) if ours.is_power_of_two() => {
+                Some(if self.bishops != 0 { KBPvKR } else { KNPvKR })
             }
-            return Some(match self.pawn_counts() {
-                (2, 1) => KRBPPvKRBP,
-                (3, 2) => KRBPPPvKRBPP,
-                (4, 3) => KRBPPPPvKRBPPP,
-                (5, 4) => KRBPPPPPvKRBPPPP,
-                (2, 2) => KRBPPvKRBPP,
-                (3, 3) => KRBPPPvKRBPPP,
-                (4, 4) => KRBPPPPvKRBPPPP,
-                (5, 5) => KRBPPPPPvKRBPPPPP,
-                _ => return None,
-            });
+            (rook, 0, theirs) if rook.is_power_of_two() && theirs.is_power_of_two() => {
+                Some(if self.bishops != 0 { KRBvKRP } else { KRNvKRP })
+            }
+            _ => None,
         }
-        Some(match self.bishop_knight_pawns() {
-            (1, 2) => KRNPPvKRBP,
-            (2, 1) => KRBPPvKRNP,
-            (2, 3) => KRNPPPvKRBPP,
-            (3, 2) => KRBPPPvKRNPP,
-            (3, 4) => KRNPPPPvKRBPPP,
-            (4, 3) => KRBPPPPvKRNPPP,
-            (4, 5) => KRNPPPPPvKRBPPPP,
-            (5, 4) => KRBPPPPPvKRNPPPP,
-            _ => return None,
-        })
+    }
+
+    // The first pawn count belongs to the side with the minor.
+    fn rook_vs_minor(&self, minor: u64) -> Option<GeneralId> {
+        let us = if self.white & minor != 0 {
+            self.white
+        } else {
+            self.black
+        };
+        if !(self.rooks & !us).is_power_of_two() || (self.rooks & us).count_ones() > 1 {
+            return None;
+        }
+        let ours = (self.pawns & us).count_ones();
+        let theirs = (self.pawns & !us).count_ones();
+        Some(
+            match (self.rooks & us != 0, self.bishops != 0, ours, theirs) {
+                (false, true, 0, 1) => KRPvKB,
+                (false, true, 1, 1) => KRPvKBP,
+                (false, true, 1, 2) => KRPPvKBP,
+                (false, true, 2, 1) => KBPPvKRP,
+                (false, true, 2, 2) => KRPPvKBPP,
+                (false, false, 1, 1) => KRPvKNP,
+                (false, false, 2, 0) => KNPPvKR,
+                (false, false, 2, 1) => KNPPvKRP,
+                (false, false, 2, 2) => KRPPvKNPP,
+                (true, true, 1, 0) => KRBPvKR,
+                (true, true, 1, 1) => KRBPvKRP,
+                (true, true, 2, 0) => KRBPPvKR,
+                (true, true, 1, 2) => KRBPvKRPP,
+                (true, true, 2, 1) => KRBPPvKRP,
+                (true, false, 1, 0) => KRNPvKR,
+                (true, false, 1, 1) => KRNPvKRP,
+                (true, false, 2, 0) => KRNPPvKR,
+                (true, false, 1, 2) => KRNPvKRPP,
+                (true, false, 2, 1) => KRNPPvKRP,
+                _ => return None,
+            },
+        )
     }
 
     fn bishop_knight_pawns(&self) -> (u32, u32) {
@@ -212,12 +280,12 @@ impl EvalBoard {
     }
 
     // Exactly one king on files a–d means the kings are on opposite flanks.
+    fn kings_split(&self) -> bool {
+        (self.kings & 0x0f0f_0f0f_0f0f_0f0f).is_power_of_two()
+    }
+
     fn by_flank(&self, same: GeneralId, opposite: GeneralId) -> GeneralId {
-        if (self.kings & 0x0f0f_0f0f_0f0f_0f0f).is_power_of_two() {
-            opposite
-        } else {
-            same
-        }
+        if self.kings_split() { opposite } else { same }
     }
 
     // The d- and e-files are symmetric. An open file takes precedence
@@ -374,10 +442,24 @@ impl EvalBoard {
             };
         }
         if self.kings_on_home_flanks() {
-            return if two_queens {
-                self.by_flank(MidFlanksCloseTwoQueens, MidOppositeFlanksCloseTwoQueens)
-            } else {
-                self.by_flank(MidFlanksCloseOther, MidOppositeFlanksCloseOther)
+            if self.kings_split() {
+                return if two_queens {
+                    MidOppositeFlanksCloseTwoQueens
+                } else {
+                    MidOppositeFlanksCloseOther
+                };
+            }
+            return match (count, two_queens, rooks) {
+                (17..=20, true, 2) => Mid17To20FlanksClose2Q2R,
+                (21..=24, true, 2) => Mid21To24FlanksClose2Q2R,
+                (17..=20, true, 4) => Mid17To20FlanksClose2Q4R,
+                (21..=24, true, 4) => Mid21To24FlanksClose2Q4R,
+                (17..=20, true, 0) => Mid17To20FlanksClose2Q0R,
+                (17..=20, false, 2) => Mid17To20FlanksCloseOther2R,
+                (17..=20, false, 4) => Mid17To20FlanksCloseOther4R,
+                (21..=24, false, 4) => Mid21To24FlanksCloseOther4R,
+                (_, true, _) => MidFlanksCloseTwoQueens,
+                _ => MidFlanksCloseOther,
             };
         }
         match (count, two_queens, rooks) {

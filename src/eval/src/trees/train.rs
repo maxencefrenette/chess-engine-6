@@ -1,7 +1,7 @@
 //! Fit symmetric gradient-boosted trees on search scores in engine units.
 //! Select splits on a rotating sample, then fit leaf values on every row.
 use super::*;
-use crate::training::PawnConfig;
+use crate::training::TreeConfig;
 
 #[derive(Default, Clone, Copy)]
 struct Bin {
@@ -22,7 +22,7 @@ fn split<const N: usize>(
     indices: &[usize],
     nodes: usize,
     round: usize,
-    config: &PawnConfig,
+    config: &TreeConfig,
 ) -> (u8, i8) {
     const HISTOGRAM: usize = 33;
     let mut hist = vec![[Bin::default(); HISTOGRAM]; nodes * N];
@@ -70,21 +70,35 @@ fn split<const N: usize>(
 }
 
 impl<const N: usize, const TREES: usize> Ensemble<N, TREES> {
-    pub(crate) fn fit(
+    pub(super) fn fit(
+        &self,
         rows: Vec<([i8; N], i32)>,
-        config: &PawnConfig,
+        config: &TreeConfig,
         calibrate: impl Fn(&[i32]) -> i16,
     ) -> Self {
-        let mut candidate = Self::default();
-        let mut scores = vec![0; rows.len()];
+        // A warm start keeps the splits learned on the larger sample.
+        // Fit a correction to each leaf against the full ensemble residual.
+        let warm = self.trees.iter().any(|t| t.values != [0; LEAVES]);
+        let mut candidate = self.clone();
+        let mut scores = if warm {
+            rows.iter().map(|(x, _)| self.raw(x)).collect()
+        } else {
+            vec![0; rows.len()]
+        };
         let mut indices = vec![0; rows.len()];
         for (round, tree) in candidate.trees.iter_mut().enumerate() {
-            indices.fill(0);
-            for (depth, test) in tree.splits.iter_mut().enumerate() {
-                *test = split(&rows, &scores, &indices, 1 << depth, round, config);
-                let (f, cut) = *test;
-                for ((x, _), i) in rows.iter().zip(&mut indices) {
-                    *i = *i * 2 + usize::from(x[f as usize] > cut);
+            if warm {
+                for ((x, _), index) in rows.iter().zip(&mut indices) {
+                    *index = tree.leaf(x);
+                }
+            } else {
+                indices.fill(0);
+                for (depth, test) in tree.splits.iter_mut().enumerate() {
+                    *test = split(&rows, &scores, &indices, 1 << depth, round, config);
+                    let (f, cut) = *test;
+                    for ((x, _), i) in rows.iter().zip(&mut indices) {
+                        *i = *i * 2 + usize::from(x[f as usize] > cut);
+                    }
                 }
             }
             let mut count = [0; LEAVES];
@@ -94,12 +108,13 @@ impl<const N: usize, const TREES: usize> Ensemble<N, TREES> {
                 sums[i] += i64::from(y - score);
             }
             for i in 0..LEAVES {
-                tree.values[i] = (config.learning_rate * sums[i] as f64
+                let change = (config.learning_rate * sums[i] as f64
                     / (f64::from(count[i]) + f64::from(config.leaf_regularization)))
                 .round() as i16;
+                tree.values[i] = tree.values[i].saturating_add(change);
             }
             for (score, &i) in scores.iter_mut().zip(&indices) {
-                *score += i32::from(tree.values[i]);
+                *score += i32::from(tree.values[i]) - i32::from(self.trees[round].values[i]);
             }
         }
         // Sparse bins inherit the last estimate to keep the curve monotone.
@@ -123,6 +138,22 @@ mod tests {
     use super::*;
 
     #[test]
+    fn warm_fit_keeps_splits_and_only_updates_visited_leaves() {
+        let mut model = Ensemble::<2, 1>::default();
+        model.trees[0].splits = [(1, 0); DEPTH];
+        model.trees[0].values[0] = -125;
+        model.trees[0].values[LEAVES - 1] = 120;
+        let config = crate::TrainingConfig::test();
+        let fit = |target| model.fit(vec![([0, 1], target); 100], &config.trees, |_| 100);
+        // A perfect prediction has zero residual, even if the target is nonzero.
+        assert_eq!(fit(120).trees[0].values, model.trees[0].values);
+        let updated = fit(200);
+        assert_eq!(updated.trees[0].splits, model.trees[0].splits);
+        assert_eq!(updated.trees[0].values[0], -125);
+        assert!((121..200).contains(&updated.trees[0].values[LEAVES - 1]));
+    }
+
+    #[test]
     fn fits_and_reloads_a_non_chess_model() {
         type Model = Ensemble<2, 8>;
         let rows = (0..128)
@@ -131,7 +162,7 @@ mod tests {
                 ([0, x], if x == 0 { -200 } else { 200 })
             })
             .collect();
-        let model = Model::fit(rows, &crate::TrainingConfig::test().pawns, |bin| {
+        let model = Model::default().fit(rows, &crate::TrainingConfig::test().trees, |bin| {
             crate::sample::fit_endgame_score(bin, 300., 4.)
         });
         let restored = Model::decode(b"TEST", &model.encode(b"TEST")).unwrap();

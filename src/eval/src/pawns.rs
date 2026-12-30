@@ -227,34 +227,17 @@ impl Evaluator for Pawns {
         limit: i32,
         config: &crate::TrainingConfig,
     ) -> anyhow::Result<crate::TrainingLoss> {
-        let before = crate::total_error(self, samples, limit)?;
-        let Some(sample) = crate::sample::samples(samples)?.next() else {
-            return Ok(crate::TrainingLoss {
-                before,
-                after: before,
-            });
-        };
-        let rows: Vec<_> = crate::sample::samples(samples)?
-            .map(|s| {
-                (
-                    features(&s.board, s.white_to_move),
-                    (f64::from(s.search_cp.clamp(-limit, limit)) * s.units_per_pawn / 100.).round()
-                        as i32,
-                )
-            })
-            .collect();
-        let candidate = Self(Ensemble::fit(rows, &config.pawns, |bin| {
-            crate::sample::fit_endgame_score(bin, sample.units_per_pawn, sample.wdl_scale())
-        }));
-        let after = crate::total_error(&candidate, samples, limit)?;
-        if after < before {
-            *self = candidate;
-        }
-        Ok(crate::TrainingLoss {
-            before,
-            after: before.min(after),
-        })
+        crate::trees::train(
+            self,
+            samples,
+            limit,
+            config,
+            |b, white| (features(b, white), 1),
+            |m| &m.0,
+            Self,
+        )
     }
+
     #[cfg(any(test, feature = "runtime-weights"))]
     crate::persistence::weight_io!();
 }

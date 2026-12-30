@@ -101,7 +101,9 @@ pub(super) fn optimize(
     };
     let mut order: Vec<_> = (0..data.height()).collect();
     let batch_size = (order.len() / batches).clamp(config.min_batch, config.max_batch);
-    let mut optimizer = Adam::new(net.table.len(), values, (!cold).then_some(config));
+    let warm = (!cold).then_some(config);
+    let active = net.active_rows(values, warm.map_or(1, |c| c.warm_min_occurrences));
+    let mut optimizer = Adam::new(active, warm);
     let mut gradient = Network::zero(net.table.len());
     for epoch in 0..epochs {
         rng.shuffle(&mut order);

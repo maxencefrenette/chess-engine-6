@@ -3,19 +3,19 @@ seed = 624
 cold_epochs = 16
 cold_rate = 0.002
 warm_epochs = 1
-warm_rate = 0.002
-warm_dense_multiplier = 2.0
-warm_table_epsilon = 0.003
-warm_min_occurrences = 256
+warm_rate = 0.00025
+warm_dense_multiplier = 1.0
+warm_table_epsilon = 0.004
+warm_min_occurrences = 512
 # Fraction of the starting learning rate removed linearly over a warm run.
 warm_decay = 0.95
 # Batch size is the route's training row count divided by this target, then clamped.
 cold_batches = 8
-warm_batches = 180
+warm_batches = 24
 min_batch = 128
 max_batch = 8192
 
-[pawns]
+[trees]
 learning_rate = 0.28
 split_sample = 16000
 split_regularization = 5
