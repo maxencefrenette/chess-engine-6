@@ -95,7 +95,7 @@ depends = ["build-experiment"]
 run = "cargo run --quiet --release --locked -p chess-match --features calibration -- latency"
 
 [tasks.match-fit]
-description = "Fit the latency slope from matching latency directories"
+description = "Redraw the saved latency fit or import matched latency directories"
 run = "cargo run --quiet --locked -p chess-match -- fit"
 
 [tasks.match-estimate]

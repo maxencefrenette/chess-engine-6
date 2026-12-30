@@ -7,7 +7,7 @@ use crate::{
 use anyhow::{Context, Result, ensure};
 use chess_calibration::elo;
 use serde::{Deserialize, Serialize};
-use std::{fs, path::Path};
+use std::{collections::BTreeMap, fs};
 
 mod bootstrap;
 mod plot;
@@ -91,18 +91,22 @@ impl Study {
             .map(|s| s.parse())
             .transpose()
             .context("invalid PAIRS")?;
-        let mut groups = fit::read(dirs, prefix)?;
+        let (conditions, batches) = fit::read(dirs)?;
         let levels = Experiment::levels("study", &[])?;
+        let mut groups: BTreeMap<_, _> = batches.into_iter().map(|b| (b.experiment, b)).collect();
         ensure!(
             groups.len() == dirs.len() && groups.len() == levels.len(),
             "expected one match per study condition"
         );
-        let control = &groups[&Experiment::Control];
-        for group in groups.values().filter(|g| !g.extra.is_empty()) {
+        let control = groups
+            .get(&Experiment::Control)
+            .context("missing control")?;
+        for group in groups.values() {
+            let n = prefix.unwrap_or(group.run.pairs);
             ensure!(
-                group.extra.keys().eq(control.extra.keys())
-                    && group.extra.keys().all(|f| !control.scores.contains_key(f)),
-                "extra openings must be disjoint and paired with the control"
+                n <= group.run.pairs
+                    && (group.run.pairs == n || group.run.pairs == control.run.pairs),
+                "invalid opening prefix or unmatched extra openings"
             );
         }
         let mut setup = None;
@@ -121,17 +125,24 @@ impl Study {
                 setup.as_ref().is_none_or(|s| *s == current),
                 "different test sample or settings for {id:?}"
             );
+            let mut games = group.fens.into_iter().zip(group.scores);
+            let scores: BTreeMap<_, _> = games.by_ref().take(current.pairs).collect();
+            let extra: BTreeMap<_, _> = games.collect();
+            ensure!(
+                scores.len() + extra.len() == run.pairs
+                    && extra.keys().all(|f| !scores.contains_key(f)),
+                "duplicate opening"
+            );
             setup = Some(current);
             trials.push(Trial {
                 kind: label(id).into(),
                 level: run.noise,
                 metrics: run.measurement.metrics.context("missing test metrics")?,
-                extra: group.extra.into_values().collect(),
-                scores: group.scores.into_values().map(|(score, _)| score).collect(),
+                extra: extra.into_values().collect(),
+                scores: scores.into_values().collect(),
             });
         }
         let setup = setup.context("empty study")?;
-        let conditions = fit::conditions(Path::new(&dirs[0]))?;
         Ok(Self {
             book: crate::BOOK.into(),
             conditions,
@@ -277,7 +288,7 @@ fn held_out_error(trials: &[Trial], ratings: &[f64], metric: Option<usize>) -> f
 
 #[cfg(feature = "calibration")]
 pub fn report_estimate(sample: &TestSample, wdl_nats: f64) -> Result<()> {
-    if !Path::new(DATA).is_file() {
+    if !std::path::Path::new(DATA).is_file() {
         return Ok(());
     }
     let study: Study = toml::from_str(&fs::read_to_string(DATA)?)?;

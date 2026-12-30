@@ -54,11 +54,11 @@ mod tests {
     fn lower_error_and_higher_latency_have_opposite_effects() {
         let calibration = Calibration {
             elo_per_wdl_nat: -358.012052,
-            elo_per_eval_ns: -0.05362,
+            elo_per_eval_ns: -0.05,
         };
         let (accuracy, speed) = calibration.contributions(-0.01, 100.);
         assert!((accuracy - 3.58012052).abs() < 1e-9);
-        assert!((speed + 5.362).abs() < 1e-9);
+        assert!((speed + 5.0).abs() < 1e-9);
         assert!(calibration.report(f64::NAN, 0.).is_err());
     }
 }

@@ -1,65 +1,145 @@
-use anyhow::{Result, ensure};
+//! Latency regression on paired game scores. The independent sampling unit
+//! is an opening, shared across both colors and all delays that used it.
+use anyhow::{Context, Result, ensure};
+use std::collections::BTreeSet;
 
-/// One perturbation level, with paired scores in the same opening order as the control.
+#[derive(serde::Serialize, serde::Deserialize)]
 pub struct Arm {
-    pub delta: f64,
+    pub offset: usize,
+    pub requested_ns: u32,
+    pub extra_ns: f64,
+    /// Mean points across both colors, in opening book order.
     pub scores: Vec<f64>,
 }
+
+const ELO_SCALE: f64 = 400. / std::f64::consts::LN_10;
 
 pub fn elo(score: f64) -> f64 {
     400. * (score / (1. - score)).log10()
 }
 
-fn mean(scores: &[f64], omit: Option<usize>) -> f64 {
-    let sum: f64 = scores.iter().sum();
-    match omit {
-        Some(i) => (sum - scores[i]) / (scores.len() - 1) as f64,
-        None => sum / scores.len() as f64,
-    }
-}
-
-// Fit the change in Elo against measured delay through the origin.
-fn slope(control: &[f64], arms: &[Arm], omit: Option<usize>) -> f64 {
-    let base = elo(mean(control, omit));
-    let mut xy = 0.;
-    let mut xx = 0.;
-    for arm in arms {
-        xy += arm.delta * (elo(mean(&arm.scores, omit)) - base);
-        xx += arm.delta * arm.delta;
-    }
-    xy / xx
-}
-
 pub struct Fit {
+    pub intercept: f64,
     pub slope: f64,
-    pub standard_error: Option<f64>,
+    pub openings: usize,
+    // Jackknife covariance of the intercept and slope.
+    covariance: Option<[f64; 3]>,
 }
 
-/// Fit one independent variable, leaving out whole opening pairs for the standard error.
-pub fn fit(control: &[f64], arms: &[Arm]) -> Result<Fit> {
-    ensure!(
-        control.len() >= 2 && !arms.is_empty(),
-        "need at least two opening pairs and a perturbation"
-    );
-    ensure!(
-        arms.iter().all(|arm| arm.scores.len() == control.len()),
-        "unmatched opening counts"
-    );
-    let value = slope(control, arms, None);
-    ensure!(
-        value.is_finite(),
-        "cannot estimate Elo slope from a score of 0% or 100% or a zero input change"
-    );
-    // Leave out both colors of the same opening across all arms at once.
-    let estimates: Vec<_> = (0..control.len())
-        .map(|i| slope(control, arms, Some(i)))
+impl Fit {
+    pub fn slope_se(&self) -> Option<f64> {
+        self.covariance.map(|[_, _, v]| v.sqrt())
+    }
+
+    pub fn predict(&self, ns: f64) -> f64 {
+        self.intercept + self.slope * ns
+    }
+
+    pub fn prediction_se(&self, ns: f64) -> Option<f64> {
+        self.covariance
+            .map(|[a, b, c]| (a + 2. * b * ns + c * ns * ns).max(0.).sqrt())
+    }
+}
+
+// A line in Elo is logistic in expected score. Fit the two coefficients
+// directly on points, so a sparse level with zero wins needn't have finite Elo.
+fn regression(arms: &[Arm], omit: Option<usize>) -> Option<(f64, f64)> {
+    let rows: Vec<_> = arms
+        .iter()
+        .map(|arm| {
+            let mut count = arm.scores.len() as f64;
+            let mut sum = arm.scores.iter().sum::<f64>();
+            if let Some(i) = omit.and_then(|i| i.checked_sub(arm.offset))
+                && let Some(score) = arm.scores.get(i)
+            {
+                count -= 1.;
+                sum -= score;
+            }
+            (arm.extra_ns, count, sum)
+        })
         .collect();
-    let center = mean(&estimates, None);
-    let n = estimates.len() as f64;
-    let se = ((n - 1.) / n * estimates.iter().map(|v| (v - center).powi(2)).sum::<f64>()).sqrt();
+
+    let (mut a, mut b) = (0., 0.);
+    for _ in 0..40 {
+        let (mut ga, mut gb) = (0., 0.);
+        let (mut aa, mut ab, mut bb) = (0., 0., 0.);
+        for &(x, n, points) in &rows {
+            let p = 1. / (1. + f64::exp(-a - b * x));
+            let residual = points - n * p;
+            let w = n * p * (1. - p);
+            ga += residual;
+            gb += residual * x;
+            aa += w;
+            ab += w * x;
+            bb += w * x * x;
+        }
+        let det = aa * bb - ab * ab;
+        if det <= 0. {
+            return None;
+        }
+        let da = (bb * ga - ab * gb) / det;
+        let db = (aa * gb - ab * ga) / det;
+        a += da;
+        b += db;
+        if da.abs() + db.abs() * 1000. < 1e-10 {
+            return Some((a * ELO_SCALE, b * ELO_SCALE));
+        }
+    }
+    None
+}
+
+pub fn fit(arms: &[Arm]) -> Result<Fit> {
+    let mut controls = BTreeSet::new();
+    let mut delayed = BTreeSet::new();
+    for arm in arms {
+        ensure!(
+            arm.extra_ns.is_finite()
+                && arm.extra_ns >= f64::from(arm.requested_ns)
+                && (arm.requested_ns == 0) == (arm.extra_ns == 0.),
+            "invalid measured delay"
+        );
+        ensure!(
+            !arm.scores.is_empty() && arm.scores.iter().all(|p| (0.0..=1.0).contains(p)),
+            "invalid game scores"
+        );
+        let end = arm
+            .offset
+            .checked_add(arm.scores.len())
+            .context("invalid opening offset")?;
+        let openings = if arm.requested_ns == 0 {
+            &mut controls
+        } else {
+            &mut delayed
+        };
+        openings.extend(arm.offset..end);
+    }
+    ensure!(
+        controls.len() >= 2 && controls == delayed,
+        "every opening needs a control and a delayed pair"
+    );
+    let (intercept, slope) =
+        regression(arms, None).context("cannot fit a finite Elo line to these scores")?;
+    let estimates: Option<Vec<_>> = controls
+        .iter()
+        .map(|&id| regression(arms, Some(id)))
+        .collect();
+    let covariance = estimates.map(|values| {
+        let n = values.len() as f64;
+        let a = values.iter().map(|v| v.0).sum::<f64>() / n;
+        let b = values.iter().map(|v| v.1).sum::<f64>() / n;
+        let mut cov = [0.; 3];
+        for (x, y) in values {
+            cov[0] += (x - a).powi(2);
+            cov[1] += (x - a) * (y - b);
+            cov[2] += (y - b).powi(2);
+        }
+        cov.map(|v| v * (n - 1.) / n)
+    });
     Ok(Fit {
-        slope: value,
-        standard_error: se.is_finite().then_some(se),
+        intercept,
+        slope,
+        openings: controls.len(),
+        covariance,
     })
 }
 
@@ -67,29 +147,52 @@ pub fn fit(control: &[f64], arms: &[Arm]) -> Result<Fit> {
 mod tests {
     use super::*;
 
-    #[test]
-    fn slopes_are_relative_to_the_same_control() {
-        let control = [0.25, 0.75, 0.5, 0.5];
-        let arms = [Arm {
-            delta: 2.,
-            scores: vec![0.25, 0.25, 0.25, 0.25],
-        }];
-        assert!((slope(&control, &arms, None) + 95.42425).abs() < 0.0001);
-        assert!(slope(&control, &arms, Some(0)) < slope(&control, &arms, Some(1)));
+    fn arm(offset: usize, ns: u32, scores: &[f64]) -> Arm {
+        Arm {
+            offset,
+            requested_ns: ns,
+            extra_ns: f64::from(ns),
+            scores: scores.to_vec(),
+        }
     }
 
     #[test]
-    fn two_levels_recover_a_known_elo_cost() {
-        let score = |elo: f64| 1. / (1. + 10f64.powf(-elo / 400.));
-        let control = [score(25.); 3];
-        let arms = [800., 2000.].map(|delta| Arm {
-            delta,
-            scores: vec![score(25. - 0.06 * delta); 3],
-        });
-        let result = fit(&control, &arms).unwrap();
+    fn recovers_line_with_intermediate_delays_on_subsets() {
+        let score = |ns: f64| 1. / (1. + 10f64.powf((150. + 0.06 * ns) / 400.));
+        let arms = [
+            arm(10, 0, &[score(0.); 4]),
+            arm(10, 800, &[score(800.); 2]),
+            arm(10, 2000, &[score(2000.); 4]),
+        ];
+        let result = fit(&arms).unwrap();
+        assert!((result.intercept + 150.).abs() < 1e-8);
         assert!((result.slope + 0.06).abs() < 1e-10);
-        assert!(result.standard_error.unwrap() < 1e-10);
-        assert!(fit(&control[..2], &arms).is_err());
-        assert!(fit(&[1.; 3], &arms).is_err());
+        assert!(result.slope_se().unwrap() < 1e-10);
+        assert!(fit(&arms[..2]).is_err());
+    }
+
+    #[test]
+    fn matching_openings_in_different_batches_cancel_shared_variation() {
+        let a = arm(3, 0, &[0., 0.25, 0.5, 0.75]);
+        let result = fit(&[a, arm(5, 800, &[0.5, 0.75]), arm(3, 800, &[0., 0.25])]).unwrap();
+        assert_eq!(result.openings, 4);
+        assert!(result.slope_se().unwrap() < 1e-10);
+        assert!(result.prediction_se(0.).unwrap() > 0.);
+    }
+
+    #[test]
+    fn two_levels_use_measured_time_and_recover_observed_elo() {
+        let control = arm(0, 0, &[0.25, 0.5, 0.25, 0.5]);
+        let mut delayed = arm(0, 800, &[0., 0.25, 0.5, 0.25]);
+        delayed.extra_ns = 854.;
+        let result = fit(&[control, delayed]).unwrap();
+        assert!((result.intercept - elo(0.375)).abs() < 1e-8);
+        assert!((result.predict(854.) - elo(0.25)).abs() < 1e-8);
+        assert!(result.slope_se().unwrap() > 0.);
+    }
+
+    #[test]
+    fn rejects_separated_scores() {
+        assert!(fit(&[arm(0, 0, &[0.5; 4]), arm(0, 800, &[0.; 4])]).is_err());
     }
 }

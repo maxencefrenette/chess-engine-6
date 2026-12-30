@@ -26,7 +26,7 @@ For a 0.01 nat improvement in clipped validation WDL cross-entropy and a 100 ns 
 mise run match-estimate -- -0.01 100
 ```
 
-The two slopes in `config/eval.toml` are fitted separately. The robust fit in
+The two slopes in `config/eval.toml` are fitted separately. The robust noise fit in
 `mise run match-charts` gives −358.012052 Elo per nat of validation WDL
 cross-entropy. Both training and benchmarking use the same clipped scores
 and Stockfish 19 probabilities. The target distribution has its own entropy,
@@ -62,16 +62,49 @@ Use `"3"` for no increment. The separate trace capture task uses
 `capture.movetime_ms` per search, defaulting to 220 ms. Saved matches and
 charts retain the clock recorded when the games were played.
 
-Pass explicit delays to replace the defaults, for example
-`mise run match-latency -- 0 500 1000`. Include zero for the control.
-To refit or pool latency runs, pass their directories to `mise run match-fit`.
-Use the same binaries, time control and opening set for every level.
+## Latency calibration
 
-The latency fit uses the measured delay, including clock overhead. It fits
-the Elo change from the control through zero and estimates standard errors
-by leaving out one opening at a time across all levels and both colors.
-Use this slope for `calibration.elo_per_eval_ns`. Use the WDL Theil–Sen
-slope from `mise run match-charts` for `calibration.elo_per_wdl_nat`.
+![Measured evaluation delay and Elo against Stockfish 19](../../charts/latency.svg)
+
+`mise run match-latency` plays a sweep and prints a fit. Pass explicit delays
+in nanoseconds to replace the defaults, for example
+`mise run match-latency -- 0 500 1000`. Include zero for the control.
+Each delay includes the measured cost of the clock reads and spin loop.
+
+- `mise run match-fit -- <directories...>` verifies the games, combines the
+  runs and writes [paired scores](../../charts/latency.toml) and the plot.
+- `mise run match-fit` redraws the plot from those scores without running engines.
+
+Use the same binaries, book and clock throughout. Every opening needs both
+colors at zero delay and at least one positive delay. Additional levels can
+use subsets of those openings. The book offset identifies each opening, and
+the importer checks the FEN wherever slices overlap.
+
+The saved run covers 453 openings starting at offset 100. All openings
+have a control and a 2,000 ns condition. Three disjoint 60-opening slices
+also have one intermediate delay each (800, 400 and 1,400 ns, respectively).
+The two endpoints give the most leverage on the slope. The intermediate
+levels check the straight-line assumption. Four batches ran the control
+before the largest delay and four ran it afterwards. The score file records
+their exact order, offsets and measured times.
+
+The regression estimates a straight line in Elo, with a free intercept.
+For measured delay `x` in nanoseconds the expected game score is
+`1 / (1 + 10^(-(intercept + slope × x) / 400))`. Fit this curve to points
+scored (win = 1, draw = ½, loss = 0), weighting every game equally. The control
+contributes according to its sample size. A small batch with no points
+can still contribute to the fit. The plot pools games
+at each requested level for display. The fit uses each batch's measured delay.
+
+For the 95% interval and pointwise confidence band, refit after dropping each
+opening in turn, including both colors and all its delays. Use 1.96 times
+the resulting jackknife standard error. This measures variation across
+openings and game results. It excludes uncertainty about the shape of the
+curve and changes in hardware, search or time control.
+
+Copy the slope in Elo/ns to `calibration.elo_per_eval_ns`. A negative slope
+means faster evaluation is worth Elo. The slope describes the tested range.
+Small speedups extrapolate just past its zero-delay endpoint.
 
 ## Which test metric predicts Elo?
 

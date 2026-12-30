@@ -8,22 +8,37 @@ use std::{
     path::Path,
 };
 
-pub(super) struct Group {
-    pub(super) run: Run,
-    pub(super) extra: BTreeMap<String, f64>,
-    pub(super) scores: BTreeMap<String, (f64, usize)>,
-    total_delay: f64,
-    pairs: usize,
+mod plot;
+
+const DATA: &str = "charts/latency.toml";
+const SVG: &str = "charts/latency.svg";
+
+pub(super) struct Batch {
+    pub experiment: Experiment,
+    pub run: Run,
+    pub fens: Vec<String>,
+    pub scores: Vec<f64>,
 }
 
 // Compare the same engine binaries and CPU assignment while allowing the
 // book slice and the working tree's git status to change between blocks.
-pub(super) fn conditions(dir: &Path) -> Result<String> {
+fn conditions(dir: &Path, run: &Run) -> Result<String> {
     let manifest = fs::read_to_string(dir.join("manifest.txt"))?;
     let lines: Vec<_> = manifest.lines().collect();
-    let [.., settings, _book, engine, opponent, _openings] = lines.as_slice() else {
+    let [.., settings, book, engine, opponent, _openings] = lines.as_slice() else {
         anyhow::bail!("incomplete match manifest in {}", dir.display());
     };
+    ensure!(
+        *book
+            == format!(
+                "Book: {}, {} positions at offset {}",
+                crate::BOOK,
+                run.pairs,
+                run.offset
+            ),
+        "opening book or slice mismatch in {}",
+        dir.display()
+    );
     let digest = |line: &str| -> Result<String> {
         let hash = line
             .split_whitespace()
@@ -58,10 +73,11 @@ pub(super) fn recorded_clock(conditions: &str) -> Result<String> {
     crate::canonical_clock(clock)
 }
 
-// Retain the opening as the sampling unit. Repeated controls for an opening
-// are averaged before computing Elo, never counted as independent openings.
-pub(super) fn read(dirs: &[String], prefix: Option<usize>) -> Result<BTreeMap<Experiment, Group>> {
-    let mut groups = BTreeMap::<Experiment, Group>::new();
+// Verify the raw games before either study uses them. Keep book order so
+// offset + row identifies the same opening across different match slices.
+pub(super) fn read(dirs: &[String]) -> Result<(String, Vec<Batch>)> {
+    let mut batches = Vec::new();
+    let mut openings = BTreeMap::new();
     let mut seen = HashSet::new();
     let mut reference = None;
     for name in dirs {
@@ -79,7 +95,7 @@ pub(super) fn read(dirs: &[String], prefix: Option<usize>) -> Result<BTreeMap<Ex
                 .with_context(|| format!("reading experiment in {name}"))?,
         )?;
         let experiment = Experiment::named(&run.kind, run.noise, run.delay_ns)?;
-        let identity = conditions(dir)?;
+        let identity = conditions(dir, &run)?;
         ensure!(
             reference.get_or_insert_with(|| identity.clone()) == &identity,
             "different engines or match settings in {name}"
@@ -94,92 +110,142 @@ pub(super) fn read(dirs: &[String], prefix: Option<usize>) -> Result<BTreeMap<Ex
             &fens,
             &recorded_clock(&identity)?,
         )?;
-        let delay = match experiment {
-            Experiment::Control | Experiment::Noise(..) => 0.,
-            Experiment::Latency(ns) => {
-                let measured = run.measurement.extra_ns.context("missing measured delay")?;
-                ensure!(measured >= ns as f64, "invalid measured latency in {name}");
-                measured
-            }
-        };
-        ensure!(delay.is_finite(), "invalid input change in {name}");
-        let pairs = prefix.unwrap_or(run.pairs);
-        ensure!(pairs <= run.pairs, "too few opening pairs in {name}");
-        let group = groups.entry(experiment).or_insert_with(|| Group {
-            run,
-            scores: BTreeMap::new(),
-            extra: BTreeMap::new(),
-            total_delay: 0.,
-            pairs: 0,
-        });
-        group.total_delay += delay * pairs as f64;
-        group.pairs += pairs;
-        let mut games = fens.into_iter().zip(points);
-        for (fen, score) in games.by_ref().take(pairs) {
-            let (sum, n) = group.scores.entry(fen).or_default();
-            *sum += score;
-            *n += 1;
+        for (i, fen) in fens.iter().enumerate() {
+            let id = run
+                .offset
+                .checked_add(i)
+                .context("invalid opening offset")?;
+            ensure!(
+                openings.entry(id).or_insert_with(|| fen.clone()) == fen,
+                "different opening at offset {id} in {name}"
+            );
         }
-        group.extra.extend(games);
+        batches.push(Batch {
+            experiment,
+            run,
+            fens,
+            scores: points,
+        });
     }
-    let baseline = groups
-        .get(&Experiment::Control)
-        .context("include a zero-noise or zero-delay control")?;
-    ensure!(
-        baseline.scores.len() >= 2 && groups.len() >= 2,
-        "need at least two opening pairs and a perturbation"
-    );
-    for (trial, group) in &groups {
-        ensure!(
-            group.scores.keys().eq(baseline.scores.keys()),
-            "unmatched openings for {trial:?}"
-        );
-    }
-    Ok(groups)
+    Ok((reference.context("missing match directories")?, batches))
 }
 
-pub fn report(dirs: &[String]) -> Result<()> {
-    ensure!(
-        !dirs.is_empty(),
-        "usage: chess-match fit <latency directories ...>"
-    );
-    let groups = read(dirs, None)?;
-    ensure!(
-        groups
-            .keys()
-            .all(|trial| !matches!(trial, Experiment::Noise(..))),
-        "fit only accepts latency runs. Use charts for the noise study"
-    );
-    let baseline = &groups[&Experiment::Control];
-    let mut control = Vec::new();
-    let mut latency = Vec::new();
-    println!("Matched openings: {}", baseline.scores.len());
-    for (trial, group) in groups {
-        let delta = group.total_delay / group.pairs as f64;
-        let scores = group
-            .scores
-            .values()
-            .map(|(sum, n)| sum / (*n as f64))
-            .collect::<Vec<_>>();
-        let p = scores.iter().sum::<f64>() / scores.len() as f64;
-        println!(
-            "{trial:?}: {} games, {delta:+.1} ns/eval, {:.2}% score, {:+.2} Elo",
-            2 * group.pairs,
-            p * 100.,
-            elo(p)
-        );
-        if trial == Experiment::Control {
-            control = scores;
-        } else {
-            latency.push(Arm { delta, scores });
+#[derive(serde::Serialize, serde::Deserialize)]
+struct Latency {
+    book: String,
+    conditions: String,
+    runs: Vec<Arm>,
+}
+
+impl Latency {
+    fn collect(dirs: &[String]) -> Result<Self> {
+        let (conditions, batches) = read(dirs)?;
+        let mut runs = Vec::new();
+        for batch in batches {
+            let run = batch.run;
+            let extra_ns = match batch.experiment {
+                Experiment::Control => 0.,
+                Experiment::Latency(_) => {
+                    run.measurement.extra_ns.context("missing measured delay")?
+                }
+                Experiment::Noise(..) => anyhow::bail!("use charts for the noise study"),
+            };
+            runs.push(Arm {
+                offset: run.offset,
+                requested_ns: run.delay_ns,
+                extra_ns,
+                scores: batch.scores,
+            });
         }
+        Ok(Self {
+            book: crate::BOOK.into(),
+            conditions,
+            runs,
+        })
     }
-    let result = fit(&control, &latency)?;
-    let value = result.slope;
-    if let Some(se) = result.standard_error {
-        println!("Elo per +1 ns latency: {value:.5} (paired SE {se:.5})");
+}
+
+// One dot per requested delay. The regression uses each batch's measured delay.
+struct Point {
+    ns: f64,
+    elo: f64,
+    games: usize,
+}
+
+fn points(runs: &[Arm]) -> Vec<Point> {
+    let mut levels = BTreeMap::new();
+    for run in runs {
+        let (delay, score, n) = levels.entry(run.requested_ns).or_insert((0., 0., 0));
+        *delay += run.extra_ns * run.scores.len() as f64;
+        *score += run.scores.iter().sum::<f64>();
+        *n += run.scores.len();
+    }
+    levels
+        .into_values()
+        .map(|(delay, score, n)| {
+            let p = score / n as f64;
+            // Only bound a perfect sweep for plotting. Fit the original scores.
+            let displayed = if p == 0. || p == 1. {
+                (score * 2. + 0.5) / (2 * n + 1) as f64
+            } else {
+                p
+            };
+            Point {
+                ns: delay / n as f64,
+                elo: elo(displayed),
+                games: 2 * n,
+            }
+        })
+        .collect()
+}
+
+pub fn report(dirs: &[String], save_chart: bool) -> Result<()> {
+    let study: Latency = if dirs.is_empty() {
+        toml::from_str(&fs::read_to_string(DATA)?)?
     } else {
-        println!("Elo per +1 ns latency: {value:.5} (too few results to estimate uncertainty)");
+        Latency::collect(dirs)?
+    };
+    ensure!(
+        study
+            .runs
+            .iter()
+            .flat_map(|run| &run.scores)
+            .all(|s| [0., 0.25, 0.5, 0.75, 1.].contains(s)),
+        "invalid color-pair score"
+    );
+    let clock = recorded_clock(&study.conditions)?;
+    let result = fit(&study.runs)?;
+    let points = points(&study.runs);
+    println!("Matched openings: {}", result.openings);
+    for p in &points {
+        println!("{:.1} ns/eval: {} games, {:+.2} Elo", p.ns, p.games, p.elo);
+    }
+    println!(
+        "Elo vs Stockfish 19 = {:+.2} {:+.8} × extra ns/eval",
+        result.intercept, result.slope
+    );
+    if let Some(se) = result.slope_se() {
+        println!(
+            "Paired SE {se:.8}, 95% interval [{:+.8}, {:+.8}] Elo/ns",
+            result.slope - 1.96 * se,
+            result.slope + 1.96 * se
+        );
+    } else {
+        println!("Too few results to estimate uncertainty");
+    }
+    if save_chart {
+        fs::create_dir_all("charts")?;
+        if !dirs.is_empty() {
+            fs::write(
+                DATA,
+                format!(
+                    "# Scores average both colors in book order, starting at offset.\n{}",
+                    toml::to_string(&study)?
+                ),
+            )?;
+        }
+        fs::write(SVG, plot::render(&points, &result, &clock))?;
+        println!("Saved {SVG}");
     }
     Ok(())
 }

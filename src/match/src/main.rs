@@ -164,7 +164,7 @@ fn main() -> Result<()> {
         [name] if name == "history" => return results::history(),
         [name, changes @ ..] if name == "estimate" => return estimate(changes),
         [name, dirs @ ..] if name == "charts" => return study::report(dirs),
-        [name, dirs @ ..] if name == "fit" => return fit::report(dirs),
+        [name, dirs @ ..] if name == "fit" => return fit::report(dirs, true),
         [name, values @ ..] if matches!(name.as_str(), "latency" | "study") => {
             ensure!(
                 cfg!(feature = "calibration"),
@@ -177,7 +177,7 @@ fn main() -> Result<()> {
         }
         [] => vec![None],
         _ => anyhow::bail!(
-            "usage: chess-match [history | metrics | study | charts [match directories ...] | latency [ns ...] | fit <latency directories ...> | estimate [delta_wdl_nats delta_ns]]"
+            "usage: chess-match [history | metrics | study | charts [match directories ...] | latency [ns ...] | fit [latency directories ...] | estimate [delta_wdl_nats delta_ns]]"
         ),
     };
     play(experiments, args.first().map_or("match", String::as_str))
@@ -278,7 +278,7 @@ fn play(experiments: Vec<Option<Experiment>>, command: &str) -> Result<()> {
     if command == "study" {
         study::report(&dirs)?;
     } else if compare {
-        fit::report(&dirs)?;
+        fit::report(&dirs, false)?;
     }
     Ok(())
 }

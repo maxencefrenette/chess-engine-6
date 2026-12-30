@@ -1,0 +1,37 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="960" height="592" viewBox="0 0 960 592" role="img" aria-labelledby="title desc">
+<title id="title">Evaluation latency and playing strength</title>
+<desc id="desc">Elo against Stockfish 19 by measured delay. Estimated change -4.99 Elo per 100 ns.</desc>
+<style>
+text {font-family:DejaVu Sans,sans-serif;font-size:15px;fill:#475569}
+.heading {font-size:26px;font-weight:bold;fill:#12243b}
+.estimate {font-size:21px;font-weight:bold;fill:#036b67}
+.grid {stroke:#e2e8f0;stroke-width:1}
+</style>
+<rect width="960" height="592" fill="white"/>
+<text x="40" y="48" class="heading">Evaluation latency and playing strength</text>
+<text x="40" y="79">2172 games · 453 paired openings · Stockfish 19 · 3+0.03</text>
+<text x="920" y="48" text-anchor="end" class="estimate">-4.99 Elo per 100 ns</text>
+<text x="104" y="130">Elo vs Stockfish 19</text>
+<text x="499" y="572" text-anchor="middle">Added time per evaluation (ns)</text>
+<text x="920" y="79" text-anchor="end">95% CI [-5.98, -4.00]</text>
+<text x="894" y="130" text-anchor="end">Shading shows the 95% confidence band</text>
+<path class="grid" d="M90 504.00H910"/><text x="78" y="509.00" text-anchor="end">-330</text>
+<path class="grid" d="M90 447.00H910"/><text x="78" y="452.00" text-anchor="end">-300</text>
+<path class="grid" d="M90 390.00H910"/><text x="78" y="395.00" text-anchor="end">-270</text>
+<path class="grid" d="M90 333.00H910"/><text x="78" y="338.00" text-anchor="end">-240</text>
+<path class="grid" d="M90 276.00H910"/><text x="78" y="281.00" text-anchor="end">-210</text>
+<path class="grid" d="M90 219.00H910"/><text x="78" y="224.00" text-anchor="end">-180</text>
+<path class="grid" d="M90 162.00H910"/><text x="78" y="167.00" text-anchor="end">-150</text>
+<path class="grid" d="M104.00 162V504"/><text x="104.00" y="533" text-anchor="middle">0</text>
+<path class="grid" d="M296.33 162V504"/><text x="296.33" y="533" text-anchor="middle">500</text>
+<path class="grid" d="M488.65 162V504"/><text x="488.65" y="533" text-anchor="middle">1000</text>
+<path class="grid" d="M680.98 162V504"/><text x="680.98" y="533" text-anchor="middle">1500</text>
+<path class="grid" d="M873.30 162V504"/><text x="873.30" y="533" text-anchor="middle">2000</text>
+<polygon points='104.00,211.18 123.75,216.67 143.50,222.13 163.25,227.56 183.00,232.96 202.75,238.32 222.50,243.65 242.25,248.93 262.00,254.18 281.75,259.37 301.50,264.52 321.25,269.62 341.00,274.66 360.75,279.65 380.50,284.59 400.25,289.47 420.00,294.29 439.75,299.05 459.50,303.76 479.25,308.42 499.00,313.02 518.75,317.58 538.50,322.09 558.25,326.55 578.00,330.98 597.75,335.36 617.50,339.71 637.25,344.03 657.00,348.32 676.75,352.58 696.50,356.81 716.25,361.02 736.00,365.21 755.75,369.38 775.50,373.54 795.25,377.67 815.00,381.79 834.75,385.90 854.50,390.00 874.25,394.08 894.00,398.15 894.00,457.14 874.25,451.47 854.50,445.82 834.75,440.17 815.00,434.54 795.25,428.92 775.50,423.32 755.75,417.74 736.00,412.17 716.25,406.62 696.50,401.09 676.75,395.59 657.00,390.11 637.25,384.66 617.50,379.24 597.75,373.85 578.00,368.50 558.25,363.18 538.50,357.91 518.75,352.68 499.00,347.49 479.25,342.36 459.50,337.28 439.75,332.25 420.00,327.28 400.25,322.36 380.50,317.50 360.75,312.69 341.00,307.94 321.25,303.25 301.50,298.61 281.75,294.02 262.00,289.48 242.25,284.98 222.50,280.53 202.75,276.12 183.00,271.74 163.25,267.40 143.50,263.10 123.75,258.82 104.00,254.56 ' fill='#0d9488' opacity='0.13'/>
+<path d='M104 232.87L894 427.65' stroke='#08796d' stroke-width='3'/>
+<circle cx='104.00' cy='229.97' r='7.5' fill='#193655' stroke='white' stroke-width='2'><title>0.0 ns · -185.8 Elo · 906 games</title></circle>
+<circle cx='280.53' cy='277.37' r='7.5' fill='#193655' stroke='white' stroke-width='2'><title>458.9 ns · -210.7 Elo · 120 games</title></circle>
+<circle cx='430.50' cy='379.36' r='7.5' fill='#193655' stroke='white' stroke-width='2'><title>848.8 ns · -264.4 Elo · 120 games</title></circle>
+<circle cx='663.80' cy='326.04' r='7.5' fill='#193655' stroke='white' stroke-width='2'><title>1455.4 ns · -236.3 Elo · 120 games</title></circle>
+<circle cx='894.00' cy='428.29' r='7.5' fill='#193655' stroke='white' stroke-width='2'><title>2053.8 ns · -290.2 Elo · 906 games</title></circle>
+</svg>
