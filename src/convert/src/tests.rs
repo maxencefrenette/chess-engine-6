@@ -142,19 +142,19 @@ fn check_window(root: &std::path::Path) -> Result<()> {
         },
         mae: MaeConfig { limit_cp: 300 },
     };
-    let splits = |config: &Config| -> Result<Vec<Split>> {
-        let mut rows = Vec::new();
-        config.for_each_sample(&Targets::default(), |_, split, _| rows.push(split))?;
-        Ok(rows)
+    let counts = |config: &Config| -> Result<(usize, usize)> {
+        let groups = config.partitions(&Targets::default())?;
+        Ok((
+            groups.iter().map(|g| g.training.height()).sum(),
+            groups.iter().map(|g| g.validation.height()).sum(),
+        ))
     };
-    let rows = splits(&config)?;
-    assert_eq!(rows.len(), 4);
-    assert_eq!(rows.iter().filter(|&&s| s == Split::Training).count(), 2);
+    assert_eq!(counts(&config)?, (2, 2));
     config.dataset.validation_only = true;
-    assert_eq!(splits(&config)?, [Split::Validation; 2]);
+    assert_eq!(counts(&config)?, (0, 2));
     config.dataset.offset = 10;
-    assert!(splits(&config).is_err());
+    assert!(counts(&config).is_err());
     config.dataset.offset = usize::MAX;
-    assert!(splits(&config).is_err());
+    assert!(counts(&config).is_err());
     Ok(())
 }

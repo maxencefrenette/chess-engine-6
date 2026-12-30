@@ -5,10 +5,10 @@ use polars_core::prelude::*;
 
 pub(super) fn prepare(
     model: &Activity,
-    samples: &dyn crate::Samples,
+    samples: &polars_core::prelude::DataFrame,
     limit: i32,
 ) -> Result<(DataFrame, u64)> {
-    let samples = samples.rows();
+    let samples = crate::sample::samples(samples)?;
     let n = samples.len();
     let mut target = Vec::with_capacity(n);
     let mut scale = Vec::with_capacity(n);

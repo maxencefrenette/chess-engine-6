@@ -1,10 +1,7 @@
 use anyhow::{Context, Result, ensure};
 use chess_calibration::Calibration;
-use chess_dataset::{
-    Config, Mae, Targets, Task,
-    parquet::{self, EVALUATORS},
-};
-use chess_eval::{EvalBoard, EvalState, chess_evaluate};
+use chess_dataset::{Config, Targets, Task};
+use chess_eval::{EvalBoard, EvalState, EvaluatorId, chess_evaluate, samples};
 use clap::Parser;
 use polars::prelude::*;
 use serde::{Deserialize, Serialize};
@@ -92,87 +89,108 @@ fn latency(state: &EvalState, positions: &[(EvalBoard, bool)], fast: bool) -> f6
     times[times.len() / 2]
 }
 
-// Reduce each batch before reading the next. Only the breakdown needs
-// individual validation errors. Timed boards stay in scan order.
-#[derive(Default)]
-struct Scores {
-    training: Mae,
-    validation: Mae,
-    errors: DataFrame,
-    boards: Vec<(EvalBoard, bool)>,
+// The same reduction combines positions, scan batches and evaluator totals.
+// Sum integers before dividing so uneven batches have the correct weight.
+fn aggregate(data: DataFrame, keys: &[&str]) -> PolarsResult<DataFrame> {
+    data.lazy()
+        .group_by(keys.iter().map(|key| col(*key)).collect::<Vec<_>>())
+        .agg([col("count").sum(), col("error").sum()])
+        .with_column((col("error").cast(DataType::Float64) / col("count")).alias("mae"))
+        .collect()
 }
 
-impl Scores {
-    fn collect(
-        config: &Config,
-        targets: &Targets,
-        state: &EvalState,
-        trace: bool,
-        breakdown: bool,
-    ) -> Result<Self> {
-        let mut scores = Self::default();
-        config.for_each_batch(targets, |frame| {
-            let ids = frame.column("evaluator")?.u32()?;
-            let mask = frame.column("validation")?.bool()?;
-            let positions = parquet::positions(&frame)?;
-            let errors = UInt64Chunked::from_iter_values(
-                "error".into(),
-                ids.no_null_iter()
-                    .zip(mask.no_null_iter())
-                    .zip(positions)
-                    .map(|((id, valid), p)| {
-                        if valid && (!trace || breakdown) {
-                            scores.boards.push((p.board, p.white_to_move));
+// Preserve scan order for overall latency and use offsets for per-model timing.
+struct TimingPositions {
+    boards: Vec<(EvalBoard, bool)>,
+    indices: Vec<Vec<usize>>,
+}
+
+fn score(
+    config: &Config,
+    targets: &Targets,
+    state: &EvalState,
+    trace: bool,
+    breakdown: bool,
+) -> Result<(DataFrame, TimingPositions)> {
+    let models: Vec<_> = EvaluatorId::all().map(|id| state.evaluator(id)).collect();
+    let mut boards = Vec::new();
+    let mut indices = vec![Vec::new(); models.len()];
+    let mut totals = DataFrame::empty();
+    config.for_each_batch(targets, |batch| {
+        let validation = batch.column("validation")?.bool()?;
+        let ids = batch.column("evaluator")?.u32()?;
+        let errors = UInt64Chunked::from_iter_values(
+            "error".into(),
+            ids.no_null_iter()
+                .zip(validation.no_null_iter())
+                .zip(samples(&batch)?)
+                .map(|((id, valid), sample)| {
+                    let i = id as usize;
+                    if valid && (!trace || breakdown) {
+                        if breakdown {
+                            indices[i].push(boards.len());
                         }
-                        let model = state.evaluator(EVALUATORS[id as usize]);
-                        p.sample()
-                            .residual(model, config.mae.limit_cp)
-                            .unsigned_abs()
-                    }),
-            );
-            let valid = errors.filter(mask)?;
-            let sum = valid.sum().unwrap_or_default();
-            scores.validation.add(valid.len(), sum, None);
-            scores.training.add(
-                errors.len() - valid.len(),
-                errors.sum().unwrap_or_default() - sum,
-                None,
-            );
-            if breakdown {
-                let names = StringChunked::from_iter_values(
-                    "evaluator".into(),
-                    ids.filter(mask)?
-                        .no_null_iter()
-                        .map(|i| EVALUATORS[i as usize].name()),
-                );
-                scores
-                    .errors
-                    .vstack_mut_owned(df!("evaluator" => names, "error" => valid)?)?;
-            }
-            Ok(())
-        })?;
-        Ok(scores)
+                        boards.push((sample.board, sample.white_to_move));
+                    }
+                    sample
+                        .residual(models[i], config.mae.limit_cp)
+                        .unsigned_abs()
+                }),
+        );
+        let mut data = batch.select(["validation", "evaluator"])?;
+        data.with_column(errors.into_column())?;
+        data.with_column(Column::new("count".into(), [1u64]))?;
+        let keys: &[_] = if breakdown {
+            &["validation", "evaluator"]
+        } else {
+            &["validation"]
+        };
+        totals.vstack_mut_owned(aggregate(data, keys)?)?;
+        Ok(())
+    })?;
+    Ok((totals, TimingPositions { boards, indices }))
+}
+
+fn report(summary: &DataFrame, validation: bool) -> Result<Option<(usize, f64)>> {
+    let label = if validation { "Validation" } else { "Training" };
+    if summary.height() > 0
+        && let Some(i) = summary
+            .column("validation")?
+            .bool()?
+            .no_null_iter()
+            .position(|v| v == validation)
+    {
+        let n = summary.column("count")?.u64()?.get(i).unwrap() as usize;
+        let mae = summary.column("mae")?.f64()?.get(i).unwrap();
+        println!("{label} ({n} positions): {mae:.3} cp");
+        Ok(Some((n, mae)))
+    } else {
+        println!("{label} (0 positions): n/a");
+        Ok(None)
     }
 }
 
-fn breakdown_table(errors: DataFrame) -> Result<DataFrame> {
-    let total = lit(errors.height() as f64);
-    Ok(errors
+fn breakdown_table(totals: DataFrame, n: usize) -> Result<DataFrame> {
+    let valid = totals.filter(totals.column("validation")?.bool()?)?;
+    let mut groups = aggregate(valid, &["evaluator"])?;
+    let names: Vec<_> = EvaluatorId::all().map(|id| id.name()).collect();
+    let labels = StringChunked::from_iter_values(
+        "name".into(),
+        groups
+            .column("evaluator")?
+            .u32()?
+            .no_null_iter()
+            .map(|id| names[id as usize]),
+    );
+    groups.with_column(labels.into_column())?;
+    Ok(groups
         .lazy()
-        .with_row_index("index", None)
-        .group_by([col("evaluator")])
-        .agg([
-            len().alias("count"),
-            col("error").sum().alias("sum"),
-            col("error").mean().alias("mae"),
-            col("index"),
-        ])
         .with_columns([
-            (col("count").cast(DataType::Float64) * lit(100.0) / total.clone()).alias("share"),
-            (col("sum").cast(DataType::Float64) / total).alias("contribution"),
+            (col("count").cast(DataType::Float64) * lit(100.0) / lit(n as f64)).alias("share"),
+            (col("error").cast(DataType::Float64) / lit(n as f64)).alias("contribution"),
         ])
         .sort(
-            ["sum", "evaluator"],
+            ["error", "name"],
             SortMultipleOptions::default().with_order_descending_multi([true, false]),
         )
         .collect()?)
@@ -181,10 +199,10 @@ fn breakdown_table(errors: DataFrame) -> Result<DataFrame> {
 fn report_breakdown(
     state: &EvalState,
     rows: DataFrame,
-    boards: &[(EvalBoard, bool)],
+    timing: &TimingPositions,
     fast: bool,
 ) -> Result<()> {
-    let names = rows.column("evaluator")?.str()?;
+    let names = rows.column("name")?.str()?;
     let width = names.no_null_iter().map(str::len).max().unwrap_or(0).max(9);
     println!(
         "\nValidation by evaluator (contribution to selected MAE, latency measured separately)"
@@ -194,11 +212,10 @@ fn report_breakdown(
         "Evaluator", "Positions", "Share", "MAE (cp)", "ns/eval", "Contribution cp"
     );
     for (i, name) in names.no_null_iter().enumerate() {
-        let indices = rows.column("index")?.list()?.get_as_series(i).unwrap();
-        let group: Vec<_> = indices
-            .idx()?
-            .no_null_iter()
-            .map(|j| boards[j as usize])
+        let id = rows.column("evaluator")?.u32()?.get(i).unwrap() as usize;
+        let group: Vec<_> = timing.indices[id]
+            .iter()
+            .map(|&j| timing.boards[j])
             .collect();
         let count = group.len();
         let share = rows.column("share")?.f64()?.get(i).unwrap();
@@ -338,19 +355,22 @@ fn main() -> Result<()> {
     let mut config = Config::window(offset, sequences)?;
     config.dataset.validation_only = fast;
     let limit = config.mae.limit_cp;
-    let scores = Scores::collect(&config, &targets, &state, trace, breakdown)?;
+    let (totals, timing) = score(&config, &targets, &state, trace, breakdown)?;
+    let summary = if totals.height() == 0 {
+        DataFrame::empty()
+    } else {
+        aggregate(totals.clone(), &["validation"])?
+    };
     println!("MAE (±{limit} cp)");
     if !fast {
-        scores.training.report("Training");
+        report(&summary, false)?;
     }
-    scores.validation.report("Validation");
-    let validation_positions = scores.validation.count();
-    let Some(mae_cp) = scores.validation.mean_cp() else {
+    let Some((validation_positions, mae_cp)) = report(&summary, true)? else {
         ensure!(!save && !full, "no validation positions to compare");
         println!("Evaluation latency: n/a");
         return Ok(());
     };
-    let timed = if trace { &positions } else { &scores.boards };
+    let timed = if trace { &positions } else { &timing.boards };
     let current = Baseline {
         parquet: config.dataset.parquet,
         sequences: config.dataset.sequences,
@@ -365,8 +385,8 @@ fn main() -> Result<()> {
     if breakdown {
         report_breakdown(
             &state,
-            breakdown_table(scores.errors)?,
-            &scores.boards,
+            breakdown_table(totals, validation_positions)?,
+            &timing,
             fast,
         )?;
     }
@@ -431,21 +451,15 @@ mod tests {
 
     #[test]
     fn contributions_sum_to_selected_mae() {
-        let errors = UInt64Chunked::from_vec("error".into(), vec![40, 10, 20, 30]);
-        let rows = breakdown_table(df!("evaluator" => ["a","b","b","b"],"error"=>errors).unwrap())
-            .unwrap();
-        assert_eq!(
-            rows.column("evaluator").unwrap().str().unwrap().get(0),
-            Some("b")
-        );
-        let indices = rows
-            .column("index")
-            .unwrap()
-            .list()
-            .unwrap()
-            .get_as_series(0)
-            .unwrap();
-        assert_eq!(indices.idx().unwrap().cont_slice().unwrap(), &[1, 2, 3]);
+        let totals = df!(
+            "validation" => [true, true, true, false], "evaluator" => [0u32, 1, 1, 0],
+            "count" => [1u64,1,2,100], "error"=>[40u64,10,50,200]
+        )
+        .unwrap();
+        let summary = aggregate(totals.clone(), &["validation"]).unwrap();
+        assert_eq!(report(&summary, true).unwrap(), Some((4, 25.)));
+        assert_eq!(report(&summary, false).unwrap(), Some((100, 2.)));
+        let rows = breakdown_table(totals, 4).unwrap();
         let values = |name| {
             rows.column(name)
                 .unwrap()

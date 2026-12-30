@@ -223,13 +223,12 @@ impl Evaluator for Pawns {
     #[cfg(feature = "training")]
     fn train(
         &mut self,
-        samples: &dyn crate::Samples,
+        samples: &polars_core::prelude::DataFrame,
         limit: i32,
         config: &crate::TrainingConfig,
     ) -> anyhow::Result<crate::TrainingLoss> {
-        let before = crate::total_error(self, samples, limit);
-        let rows: Vec<_> = samples
-            .rows()
+        let before = crate::total_error(self, samples, limit)?;
+        let rows: Vec<_> = crate::sample::samples(samples)?
             .map(|s| {
                 (
                     features(&s.board, s.white_to_move),
@@ -239,7 +238,7 @@ impl Evaluator for Pawns {
             })
             .collect();
         let candidate = Self(Ensemble::fit(rows, &config.pawns));
-        let after = crate::total_error(&candidate, samples, limit);
+        let after = crate::total_error(&candidate, samples, limit)?;
         if after < before {
             *self = candidate;
         }

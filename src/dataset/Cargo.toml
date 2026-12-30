@@ -4,6 +4,9 @@ version = "0.1.0"
 edition.workspace = true
 publish = false
 
+[features]
+polars = ["dep:polars", "chess-eval/frames"]
+
 [dependencies]
 polars = { optional = true, version = "0.55.2", default-features = false, features = ["lazy", "parquet", "dtype-i16", "async", "partition_by"] }
 anyhow = "1"

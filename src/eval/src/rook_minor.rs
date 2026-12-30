@@ -89,17 +89,17 @@ impl Evaluator for RookMinor {
     #[cfg(feature = "training")]
     fn train(
         &mut self,
-        samples: &dyn crate::Samples,
+        samples: &polars_core::prelude::DataFrame,
         limit: i32,
         config: &crate::TrainingConfig,
     ) -> anyhow::Result<crate::TrainingLoss> {
         let mut cells = vec![Vec::new(); SIZE];
-        for s in samples.rows() {
+        for s in crate::sample::samples(samples)? {
             let (i, sign) = cell(&s.board, s.white_to_move);
             let target = sign * s.search_cp.clamp(-limit, limit);
             cells[i].push((f64::from(target) * s.units_per_pawn / 100.).round() as i16);
         }
-        let before = crate::total_error(self, samples, limit);
+        let before = crate::total_error(self, samples, limit)?;
         let mut candidate = self.clone();
         for (value, targets) in candidate.0.iter_mut().zip(&mut cells) {
             if targets.len() >= config.rook_minor.min_cell_samples {
@@ -107,7 +107,7 @@ impl Evaluator for RookMinor {
                 *value = *targets.select_nth_unstable(middle).1;
             }
         }
-        let after = crate::total_error(&candidate, samples, limit);
+        let after = crate::total_error(&candidate, samples, limit)?;
         if after < before {
             *self = candidate;
         }
@@ -146,14 +146,15 @@ mod tests {
     #[test]
     fn fits_the_median_from_the_rooks_perspective() {
         let mut table = RookMinor([0; SIZE]);
-        let samples: Vec<_> = (0..11)
-            .map(|i| crate::Sample::test("7k/4n3/8/8/8/8/R7/1K6 b", if i == 0 { -300 } else { -5 }))
-            .collect();
+        let mut targets = [-5; 11];
+        targets[0] = -300;
+        let samples = crate::sample::test_frame("7k/4n3/8/8/8/8/R7/1K6 b", &targets);
+        let board = crate::boards(&samples).unwrap().next().unwrap().0;
         let loss = table
             .train(&samples, 300, &crate::TrainingConfig::test())
             .unwrap();
         assert!(loss.after < loss.before);
-        assert_eq!(table.eval(&samples[0].board, true), 15);
-        assert_eq!(table.eval(&samples[0].board, false), -15);
+        assert_eq!(table.eval(&board, true), 15);
+        assert_eq!(table.eval(&board, false), -15);
     }
 }

@@ -1,92 +1,60 @@
 use anyhow::{Context, Result, ensure};
-use chess_dataset::{
-    Config, Mae, Targets, Task,
-    parquet::{EVALUATORS, positions},
-};
-use chess_eval::{
-    EvalState, Evaluator, EvaluatorId, Sample, Samples, TrainingConfig, TrainingLoss, total_error,
-};
+use chess_dataset::{Config, Targets, Task, parquet::Partition};
+use chess_eval::{EvalState, Evaluator, EvaluatorId, TrainingConfig, TrainingLoss, total_error};
 use clap::Parser;
-use polars::prelude::DataFrame;
 use rayon::prelude::*;
 use std::path::Path;
 
 #[derive(Default)]
-struct Partition {
-    training: DataFrame,
-    validation: DataFrame,
+struct Totals {
+    count: usize,
+    before: u64,
+    after: u64,
 }
 
-struct Fit {
-    training: TrainingLoss,
-    validation: TrainingLoss,
-}
+impl Totals {
+    fn add(&mut self, count: usize, loss: TrainingLoss) {
+        self.count += count;
+        self.before += loss.before;
+        self.after += loss.after;
+    }
 
-fn partitions(config: &Config, targets: &Targets) -> Result<Vec<Partition>> {
-    let mut groups: Vec<_> = EVALUATORS.iter().map(|_| Partition::default()).collect();
-    config.for_each_batch(targets, |batch| {
-        for mut frame in batch.partition_by_stable(["evaluator", "validation"], true)? {
-            let id = frame.drop_in_place("evaluator")?.u32()?.get(0).unwrap();
-            let validation = frame.drop_in_place("validation")?.bool()?.get(0).unwrap();
-            let group = &mut groups[id as usize];
-            let dest = if validation {
-                &mut group.validation
-            } else {
-                &mut group.training
-            };
-            dest.vstack_mut_owned(frame)?;
+    fn report(&self, label: &str) {
+        let n = self.count as f64;
+        if self.count == 0 {
+            println!("{label} (0 positions): n/a");
+        } else {
+            println!(
+                "{label} ({} positions): {:.3} -> {:.3} cp",
+                self.count,
+                self.before as f64 / n,
+                self.after as f64 / n
+            );
         }
-        Ok(())
-    })?;
-    Ok(groups)
-}
-
-struct Rows<I>(I);
-
-impl<I: ExactSizeIterator<Item = Sample> + Clone> Samples for Rows<I> {
-    fn rows(&self) -> Box<dyn ExactSizeIterator<Item = Sample> + '_> {
-        Box::new(self.0.clone())
     }
 }
 
-fn error(frame: &DataFrame, model: &dyn Evaluator, limit: i32) -> Result<u64> {
-    if frame.height() == 0 {
-        return Ok(0);
-    }
-    Ok(total_error(
-        model,
-        &Rows(positions(frame)?.map(|p| p.sample())),
-        limit,
-    ))
-}
-
-impl Partition {
-    fn fit(
-        &mut self,
-        model: &mut dyn Evaluator,
-        limit: i32,
-        config: &TrainingConfig,
-    ) -> Result<Fit> {
-        let before = error(self.validation.rechunk_mut(), model, limit)?;
-        let training = if self.training.height() == 0 {
-            TrainingLoss {
-                before: 0,
-                after: 0,
-            }
-        } else {
-            let rows = Rows(positions(self.training.rechunk_mut())?.map(|p| p.sample()));
-            model.train(&rows, limit, config)?
-        };
-        let after = if training.after < training.before {
-            error(&self.validation, model, limit)?
-        } else {
-            before
-        };
-        Ok(Fit {
-            training,
-            validation: TrainingLoss { before, after },
-        })
-    }
+fn fit(
+    data: &Partition,
+    model: &mut dyn Evaluator,
+    limit: i32,
+    config: &TrainingConfig,
+) -> Result<(TrainingLoss, TrainingLoss)> {
+    let before = total_error(model, &data.validation, limit)?;
+    let loss = if data.training.height() == 0 {
+        TrainingLoss {
+            before: 0,
+            after: 0,
+        }
+    } else {
+        model.train(&data.training, limit, config)?
+    };
+    let after = if loss.after < loss.before {
+        total_error(model, &data.validation, limit)?
+    } else {
+        before
+    };
+    Ok((loss, TrainingLoss { before, after }))
 }
 
 #[derive(Parser)]
@@ -152,51 +120,47 @@ fn main() -> Result<()> {
     let config = Config::window(offset, sequences)?;
     let limit = config.mae.limit_cp;
     let settings = TrainingConfig::load(Path::new("config/train.toml"))?;
-    let mut partitions = partitions(&config, &targets)?;
-    let mut training = Mae::default();
-    let mut validation = Mae::default();
-    for (i, &id) in EVALUATORS
-        .iter()
-        .enumerate()
-        .filter(|(_, id)| EvaluatorId::FIXED.contains(id))
-    {
-        let group = &mut partitions[i];
+    let partitions = config.partitions(&targets)?;
+    let mut training = Totals::default();
+    let mut validation = Totals::default();
+    for &id in EvaluatorId::FIXED {
+        let group = &partitions[id.index()];
         for (frame, metric) in [
-            (&mut group.training, &mut training),
-            (&mut group.validation, &mut validation),
+            (&group.training, &mut training),
+            (&group.validation, &mut validation),
         ] {
-            let value = error(frame.rechunk_mut(), state.evaluator(id), limit)?;
-            metric.add(frame.height(), value, Some(value));
+            let value = total_error(state.evaluator(id), frame, limit)?;
+            metric.add(
+                frame.height(),
+                TrainingLoss {
+                    before: value,
+                    after: value,
+                },
+            );
         }
     }
     // Fit independent routes concurrently, then save and report in registry order.
     let mut jobs: Vec<_> = state
         .instances()
-        .zip(partitions)
-        .enumerate()
-        .filter_map(|(i, ((id, model), group))| {
-            assert_eq!(EVALUATORS[i], id);
-            (group.training.height() + group.validation.height() > 0).then_some((id, model, group))
+        .filter_map(|(id, model)| {
+            let group = &partitions[id.index()];
+            (group.training.height() + group.validation.height() > 0).then_some((model, group))
         })
         .collect();
     let results: Vec<_> = jobs
         .par_iter_mut()
-        .map(|(_, model, samples)| samples.fit(*model, limit, &settings))
+        .map(|(model, data)| fit(data, *model, limit, &settings))
         .collect::<Result<_>>()?;
-    for ((id, evaluator, group), fit) in jobs.into_iter().zip(results) {
-        validation.add(
-            group.validation.height(),
-            fit.validation.before,
-            Some(fit.validation.after),
-        );
+    for ((evaluator, group), (loss, valid)) in jobs.into_iter().zip(results) {
+        let id = group.evaluator;
+        validation.add(group.validation.height(), valid);
         let n = group.training.height();
         if n == 0 {
             continue;
         }
         let name = id.name();
         let initialize = cold.contains(&id);
-        let loss = fit.training;
-        training.add(n, loss.before, Some(loss.after));
+        training.add(n, loss);
         let path = id.weight_path(&output);
         evaluator
             .save(&path)

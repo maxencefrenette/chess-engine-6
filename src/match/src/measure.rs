@@ -1,7 +1,7 @@
 use crate::Experiment;
 use anyhow::{Result, ensure};
-use chess_dataset::{Config, Split, Targets};
-use chess_eval::{chess_init, experiment};
+use chess_dataset::{Config, Targets};
+use chess_eval::{EvaluatorId, chess_init, experiment, samples};
 use std::time::{Duration, Instant};
 
 // Measure at match time. Re-fitting saved games must not depend on which
@@ -26,19 +26,22 @@ pub fn inputs(trial: Experiment) -> Result<String> {
 }
 
 fn validation(amplitude: u32) -> Result<(f64, f64)> {
-    let config = Config::load()?;
+    let mut config = Config::load()?;
+    config.dataset.validation_only = true;
     let engine = chess_init();
     let (mut base, mut noisy, mut n) = (0, 0, 0_u64);
-    config.for_each_sample(&Targets::default(), |id, split, s| {
-        if split != Split::Validation {
-            return;
+    let models: Vec<_> = EvaluatorId::all().map(|id| engine.evaluator(id)).collect();
+    config.for_each_batch(&Targets::default(), |frame| {
+        let ids = frame.column("evaluator")?.u32()?.no_null_iter();
+        for (id, s) in ids.zip(samples(&frame)?) {
+            let score = models[id as usize].eval(&s.board, s.white_to_move);
+            let offset = experiment::noise(&s.board, s.white_to_move, amplitude as i32);
+            let error = |v| s.residual_from_score(v, config.mae.limit_cp).unsigned_abs();
+            base += error(score);
+            noisy += error(score + offset);
+            n += 1;
         }
-        let score = engine.evaluator(id).eval(&s.board, s.white_to_move);
-        let offset = experiment::noise(&s.board, s.white_to_move, amplitude as i32);
-        let error = |v| s.residual_from_score(v, config.mae.limit_cp).unsigned_abs();
-        base += error(score);
-        noisy += error(score + offset);
-        n += 1;
+        Ok(())
     })?;
     ensure!(n > 0, "no validation positions");
     println!(

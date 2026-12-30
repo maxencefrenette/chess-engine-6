@@ -494,7 +494,6 @@ dependencies = [
  "chess-dataset",
  "chess-eval",
  "clap",
- "polars",
  "rayon",
 ]
 

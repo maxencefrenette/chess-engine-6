@@ -62,48 +62,8 @@ impl Position {
                 | ((b.bishops & color).count_ones() << 4)
                 | (b.knights & color).count_ones()
         };
-        material_key(side(b.white), side(b.black))
-    }
-}
-
-fn material_key(x: u32, y: u32) -> u32 {
-    x.max(y) << 16 | x.min(y)
-}
-
-#[derive(Default)]
-pub struct Mae {
-    count: usize,
-    before: u64,
-    after: Option<u64>,
-}
-
-impl Mae {
-    pub fn count(&self) -> usize {
-        self.count
-    }
-
-    pub fn mean_cp(&self) -> Option<f64> {
-        (self.count > 0).then(|| self.before as f64 / self.count as f64)
-    }
-
-    pub fn add(&mut self, count: usize, before: u64, after: Option<u64>) {
-        self.count += count;
-        self.before += before;
-        if let Some(after) = after {
-            *self.after.get_or_insert(0) += after;
-        }
-    }
-
-    pub fn report(&self, name: &str) {
-        let Some(mean) = self.mean_cp() else {
-            println!("{name} (0 positions): n/a");
-            return;
-        };
-        print!("{name} ({} positions): {mean:.3}", self.count);
-        if let Some(error) = self.after {
-            print!(" -> {:.3}", error as f64 / self.count as f64);
-        }
-        println!(" cp");
+        let (x, y) = (side(b.white), side(b.black));
+        x.max(y) << 16 | x.min(y)
     }
 }
 

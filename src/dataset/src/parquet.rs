@@ -1,10 +1,9 @@
 //! Lazy scans over the Hive partitions produced by chess-convert.
 use super::{Position, Split, Targets};
 use anyhow::{Context, Result, ensure};
-use chess_eval::{EvalBoard, EvaluatorId, Sample};
+use chess_eval::EvaluatorId;
 use polars::prelude::*;
 use serde::Deserialize;
-use std::{collections::HashMap, sync::LazyLock};
 use std::{
     fs,
     path::{Path, PathBuf},
@@ -60,12 +59,7 @@ impl Config {
         if self.dataset.validation_only {
             predicate = predicate.and(validation.clone());
         }
-        let routes: HashMap<_, _> = EVALUATORS
-            .iter()
-            .enumerate()
-            .filter(|(_, id)| targets.matches(**id))
-            .map(|(i, &id)| (id, i as u32))
-            .collect();
+        let selected: Vec<_> = EvaluatorId::all().map(|id| targets.matches(id)).collect();
         let query = scan(
             &self.dataset.parquet,
             self.dataset.offset,
@@ -74,10 +68,21 @@ impl Config {
         )?
         .with_column(validation.alias("validation"));
         batches(query, |mut data| {
+            let mut cp = Vec::with_capacity(data.height());
+            let mut units = Vec::with_capacity(data.height());
             let ids: UInt32Chunked = positions(&data)?
-                .map(|p| routes.get(&p.board.evaluator_id()).copied())
+                .map(|p| {
+                    let id = p.board.evaluator_id().index();
+                    let sample = p.sample();
+                    cp.push(sample.search_cp);
+                    units.push(sample.units_per_pawn);
+                    selected[id].then_some(id as u32)
+                })
                 .collect();
             data.drop_in_place("sequence_id")?;
+            data.drop_in_place("score")?;
+            data.with_column(Column::new("search_cp".into(), cp))?;
+            data.with_column(Column::new("units_per_pawn".into(), units))?;
             data.with_column(ids.with_name("evaluator".into()).into_column())?;
             if data.column("evaluator")?.null_count() != 0 {
                 data = data.filter(&data.column("evaluator")?.is_not_null())?;
@@ -89,33 +94,42 @@ impl Config {
         })
     }
 
-    pub fn for_each_sample(
-        &self,
-        targets: &Targets,
-        mut visit: impl FnMut(EvaluatorId, Split, Sample),
-    ) -> Result<()> {
-        self.for_each_batch(targets, |frame| {
-            let ids = frame.column("evaluator")?.u32()?.no_null_iter();
-            let validation = frame.column("validation")?.bool()?.no_null_iter();
-            for ((id, valid), p) in ids.zip(validation).zip(positions(&frame)?) {
-                let split = if valid {
-                    Split::Validation
+    /// Stable groups keep the seeded optimizer's input order across scan batches.
+    pub fn partitions(&self, targets: &Targets) -> Result<Vec<Partition>> {
+        let mut groups: Vec<_> = EvaluatorId::all()
+            .map(|evaluator| Partition {
+                evaluator,
+                training: DataFrame::empty(),
+                validation: DataFrame::empty(),
+            })
+            .collect();
+        self.for_each_batch(targets, |batch| {
+            for mut frame in batch.partition_by_stable(["evaluator", "validation"], true)? {
+                let index = frame.drop_in_place("evaluator")?.u32()?.get(0).unwrap();
+                let validation = frame.drop_in_place("validation")?.bool()?.get(0).unwrap();
+                let group = &mut groups[index as usize];
+                let dest = if validation {
+                    &mut group.validation
                 } else {
-                    Split::Training
+                    &mut group.training
                 };
-                visit(EVALUATORS[id as usize], split, p.sample());
+                dest.vstack_mut_owned(frame)?;
             }
             Ok(())
-        })
+        })?;
+        for group in &mut groups {
+            group.training.rechunk_mut();
+            group.validation.rechunk_mut();
+        }
+        Ok(groups)
     }
 }
 
-// Only used inside a process. The registry order can change between builds.
-pub static EVALUATORS: LazyLock<Vec<EvaluatorId>> = LazyLock::new(|| {
-    EvaluatorId::trainable()
-        .chain(EvaluatorId::FIXED.iter().copied())
-        .collect()
-});
+pub struct Partition {
+    pub evaluator: EvaluatorId,
+    pub training: DataFrame,
+    pub validation: DataFrame,
+}
 
 /// Scan the first complete sequences and push the candidate predicate into Polars.
 pub fn read(
@@ -233,35 +247,13 @@ fn schema() -> Schema {
     ])
 }
 
-/// Borrow the columns of a single contiguous position batch.
-pub fn positions(data: &DataFrame) -> Result<impl ExactSizeIterator<Item = Position> + Clone + '_> {
+pub fn positions(data: &DataFrame) -> Result<impl ExactSizeIterator<Item = Position> + '_> {
     let scores = data.column("score")?.i16()?.cont_slice()?;
-    let turns = data.column("white_to_move")?.bool()?;
-    let bits = |name| data.column(name)?.u64()?.cont_slice();
-    let white = bits("white")?;
-    let pawns = bits("pawns")?;
-    let knights = bits("knights")?;
-    let bishops = bits("bishops")?;
-    let rooks = bits("rooks")?;
-    let queens = bits("queens")?;
-    let kings = bits("kings")?;
-    Ok((0..data.height()).map(move |i| {
-        let white_to_move = turns.get(i).unwrap();
-        let occupied = pawns[i] | knights[i] | bishops[i] | rooks[i] | queens[i] | kings[i];
-        let board = EvalBoard {
-            white: white[i],
-            black: occupied & !white[i],
-            pawns: pawns[i],
-            knights: knights[i],
-            bishops: bishops[i],
-            rooks: rooks[i],
-            queens: queens[i],
-            kings: kings[i],
-        };
-        Position {
+    Ok(chess_eval::boards(data)?
+        .zip(scores)
+        .map(|((board, white_to_move), &score)| Position {
             board,
-            score: scores[i],
             white_to_move,
-        }
-    }))
+            score,
+        }))
 }

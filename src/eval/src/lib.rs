@@ -28,7 +28,9 @@ pub use bitboard::EvalBoard;
 #[cfg(feature = "scoring")]
 pub use sample::Sample;
 #[cfg(feature = "training")]
-pub use sample::{Samples, total_error};
+pub use sample::total_error;
+#[cfg(feature = "frames")]
+pub use sample::{boards, samples};
 
 use activity::Activity;
 pub use registry::{EvaluatorId, GeneralId, MaterialFamily, PawnId, QueenlessId};
@@ -63,11 +65,11 @@ pub trait Evaluator: Send + Sync {
     #[cfg(feature = "training")]
     fn train(
         &mut self,
-        samples: &dyn crate::Samples,
+        samples: &polars_core::prelude::DataFrame,
         limit: i32,
         _config: &TrainingConfig,
     ) -> anyhow::Result<TrainingLoss> {
-        let before = total_error(self, samples, limit);
+        let before = total_error(self, samples, limit)?;
         Ok(TrainingLoss {
             before,
             after: before,

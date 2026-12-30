@@ -1,4 +1,6 @@
 use crate::{EvalBoard, Evaluator};
+#[cfg(feature = "frames")]
+use polars_core::prelude::*;
 
 #[derive(Clone, Copy)]
 pub struct Sample {
@@ -48,29 +50,75 @@ pub(super) fn to_cp(score: i32, units_per_pawn: f64) -> i32 {
     (100.0 * f64::from(score) / units_per_pawn).round() as i32
 }
 
-/// Replay a partition for fitting and scoring without copying it into a Vec.
-#[cfg(feature = "training")]
-pub trait Samples {
-    fn rows(&self) -> Box<dyn ExactSizeIterator<Item = Sample> + '_>;
+/// Borrow the columns of a single contiguous position batch.
+#[cfg(feature = "frames")]
+pub fn boards(
+    data: &DataFrame,
+) -> anyhow::Result<impl ExactSizeIterator<Item = (EvalBoard, bool)> + '_> {
+    let turns = data.column("white_to_move")?.bool()?;
+    anyhow::ensure!(turns.null_count() == 0, "null side to move");
+    let bits = |name| data.column(name)?.u64()?.cont_slice();
+    let white = bits("white")?;
+    let pawns = bits("pawns")?;
+    let knights = bits("knights")?;
+    let bishops = bits("bishops")?;
+    let rooks = bits("rooks")?;
+    let queens = bits("queens")?;
+    let kings = bits("kings")?;
+    Ok((0..data.height()).map(move |i| {
+        let white_to_move = turns.get(i).unwrap();
+        let occupied = pawns[i] | knights[i] | bishops[i] | rooks[i] | queens[i] | kings[i];
+        let board = EvalBoard {
+            white: white[i],
+            black: occupied & !white[i],
+            pawns: pawns[i],
+            knights: knights[i],
+            bishops: bishops[i],
+            rooks: rooks[i],
+            queens: queens[i],
+            kings: kings[i],
+        };
+        (board, white_to_move)
+    }))
 }
 
-#[cfg(feature = "training")]
-impl<T: AsRef<[Sample]>> Samples for T {
-    fn rows(&self) -> Box<dyn ExactSizeIterator<Item = Sample> + '_> {
-        Box::new(self.as_ref().iter().copied())
-    }
+#[cfg(feature = "frames")]
+pub fn samples(data: &DataFrame) -> anyhow::Result<impl ExactSizeIterator<Item = Sample> + '_> {
+    let targets = data.column("search_cp")?.i32()?.cont_slice()?;
+    let units = data.column("units_per_pawn")?.f64()?.cont_slice()?;
+    Ok(boards(data)?
+        .enumerate()
+        .map(move |(i, (board, white_to_move))| Sample {
+            board,
+            white_to_move,
+            search_cp: targets[i],
+            units_per_pawn: units[i],
+        }))
 }
 
 #[cfg(feature = "training")]
 pub fn total_error(
     evaluator: &(impl Evaluator + ?Sized),
-    samples: &dyn Samples,
+    data: &DataFrame,
     limit: i32,
-) -> u64 {
-    samples
-        .rows()
+) -> anyhow::Result<u64> {
+    if data.height() == 0 {
+        return Ok(0);
+    }
+    Ok(samples(data)?
         .map(|s| s.residual(evaluator, limit).unsigned_abs())
-        .sum()
+        .sum())
+}
+
+#[cfg(all(test, feature = "training"))]
+pub(super) fn test_frame(fen: &str, targets: &[i32]) -> DataFrame {
+    let (b, turn) = crate::bitboard::position(fen);
+    let n = targets.len();
+    df!("white"=>vec![b.white;n], "pawns"=>vec![b.pawns;n], "knights"=>vec![b.knights;n],
+        "bishops"=>vec![b.bishops;n], "rooks"=>vec![b.rooks;n], "queens"=>vec![b.queens;n],
+        "kings"=>vec![b.kings;n], "white_to_move"=>vec![turn;n],
+        "search_cp"=>targets, "units_per_pawn"=>vec![300.0;n])
+    .unwrap()
 }
 
 #[cfg(test)]

@@ -14,6 +14,8 @@ pub enum MaterialFamily {
     Rooks,
     Queens,
     Other,
+    // QRBN counts per side, larger key first, in a mixed material partition.
+    Exact(u32),
 }
 
 const GENERAL: &[MaterialFamily] = &[Other];
@@ -21,6 +23,7 @@ const GENERAL_WITH_QUEENS: &[MaterialFamily] = &[Other, Queens];
 // Pawnless positions in the specialist families still reach the general endgame evaluators.
 const SMALL: &[MaterialFamily] = &[Other, Queens, Bishops, Knights, BishopKnight, Rooks];
 
+#[derive(Clone, Copy)]
 struct Metadata {
     name: &'static str,
     range: (u32, u32),
@@ -187,11 +190,13 @@ registry! { GeneralId, GENERAL_REGISTRY,
 // Unlisted balances continue to use their family evaluator.
 macro_rules! queenless_registry {
     ($($id:ident => $metadata:tt,)* ;
+     $(exact $path:literal $key:literal { $($class:ident: $n:literal,)+ })+
      $(split $parent:ident ($folder:literal, $family:ident) {
          $(($a:literal, $b:literal) => $child:ident: $name:literal,)+
      })+) => {
         registry! { QueenlessId, QUEENLESS_REGISTRY,
             $($id => $metadata,)*
+            $($($class => (concat!("endgame/", $path, "/", stringify!($class)), $n, $n, &[Exact($key)]),)+)+
             $($($child => (concat!("endgame/", $folder, "/", $name),
                            4 + $a + $b, 4 + $a + $b, &[$family]),)+)+
         }
@@ -243,37 +248,30 @@ queenless_registry! {
     KRPPPPvKRPPP => ("endgame/rooks/KRPPPPvKRPPP", 11, 11, &[Rooks]),
     KRPPPPvKRPPPP => ("endgame/rooks/KRPPPPvKRPPPP", 12, 12, &[Rooks]),
 
-    KRBPPvKRBP => ("endgame/rbvrb-opposite/KRBPPvKRBP", 9, 9, &[Other]),
-    KRBPPPvKRBPP => ("endgame/rbvrb-opposite/KRBPPPvKRBPP", 11, 11, &[Other]),
-    KRBPPPPvKRBPPP => ("endgame/rbvrb-opposite/KRBPPPPvKRBPPP", 13, 13, &[Other]),
-    KRBPPPPPvKRBPPPP => ("endgame/rbvrb-opposite/KRBPPPPPvKRBPPPP", 15, 15, &[Other]),
-    KRBPPvKRBPP => ("endgame/rbvrb-opposite/KRBPPvKRBPP", 10, 10, &[Other]),
-    KRBPPPvKRBPPP => ("endgame/rbvrb-opposite/KRBPPPvKRBPPP", 12, 12, &[Other]),
-    KRBPPPPvKRBPPPP => ("endgame/rbvrb-opposite/KRBPPPPvKRBPPPP", 14, 14, &[Other]),
-    KRBPPPPPvKRBPPPPP => ("endgame/rbvrb-opposite/KRBPPPPPvKRBPPPPP", 16, 16, &[Other]),
-
-    KRNPPvKRBP => ("endgame/rbvrn/KRNPPvKRBP", 9, 9, &[Other]),
-    KRBPPvKRNP => ("endgame/rbvrn/KRBPPvKRNP", 9, 9, &[Other]),
-    KRNPPPvKRBPP => ("endgame/rbvrn/KRNPPPvKRBPP", 11, 11, &[Other]),
-    KRBPPPvKRNPP => ("endgame/rbvrn/KRBPPPvKRNPP", 11, 11, &[Other]),
-    KRNPPPPvKRBPPP => ("endgame/rbvrn/KRNPPPPvKRBPPP", 13, 13, &[Other]),
-    KRBPPPPvKRNPPP => ("endgame/rbvrn/KRBPPPPvKRNPPP", 13, 13, &[Other]),
-    KRNPPPPPvKRBPPPP => ("endgame/rbvrn/KRNPPPPPvKRBPPPP", 15, 15, &[Other]),
-    KRBPPPPPvKRNPPPP => ("endgame/rbvrn/KRBPPPPPvKRNPPPP", 15, 15, &[Other]),
-
-    KRNPPvKRNP => ("endgame/rnvrn/KRNPPvKRNP", 9, 9, &[Other]),
-    KRNPPvKRNPP => ("endgame/rnvrn/KRNPPvKRNPP", 10, 10, &[Other]),
-    KRNPPPvKRNPP => ("endgame/rnvrn/KRNPPPvKRNPP", 11, 11, &[Other]),
-    KRNPPPvKRNPPP => ("endgame/rnvrn/KRNPPPvKRNPPP", 12, 12, &[Other]),
-    KRNPPPPvKRNPPP => ("endgame/rnvrn/KRNPPPPvKRNPPP", 13, 13, &[Other]),
-    KRNPPPPvKRNPPPP => ("endgame/rnvrn/KRNPPPPvKRNPPPP", 14, 14, &[Other]),
-    KRNPPPPPvKRNPPPP => ("endgame/rnvrn/KRNPPPPPvKRNPPPP", 15, 15, &[Other]),
-
     BishopsSame => ("endgame/bvb-same", 5, 20, &[Bishops]),
     BishopsOpposite => ("endgame/bvb-opposite", 6, 20, &[Bishops]),
     BishopKnight => ("endgame/bvn", 5, 20, &[BishopKnight]),
     Knights => ("endgame/nvn", 5, 20, &[Knights]),
     ;
+
+    exact "rbvrb-opposite" 0x0110_0110 {
+        KRBPPvKRBP: 9, KRBPPPvKRBPP: 11,
+        KRBPPPPvKRBPPP: 13, KRBPPPPPvKRBPPPP: 15,
+        KRBPPvKRBPP: 10, KRBPPPvKRBPPP: 12,
+        KRBPPPPvKRBPPPP: 14, KRBPPPPPvKRBPPPPP: 16,
+    }
+    exact "rbvrn" 0x0110_0101 {
+        KRNPPvKRBP: 9, KRBPPvKRNP: 9,
+        KRNPPPvKRBPP: 11, KRBPPPvKRNPP: 11,
+        KRNPPPPvKRBPPP: 13, KRBPPPPvKRNPPP: 13,
+        KRNPPPPPvKRBPPPP: 15, KRBPPPPPvKRNPPPP: 15,
+    }
+    exact "rnvrn" 0x0101_0101 {
+        KRNPPvKRNP: 9, KRNPPvKRNPP: 10,
+        KRNPPPvKRNPP: 11, KRNPPPvKRNPPP: 12,
+        KRNPPPPvKRNPPP: 13, KRNPPPPvKRNPPPP: 14,
+        KRNPPPPPvKRNPPPP: 15,
+    }
 
     split BishopsOpposite ("bvb-opposite", Bishops) {
         (1, 1) => OppositeKBPvKBP: "KBPvKBP",
@@ -423,56 +421,45 @@ impl EvaluatorId {
             .chain(PAWN_REGISTRY.iter().map(|e| Self::Pawns(e.id)))
     }
 
-    fn metadata(self) -> &'static Metadata {
+    pub fn all() -> impl Iterator<Item = Self> {
+        Self::trainable().chain(Self::FIXED.iter().copied())
+    }
+
+    /// Dense, build-local column values. Never persist these in Parquet.
+    pub fn index(self) -> usize {
+        let q = GENERAL_REGISTRY.len();
+        let r = q + QUEENLESS_REGISTRY.len();
         match self {
-            Self::Pawns(id) => &PAWN_REGISTRY[id as usize].metadata,
-            Self::KRvKB => &Metadata {
-                name: "endgame/KRvKB",
-                range: (4, 4),
-                families: &[Other],
-            },
-            Self::KRvKN => &Metadata {
-                name: "endgame/KRvKN",
-                range: (4, 4),
-                families: &[Other],
-            },
-            Self::KRvK => &Metadata {
-                name: "endgame/KRvK",
-                range: (3, 3),
-                families: &[Other],
-            },
-            Self::KQvK => &Metadata {
-                name: "endgame/KQvK",
-                range: (3, 3),
-                families: &[Other],
-            },
-            Self::KRvKR => &Metadata {
-                name: "endgame/KRvKR",
-                range: (4, 4),
-                families: &[Rooks],
-            },
-            Self::MinorDuel => &Metadata {
-                name: "endgame/minor-duel",
-                range: (4, 4),
-                families: &[Knights, BishopKnight],
-            },
-            Self::KBPvKB => &Metadata {
-                name: "endgame/bvb-opposite/KBPvKB",
-                range: (5, 5),
-                families: &[Bishops],
-            },
-            Self::Draw => &Metadata {
-                name: "draw",
-                range: (2, 20),
-                families: &[Other, Pawns, Bishops],
-            },
-            Self::KPvK => &Metadata {
-                name: "endgame/KPvK",
-                range: (3, 3),
-                families: &[Pawns],
-            },
-            Self::Queenless(id) => &QUEENLESS_REGISTRY[id as usize].metadata,
-            Self::General(id) => &GENERAL_REGISTRY[id as usize].metadata,
+            Self::General(id) => id as usize,
+            Self::Queenless(id) => q + id as usize,
+            Self::KRvKB => r,
+            Self::KRvKN => r + 1,
+            Self::Pawns(id) => r + 2 + id as usize,
+            fixed => {
+                r + 2 + PAWN_REGISTRY.len() + Self::FIXED.iter().position(|&x| x == fixed).unwrap()
+            }
+        }
+    }
+
+    fn metadata(self) -> Metadata {
+        let (name, range, families): (_, _, &'static [MaterialFamily]) = match self {
+            Self::Pawns(id) => return PAWN_REGISTRY[id as usize].metadata,
+            Self::General(id) => return GENERAL_REGISTRY[id as usize].metadata,
+            Self::Queenless(id) => return QUEENLESS_REGISTRY[id as usize].metadata,
+            Self::KRvKB => ("endgame/KRvKB", (4, 4), &[Exact(0x0100_0010)]),
+            Self::KRvKN => ("endgame/KRvKN", (4, 4), &[Exact(0x0100_0001)]),
+            Self::KRvK => ("endgame/KRvK", (3, 3), &[Exact(0x0100_0000)]),
+            Self::KQvK => ("endgame/KQvK", (3, 3), &[Exact(0x1000_0000)]),
+            Self::KRvKR => ("endgame/KRvKR", (4, 4), &[Rooks]),
+            Self::MinorDuel => ("endgame/minor-duel", (4, 4), &[Knights, BishopKnight]),
+            Self::KBPvKB => ("endgame/bvb-opposite/KBPvKB", (5, 5), &[Bishops]),
+            Self::Draw => ("draw", (2, 20), &[Other, Pawns, Bishops]),
+            Self::KPvK => ("endgame/KPvK", (3, 3), &[Pawns]),
+        };
+        Metadata {
+            name,
+            range,
+            families,
         }
     }
 
@@ -584,6 +571,13 @@ pub(super) fn init() -> EvalState {
             "/weights/endgame/KRvKN.bin"
         )))
         .unwrap(),
+    }
+}
+
+#[test]
+fn evaluator_indices_are_dense() {
+    for (i, id) in EvaluatorId::all().enumerate() {
+        assert_eq!(id.index(), i);
     }
 }
 
