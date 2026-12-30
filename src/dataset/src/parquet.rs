@@ -24,12 +24,22 @@ pub struct MaeConfig {
 pub struct Dataset {
     pub parquet: PathBuf,
     pub sequences: usize,
+    #[serde(default)]
+    pub offset: usize,
+    #[serde(skip)]
+    pub validation_only: bool,
 }
 
 impl Config {
     pub fn load() -> Result<Self> {
+        Self::window(None, None)
+    }
+
+    pub fn window(offset: Option<usize>, sequences: Option<usize>) -> Result<Self> {
         let text = fs::read_to_string("config/eval.toml").context("reading config/eval.toml")?;
-        let config: Self = toml::from_str(&text).context("invalid config/eval.toml")?;
+        let mut config: Self = toml::from_str(&text).context("invalid config/eval.toml")?;
+        config.dataset.offset = offset.unwrap_or(config.dataset.offset);
+        config.dataset.sequences = sequences.unwrap_or(config.dataset.sequences);
         ensure!(config.mae.limit_cp > 0, "mae.limit_cp must be positive");
         ensure!(
             config.dataset.sequences > 0,
@@ -43,10 +53,16 @@ impl Config {
         targets: &Targets,
         mut visit: impl FnMut(chess_eval::EvaluatorId, Split, Sample),
     ) -> Result<()> {
-        read(
+        let mut predicate = targets.predicate();
+        if self.dataset.validation_only {
+            predicate =
+                predicate.and((col("sequence_id") % lit(Split::EVERY as i64)).eq(lit(0i64)));
+        }
+        read_range(
             &self.dataset.parquet,
+            self.dataset.offset,
             self.dataset.sequences,
-            targets.predicate(),
+            predicate,
             |sequence, position| {
                 let id = position.board.evaluator_id();
                 if targets.matches(id) {
@@ -62,8 +78,22 @@ pub fn read(
     root: &Path,
     sequences: usize,
     predicate: Expr,
+    visit: impl FnMut(usize, Position),
+) -> Result<()> {
+    read_range(root, 0, sequences, predicate, visit)
+}
+
+fn read_range(
+    root: &Path,
+    skip: usize,
+    sequences: usize,
+    predicate: Expr,
     mut visit: impl FnMut(usize, Position),
 ) -> Result<()> {
+    let last = skip
+        .checked_add(sequences)
+        .filter(|&n| n <= i64::MAX as usize)
+        .context("sequence range overflow")?;
     // The index maps sequence boundaries to blocks. A capture can put
     // positions from one sequence into several material partitions.
     let index = fs::read_to_string(root.join("_index"))
@@ -71,7 +101,7 @@ pub fn read(
     let mut paths = Vec::new();
     let mut offset = 0;
     for (block, line) in index.lines().enumerate() {
-        if offset >= sequences {
+        if offset >= last {
             break;
         }
         let mut fields = line.split_whitespace();
@@ -81,6 +111,9 @@ pub fn read(
             .parse::<usize>()?;
         ensure!(end > offset, "invalid block boundary");
         offset = end;
+        if end <= skip {
+            continue;
+        }
         for label in fields {
             ensure!(
                 label
@@ -93,8 +126,8 @@ pub fn read(
         }
     }
     ensure!(
-        offset >= sequences && sequences > 0,
-        "expected {sequences} sequences, found {offset}"
+        offset >= last && sequences > 0,
+        "expected {last} sequences, found {offset}"
     );
     let mut args = ScanArgsParquet {
         glob: false,
@@ -105,7 +138,8 @@ pub fn read(
     args.hive_options.try_parse_dates = false;
     let query = LazyFrame::scan_parquet_files(paths.into_iter().collect(), args)?
         .filter(predicate)
-        .filter(col("sequence_id").lt_eq(lit(sequences as i64)))
+        .filter(col("sequence_id").gt(lit(skip as i64)))
+        .filter(col("sequence_id").lt_eq(lit(last as i64)))
         .select(
             [
                 "sequence_id",

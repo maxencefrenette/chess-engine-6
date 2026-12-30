@@ -3,29 +3,47 @@
 Run `mise run convert` from the workspace root to convert the **entire** binpack
 from `config/eval.toml` into `dataset.parquet` (default `data/positions/`).
 The input stays in place. Training and benchmarking read the first `dataset.sequences`
-complete sequences from Parquet. The limit applies before evaluator selection.
+complete sequences from Parquet by default. Both accept `--offset N` to skip
+N sequences and `--sequences N` to set the count before evaluator selection.
+The 90/10 split always uses original sequence IDs.
 
 Both tasks accept evaluator paths relative to `weights/` without the `.bin`
 extension, or whole folders (`openings`, `middlegame`, `endgame`). With no
-arguments they use all positions. Use `--list` to see the available names. The exact evaluators
-`draw` and `kpk` are available for benchmarking only.
+arguments they use all positions. Use `--list` to see available names.
+Exact material classes also accept short names such as `KRPPPvKRPPP`.
 
 ```sh
-mise run benchmark -- --list
-mise run benchmark middlegame
-mise run benchmark endgame/bvb-same endgame/bvb-opposite
-mise run train -- --weights results/run-1 endgame/bvn
-mise run benchmark -- --weights results/run-1 endgame/bvn
-mise run train -- --from results/run-1 --weights results/run-2 endgame/bvn
+mise run train -- --weights results/run-1 --init-from endgame/rooks-6p KRPPPvKRPPP
+mise run benchmark -- --weights results/run-1 --fast KRPPPvKRPPP
+mise run benchmark -- --weights results/run-1
+mise run train -- --from results/run-1 --weights results/run-2 --offset 100000 --sequences 50000 KRPPPvKRPPP
 ```
 
 Training reads starting weights from `weights/` and initializes missing models.
-An explicit `--from DIR` requires all selected input files. Training writes to
-`--weights DIR` (default `weights/`) and refuses to replace any existing file.
-It saves unchanged models too, so you can benchmark the same selection from
-the output directory. Benchmarking defaults to `weights/` and requires all
-selected files in the chosen directory. Stockfish release builds always embed
-the repository's `weights/` files.
+An explicit `--from DIR` requires the input files to exist. With `--init-from NAME`,
+training starts each selected target from that single compatible evaluator.
+Training writes to `--weights DIR` (default `weights/`) and refuses to replace
+existing files. Benchmarking uses `--weights DIR` as an overlay. Missing models
+come from `weights/`. Invalid files fail the run. Stockfish builds always
+embed the repository's `weights/` files.
+
+`benchmark --fast` filters to validation sequences in Polars and measures one
+latency pass. Use a full run for baseline comparisons and Elo estimates.
+
+```sh
+mise run capture-trace
+mise run benchmark -- --trace-only
+mise run benchmark -- --trace --weights results/run-1
+```
+
+Capture replaces the local `data/search.trace` with evaluation calls from ten
+single-threaded Stockfish searches. Reuse that file across experiments. Timed
+searches can produce different traces on each capture. Replay measures the Rust
+entry point in recorded order and preserves repeated calls. Evaluator selections
+filter the trace. `--trace-only` skips Parquet. `--trace` keeps the usual MAE
+and uses replay for overall latency. Breakdown rows still time validation positions.
+Use `--trace --save-baseline` to replace the single local baseline with a trace run.
+Comparisons require the same trace and validation window.
 
 Targeted runs read candidate partitions once and use the engine's router to
 select matching rows. For example, both bishop-versus-bishop evaluators use

@@ -16,21 +16,10 @@ struct Samples {
 struct Fit {
     training: TrainingLoss,
     validation: TrainingLoss,
-    initialize: bool,
 }
 
 impl Samples {
-    fn fit(
-        &self,
-        path: &Path,
-        model: &mut dyn Evaluator,
-        limit: i32,
-        config: &TrainingConfig,
-    ) -> Result<Fit> {
-        let initialize = !path.try_exists()?;
-        if !initialize {
-            model.load(path)?;
-        }
+    fn fit(&self, model: &mut dyn Evaluator, limit: i32, config: &TrainingConfig) -> Result<Fit> {
         let before = total_error(model, &self.validation, limit);
         let training = if self.training.is_empty() {
             TrainingLoss {
@@ -48,7 +37,6 @@ impl Samples {
         Ok(Fit {
             training,
             validation: TrainingLoss { before, after },
-            initialize,
         })
     }
 }
@@ -62,6 +50,15 @@ struct Args {
     /// Require starting weights from this directory. Defaults to weights/ when available.
     #[arg(long, value_name = "DIR")]
     from: Option<std::path::PathBuf>,
+    /// Initialize selected targets from one compatible evaluator in the source directory.
+    #[arg(long, requires = "evaluators")]
+    init_from: Option<String>,
+    /// Number of complete sequences to read.
+    #[arg(long)]
+    sequences: Option<usize>,
+    /// Skip this many complete sequences.
+    #[arg(long)]
+    offset: Option<usize>,
     /// Print available evaluator names and exit.
     #[arg(long, conflicts_with = "evaluators")]
     list: bool,
@@ -73,6 +70,9 @@ fn main() -> Result<()> {
     let Args {
         weights: output,
         from: source,
+        init_from,
+        sequences,
+        offset,
         list,
         evaluators,
     } = Args::parse();
@@ -81,20 +81,27 @@ fn main() -> Result<()> {
     };
     // Check the entire selection before scanning Parquet. The final save also
     // refuses existing files in case two runs race for the same destination.
-    for id in EvaluatorId::trainable().filter(|&id| targets.matches(id)) {
+    let mut state = EvalState::empty();
+    let seed = init_from.as_deref().map(Targets::source).transpose()?;
+    let dir = source.as_deref().unwrap_or(Path::new("weights"));
+    let mut cold = Vec::new();
+    for (id, model) in state.instances().filter(|(id, _)| targets.matches(*id)) {
         let path = id.weight_path(&output);
         ensure!(
             !path.try_exists()? && !path.is_symlink(),
             "refusing to overwrite {}. Use --weights <new-directory>",
             path.display()
         );
-        if let Some(dir) = &source {
-            let input = id.weight_path(dir);
-            ensure!(input.is_file(), "missing input weights {}", input.display());
+        let input = seed.unwrap_or(id).weight_path(dir);
+        if seed.is_some() || source.is_some() || input.try_exists()? || input.is_symlink() {
+            model
+                .load(&input)
+                .with_context(|| format!("initializing {}", id.name()))?;
+        } else {
+            cold.push(id);
         }
     }
-    let source = source.as_deref().unwrap_or(Path::new("weights"));
-    let config = Config::load()?;
+    let config = Config::window(offset, sequences)?;
     let limit = config.mae.limit_cp;
     let settings = TrainingConfig::load(Path::new("config/train.toml"))?;
     let mut state = EvalState::empty();
@@ -123,7 +130,7 @@ fn main() -> Result<()> {
         .collect();
     let results: Vec<_> = jobs
         .par_iter_mut()
-        .map(|(id, model, samples)| samples.fit(&id.weight_path(source), *model, limit, &settings))
+        .map(|(_, model, samples)| samples.fit(*model, limit, &settings))
         .collect::<Result<_>>()?;
     for ((id, evaluator, samples), fit) in jobs.into_iter().zip(results) {
         validation.add(
@@ -136,7 +143,7 @@ fn main() -> Result<()> {
             continue;
         }
         let name = id.name();
-        let initialize = fit.initialize;
+        let initialize = cold.contains(&id);
         let loss = fit.training;
         training.add(n, loss.before, Some(loss.after));
         let path = id.weight_path(&output);

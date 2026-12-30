@@ -67,6 +67,7 @@ fn capture_crosses_families_without_changing_sequence_or_split() -> Result<()> {
         occurrences[id - 1] += 1;
     })?;
     assert_eq!(occurrences, [2; 11]);
+    check_window(&output)?;
     let mut rows = 0;
     read(&output, 10, lit(true), |id, p| {
         assert!(id <= 10);
@@ -124,5 +125,36 @@ fn resume_checks_source_and_completeness() -> Result<()> {
     bytes.pop();
     fs::write(&another, &bytes)?;
     assert!(convert(&another, &tmp.path().join("bad")).is_err());
+    Ok(())
+}
+
+fn check_window(root: &std::path::Path) -> Result<()> {
+    use chess_dataset::{
+        Targets,
+        parquet::{Config, Dataset, MaeConfig},
+    };
+    let mut config = Config {
+        dataset: Dataset {
+            parquet: root.into(),
+            sequences: 2,
+            offset: 8,
+            validation_only: false,
+        },
+        mae: MaeConfig { limit_cp: 300 },
+    };
+    let splits = |config: &Config| -> Result<Vec<Split>> {
+        let mut rows = Vec::new();
+        config.for_each_sample(&Targets::default(), |_, split, _| rows.push(split))?;
+        Ok(rows)
+    };
+    let rows = splits(&config)?;
+    assert_eq!(rows.len(), 4);
+    assert_eq!(rows.iter().filter(|&&s| s == Split::Training).count(), 2);
+    config.dataset.validation_only = true;
+    assert_eq!(splits(&config)?, [Split::Validation; 2]);
+    config.dataset.offset = 10;
+    assert!(splits(&config).is_err());
+    config.dataset.offset = usize::MAX;
+    assert!(splits(&config).is_err());
     Ok(())
 }

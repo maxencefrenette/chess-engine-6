@@ -1,10 +1,13 @@
 [package]
 name = "chess-benchmark"
+default-run = "chess-benchmark"
 version = "0.1.0"
 edition.workspace = true
 publish = false
 
 [dependencies]
+tempfile = "3"
+bytemuck = "1"
 blake3 = "1"
 chrono = { version = "0.4", default-features = false, features = ["std"] }
 clap = { version = "4", features = ["derive"] }

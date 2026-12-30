@@ -6,6 +6,7 @@ edition.workspace = true
 [features]
 scoring = []
 experiment = []
+capture = []
 runtime-weights = []
 training = ["runtime-weights", "dep:serde", "dep:toml", "scoring", "dep:polars-core", "dep:tempfile"]
 

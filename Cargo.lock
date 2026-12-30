@@ -411,12 +411,14 @@ version = "0.1.0"
 dependencies = [
  "anyhow",
  "blake3",
+ "bytemuck",
  "chess-calibration",
  "chess-dataset",
  "chess-eval",
  "chrono",
  "clap",
  "serde",
+ "tempfile",
  "toml",
 ]
 

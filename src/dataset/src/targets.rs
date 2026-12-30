@@ -43,6 +43,15 @@ impl Targets {
         Ok(Some(Self(selected)))
     }
 
+    pub fn source(name: &str) -> Result<EvaluatorId> {
+        let ids = Self::resolve(name, &EvaluatorId::trainable().collect::<Vec<_>>())?;
+        ensure!(
+            ids.len() == 1,
+            "expected a single source evaluator, got '{name}'"
+        );
+        Ok(ids[0])
+    }
+
     fn resolve(name: &str, available: &[EvaluatorId]) -> Result<Vec<EvaluatorId>> {
         let matches: Vec<_> = available
             .iter()

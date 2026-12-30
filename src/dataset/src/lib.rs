@@ -27,8 +27,9 @@ pub enum Split {
 }
 
 impl Split {
+    const EVERY: usize = 10;
     pub fn for_sequence(id: usize) -> Self {
-        if id.is_multiple_of(10) {
+        if id.is_multiple_of(Self::EVERY) {
             Self::Validation
         } else {
             Self::Training

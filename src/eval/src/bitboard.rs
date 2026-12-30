@@ -1,6 +1,6 @@
 /// Stockfish bitboards, with bit 0 at a1. Field order matches the C++ adapter.
 #[repr(C)]
-#[derive(Clone, Copy)]
+#[derive(Clone, Copy, bytemuck::Pod, bytemuck::Zeroable)]
 pub struct EvalBoard {
     pub white: u64,
     pub black: u64,

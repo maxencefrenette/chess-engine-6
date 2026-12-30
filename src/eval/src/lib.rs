@@ -117,6 +117,21 @@ impl Evaluator for EvalState {
 
 #[unsafe(no_mangle)]
 pub extern "C" fn chess_evaluate(state: &EvalState, board: &EvalBoard, white_to_move: bool) -> i32 {
+    #[cfg(all(feature = "capture", not(feature = "runtime-weights")))]
+    {
+        use std::io::{BufWriter, Write};
+        // The capture tool runs a single search thread in a private directory.
+        thread_local! {
+            static TRACE: std::cell::RefCell<BufWriter<std::fs::File>> =
+                std::cell::RefCell::new(BufWriter::new(std::fs::OpenOptions::new()
+                    .append(true).open("search.trace").expect("open capture file")));
+        }
+        TRACE.with_borrow_mut(|out| {
+            out.write_all(bytemuck::bytes_of(board))
+                .expect("write board");
+            out.write_all(&[white_to_move as u8]).expect("write turn");
+        });
+    }
     let score = state.eval(board, white_to_move);
     #[cfg(feature = "experiment")]
     let score = experiment::perturb(board, white_to_move, score);
