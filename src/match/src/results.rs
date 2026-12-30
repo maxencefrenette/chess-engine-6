@@ -64,7 +64,7 @@ pub fn history() -> Result<()> {
         let entry = entry?;
         let report = entry.path().join("summary.txt");
         if !entry.path().join("experiment.toml").exists()
-            && entry.file_name().to_string_lossy().contains("-elo")
+            && entry.file_name().to_string_lossy().ends_with("-full")
             && report.is_file()
         {
             reports.push(report);

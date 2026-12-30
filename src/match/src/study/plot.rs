@@ -172,7 +172,7 @@ pub(super) fn render(study: &Study, clock: &str) -> String {
     </style>
     <rect width='1120' height='1780' fill='#f2f5f8'/>
     <text x='30' y='45' class='title' style='font-size:30px'>How well do test metrics predict Elo?</text>
-    <text x='30' y='78' style='font-size:17px'>{} test positions   ·   {games} games   ·   {} opening pairs per condition   ·   {}   ·   one thread</text>
+    <text x='30' y='78' style='font-size:17px'>{} test positions   ·   {games} games   ·   {} opening pairs per condition   ·   {}</text>
     <text x='30' y='107'>Vertical axis: Elo relative to Stockfish 19 (unrestricted). Horizontal axis: error on the same test sample, clipped at ±{} cp.</text>",
     study.setup.sample.test_positions,study.setup.pairs,clock,study.setup.sample.limit_cp);
     let mut y = Axis::range(study.trials.iter().map(|t| t.rating()));

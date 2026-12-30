@@ -10,7 +10,7 @@ mise run benchmark
 
 The first command creates or replaces `results/benchmark/baseline.toml` locally.
 Git ignores this directory. The comparison uses validation WDL cross-entropy and the median
-time per evaluation across five single-threaded passes through the in-memory
+time per evaluation across five passes through the in-memory
 validation positions. Timing includes routing and excludes Parquet reads.
 Repeat close comparisons on an idle machine to check timing variation.
 
@@ -46,8 +46,7 @@ mise run match-latency     # 0, 800, 2000 ns
 Each command plays the same opening pairs at every level, reports Elo against
 full-strength Stockfish 19 and fits a slope against its zero level. Set `PAIRS`
 (default 100) and `PAIR_OFFSET` (default 0) to choose a slice of the book.
-Each engine uses one thread and 16 MiB hash. Fastchess runs one game per
-available physical core.
+Each engine uses 16 MiB of hash.
 
 Set clocks in `config/eval.toml`.
 
@@ -103,8 +102,8 @@ game outcomes never enter the offline metrics.
 Each condition plays the same 100 openings in both colors by default, for
 3,000 games total. Set `PAIRS` and `PAIR_OFFSET` to change the book slice.
 All matches use unrestricted Stockfish 19. In `config/eval.toml`,
-`experiments.noise.opening_pairs` controls the default study size. Book,
-hash and threads follow the standard match. Timed games vary between runs.
+`experiments.noise.opening_pairs` controls the default study size. The opening book and
+hash size follow the standard match. Timed games vary between runs.
 
 | Condition | Low | High | Effect |
 | --- | ---: | ---: | --- |

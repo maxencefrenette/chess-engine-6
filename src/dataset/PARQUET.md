@@ -42,7 +42,7 @@ mise run benchmark -- --trace --weights results/run-1
 ```
 
 Capture replaces the local `data/search.trace` with evaluation calls from ten
-single-threaded Stockfish searches. Reuse that file across experiments. Timed
+Stockfish searches. Reuse that file across experiments. Timed
 searches can produce different traces on each capture. Replay measures the Rust
 entry point in recorded order and preserves repeated calls. Evaluator selections
 filter the trace. `--trace-only` skips Parquet. `--trace` keeps the usual WDL cross-entropy

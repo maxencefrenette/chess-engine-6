@@ -126,7 +126,6 @@ pub extern "C" fn chess_evaluate(state: &EvalState, board: &EvalBoard, white_to_
     #[cfg(all(feature = "capture", not(feature = "runtime-weights")))]
     {
         use std::io::{BufWriter, Write};
-        // The capture tool runs a single search thread in a private directory.
         thread_local! {
             static TRACE: std::cell::RefCell<BufWriter<std::fs::File>> =
                 std::cell::RefCell::new(BufWriter::new(std::fs::OpenOptions::new()

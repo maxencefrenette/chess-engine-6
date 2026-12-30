@@ -62,7 +62,7 @@ depends = ["build-stockfish"]
 run = "exec build/stockfish-rust"
 
 [tasks.match]
-description = "Play timed pairs against Stockfish 19, one game per core"
+description = "Play timed pairs against Stockfish 19"
 depends = ["build-stockfish"]
 run = [
   "git submodule update --init --checkout -- vendor/books",
@@ -108,7 +108,7 @@ description = "Show Elo slopes or estimate a change [delta WDL cross-entropy in 
 run = "cargo run --quiet --locked -p chess-match -- estimate"
 
 [tasks.capture-trace]
-description = "Record single-threaded Stockfish evaluation calls in data/search.trace"
+description = "Record Stockfish evaluation calls in data/search.trace"
 run = [
   "CHESS_EVAL_CAPTURE=1 mise run build-stockfish",
   'RUSTFLAGS="-C target-cpu=native" cargo run --quiet --release --locked -p chess-benchmark --bin capture',
