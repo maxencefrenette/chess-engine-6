@@ -88,7 +88,7 @@ description = "Show Elo slopes or estimate a change [delta MAE in cp, delta ns/e
 run = "cargo run --quiet --locked -p chess-match -- estimate"
 
 [tasks.benchmark]
-description = "Measure MAE and evaluation latency [evaluators... | --save-baseline]"
+description = "Measure MAE and evaluation latency [--breakdown] [evaluators... | --save-baseline]"
 run = 'RUSTFLAGS="-C target-cpu=native" cargo run --quiet --release --locked -p chess-benchmark --'
 
 [tasks.train]

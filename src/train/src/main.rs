@@ -10,7 +10,7 @@ struct Samples {
 }
 
 fn main() -> Result<()> {
-    let Some(targets) = Targets::from_args(Task::Train)? else {
+    let Some(targets) = Targets::from_args(Task::Train, std::env::args().skip(1))? else {
         return Ok(());
     };
     let config = Config::load()?;

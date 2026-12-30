@@ -1,9 +1,9 @@
 use anyhow::{Result, ensure};
 use chess_calibration::Calibration;
 use chess_dataset::{Config, Mae, Split, Targets, Task};
-use chess_eval::{EvalBoard, EvalState, chess_evaluate, chess_init};
+use chess_eval::{EvalBoard, EvalState, EvaluatorId, chess_evaluate, chess_init};
 use serde::{Deserialize, Serialize};
-use std::{fs, hint::black_box, path::PathBuf, time::Instant};
+use std::{collections::HashMap, fs, hint::black_box, path::PathBuf, time::Instant};
 
 const BASELINE: &str = "results/benchmark/baseline.toml";
 
@@ -48,15 +48,56 @@ fn latency(state: &EvalState, positions: &[(EvalBoard, bool)]) -> f64 {
     times[2]
 }
 
+#[derive(Default)]
+struct Group {
+    error: u64,
+    positions: Vec<(EvalBoard, bool)>,
+}
+
+fn metrics(error: u64, count: usize, total: usize) -> (f64, f64, f64) {
+    let share = count as f64 / total as f64;
+    let mae = error as f64 / count as f64;
+    (100. * share, mae, error as f64 / total as f64)
+}
+
+fn report_breakdown(state: &EvalState, groups: HashMap<EvaluatorId, Group>, total: usize) {
+    let mut rows: Vec<_> = groups.into_iter().collect();
+    rows.sort_unstable_by_key(|(id, group)| (std::cmp::Reverse(group.error), id.name()));
+    let width = rows
+        .iter()
+        .map(|(id, _)| id.name().len())
+        .max()
+        .unwrap_or(0)
+        .max(9);
+    println!(
+        "\nValidation by evaluator (contribution to selected MAE, latency measured separately)"
+    );
+    println!(
+        "{:<width$} {:>9} {:>8} {:>10} {:>9} {:>15}",
+        "Evaluator", "Positions", "Share", "MAE (cp)", "ns/eval", "Contribution cp"
+    );
+    for (id, group) in rows {
+        let count = group.positions.len();
+        let (share, mae, contribution) = metrics(group.error, count, total);
+        let ns = latency(state, &group.positions);
+        println!(
+            "{:<width$} {count:>9} {share:>7.3}% {mae:>10.3} {ns:>9.1} {contribution:>15.5}",
+            id.name()
+        );
+    }
+}
+
 fn main() -> Result<()> {
-    let mut args = std::env::args().skip(1);
-    let first = args.next();
-    let save = first.as_deref() == Some("--save-baseline");
+    let mut args: Vec<_> = std::env::args().skip(1).collect();
+    let breakdown = args.iter().any(|a| a == "--breakdown");
+    args.retain(|a| a != "--breakdown");
+    let full = args.is_empty();
+    let save = args.first().is_some_and(|a| a == "--save-baseline");
     let targets = if save {
-        ensure!(args.next().is_none(), "--save-baseline takes no arguments");
+        ensure!(args.len() == 1, "--save-baseline takes no evaluator names");
         Targets::default()
     } else {
-        let Some(targets) = Targets::from_args(Task::Benchmark)? else {
+        let Some(targets) = Targets::from_args(Task::Benchmark, args.into_iter())? else {
             return Ok(());
         };
         targets
@@ -68,13 +109,20 @@ fn main() -> Result<()> {
     let mut training = Mae::default();
     let mut validation = Mae::default();
     let mut positions = Vec::new();
+    let mut groups = HashMap::<EvaluatorId, Group>::new();
     config.for_each_sample(&targets, |id, split, sample| {
         let error = sample.residual(state.evaluator(id), limit).unsigned_abs();
         match split {
             Split::Training => training.add(1, error, None),
             Split::Validation => {
                 validation.add(1, error, None);
-                positions.push((sample.board, sample.white_to_move));
+                let position = (sample.board, sample.white_to_move);
+                positions.push(position);
+                if breakdown {
+                    let group = groups.entry(id).or_default();
+                    group.error += error;
+                    group.positions.push(position);
+                }
             }
         }
     })?;
@@ -82,10 +130,7 @@ fn main() -> Result<()> {
     training.report("Training");
     validation.report("Validation");
     let Some(mae_cp) = validation.mean_cp() else {
-        ensure!(
-            !save && first.is_some(),
-            "no validation positions to compare"
-        );
+        ensure!(!save && !full, "no validation positions to compare");
         println!("Evaluation latency: n/a");
         return Ok(());
     };
@@ -101,11 +146,14 @@ fn main() -> Result<()> {
         "Evaluation latency: {:.1} ns/eval (validation, median of 5 passes)",
         current.eval_ns
     );
+    if breakdown {
+        report_breakdown(state, groups, positions.len());
+    }
     if save {
         fs::create_dir_all("results/benchmark")?;
         fs::write(BASELINE, toml::to_string(&current)?)?;
         println!("Saved {BASELINE}");
-    } else if first.is_none() && fs::exists(BASELINE)? {
+    } else if full && fs::exists(BASELINE)? {
         let old = toml::from_str(&fs::read_to_string(BASELINE)?)?;
         let (cp, ns) = current.changes(&old)?;
         println!("Change vs baseline: {cp:+.3} cp, {ns:+.1} ns/eval");
@@ -117,6 +165,15 @@ fn main() -> Result<()> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn contributions_sum_to_selected_mae() {
+        let a = metrics(40, 1, 4);
+        let b = metrics(60, 3, 4);
+        assert_eq!(a, (25., 40., 10.));
+        assert_eq!(b, (75., 20., 15.));
+        assert_eq!(a.2 + b.2, 100. / 4.);
+    }
 
     #[test]
     fn compare_matching_samples_new_minus_old() {

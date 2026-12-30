@@ -11,13 +11,13 @@ pub enum Task {
 pub struct Targets(Vec<EvaluatorId>);
 
 impl Targets {
-    pub fn from_args(task: Task) -> Result<Option<Self>> {
+    pub fn from_args(task: Task, args: impl Iterator<Item = String>) -> Result<Option<Self>> {
         let mut available: Vec<_> = EvaluatorId::trainable().collect();
         if matches!(task, Task::Benchmark) {
             available.extend(EvaluatorId::FIXED);
         }
         let mut selected = Vec::new();
-        for name in std::env::args().skip(1) {
+        for name in args {
             if matches!(name.as_str(), "--list" | "--help" | "-h") {
                 for id in available {
                     println!("{}", id.name());
