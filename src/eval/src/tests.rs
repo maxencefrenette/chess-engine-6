@@ -156,6 +156,10 @@ fn distinguishes_material_within_a_piece_count_bucket() {
         ),
         (
             "r2bk3/pp6/8/8/8/8/PP6/R2BK3",
+            Queenless(RookOppositeBishops2v2),
+        ),
+        (
+            "r2bk3/pp6/8/8/8/8/PP6/R1B1K3",
             Queenless(End9To10CloseOneRookEach),
         ),
         (
@@ -212,6 +216,30 @@ fn queen_presence_and_piece_count_select_the_trained_weights() {
         ),
     ] {
         assert_eq!(board(fen).evaluator_id().name(), name, "{fen}");
+    }
+}
+
+#[test]
+fn exact_endgames_preserve_pawn_ownership_under_color_reversal() {
+    use EvaluatorId::Queenless;
+    for (fen, id) in [
+        ("4k2r/p7/8/8/8/8/PP6/4K2R", Queenless(Rooks2v1)),
+        ("4k2r/8/8/8/8/8/PPP5/4K2R", Queenless(Rooks3P)),
+        ("4k2q/8/8/8/8/8/P7/4K2Q", Route(Queens1v0)),
+        ("4k2q/p7/8/8/8/8/PP6/4K2Q", Route(Queens2v1)),
+        ("4k2q/p7/8/8/8/8/P7/4K2Q", Route(Equal2P)),
+        ("r2nk3/pp6/8/8/8/8/P7/R2BK3", Queenless(RookBishopKnight1v2)),
+        ("r2nk3/p7/8/8/8/8/PP6/R2BK3", Queenless(RookBishopKnight2v1)),
+        ("r2nk3/p7/8/8/8/8/PP6/R2NK3", Queenless(RookKnights2v1)),
+    ] {
+        let b = board(fen);
+        let reversed = EvalBoard {
+            white: b.black,
+            black: b.white,
+            ..b
+        };
+        assert_eq!(b.evaluator_id(), id, "{fen}");
+        assert_eq!(reversed.evaluator_id(), id, "{fen}");
     }
 }
 

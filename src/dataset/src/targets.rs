@@ -127,22 +127,31 @@ mod tests {
             Targets::resolve("endgame/rooks-1p", &available).unwrap(),
             [Queenless(Rooks1P)]
         );
-        assert_eq!(
-            Targets::resolve("endgame/rooks", &available).unwrap(),
-            [
-                Rooks1P,
-                Rooks2P,
-                Rooks3P,
-                Rooks4P,
-                Rooks5P,
-                Rooks6P,
-                Rooks7P,
-                Rooks8PlusP
-            ]
-            .map(Queenless)
+        let rooks = Targets::resolve("endgame/rooks", &available).unwrap();
+        assert!(rooks.contains(&Queenless(Rooks8PlusP)));
+        assert!(rooks.contains(&Queenless(Rooks2v1)));
+        assert!(
+            rooks
+                .iter()
+                .all(|id| id.families() == [chess_eval::MaterialFamily::Rooks])
         );
         assert!(Targets::resolve("endgame/rook", &available).is_err());
         assert!(Targets::resolve("end", &available).is_err());
+    }
+
+    #[test]
+    fn exact_endgames_select_their_material_partition_and_piece_count() {
+        let rows = df!("family"=>["rvr","rvr","qvq","qvq","other09-10","bvb"],
+                       "piece_count"=>[7,8,5,7,10,10])
+        .unwrap();
+        for id in [
+            Queenless(Rooks2v1),
+            General(Queens1v0),
+            Queenless(RookOppositeBishops2v2),
+        ] {
+            let selected = rows.clone().lazy().filter(candidate(id)).collect().unwrap();
+            assert_eq!(selected.height(), 1);
+        }
     }
 
     #[test]

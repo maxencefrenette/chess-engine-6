@@ -94,6 +94,13 @@ registry! { GeneralId, GENERAL_REGISTRY,
     End13To16WideEvenQueens => ("endgame/13-16-gap2plus-even-queens", 13, 16, GENERAL_WITH_QUEENS),
     End13To16WideOddQueens => ("endgame/13-16-gap2plus-odd-queens", 13, 16, GENERAL_WITH_QUEENS),
 
+    Queens1v0 => ("endgame/queens-1v0", 5, 5, &[Queens]),
+    Queens2v1 => ("endgame/queens-2v1", 7, 7, &[Queens]),
+    Queens3v2 => ("endgame/queens-3v2", 9, 9, &[Queens]),
+    Queens3v3 => ("endgame/queens-3v3", 10, 10, &[Queens]),
+    Queens4v3 => ("endgame/queens-4v3", 11, 11, &[Queens]),
+    Queens5v5 => ("endgame/queens-5v5", 14, 14, &[Queens]),
+
     UnequalWideRookless0P => ("endgame/unequal-gap2plus-rookless-0p", 3, 8, SMALL),
     UnequalWideRookless1P => ("endgame/unequal-gap2plus-rookless-1p", 3, 8, SMALL),
     UnequalWideRookless2P => ("endgame/unequal-gap2plus-rookless-2p", 3, 8, SMALL),
@@ -142,6 +149,41 @@ registry! { QueenlessId, QUEENLESS_REGISTRY,
     Rooks6P => ("endgame/rooks-6p", 10, 10, &[Rooks]),
     Rooks7P => ("endgame/rooks-7p", 11, 11, &[Rooks]),
     Rooks8PlusP => ("endgame/rooks-8pplus", 12, 20, &[Rooks]),
+    Rooks1v1 => ("endgame/rooks-1v1", 6, 6, &[Rooks]),
+    Rooks2v1 => ("endgame/rooks-2v1", 7, 7, &[Rooks]),
+    Rooks2v2 => ("endgame/rooks-2v2", 8, 8, &[Rooks]),
+    Rooks3v1 => ("endgame/rooks-3v1", 8, 8, &[Rooks]),
+    Rooks3v3 => ("endgame/rooks-3v3", 10, 10, &[Rooks]),
+    Rooks4v2 => ("endgame/rooks-4v2", 10, 10, &[Rooks]),
+    Rooks4v3 => ("endgame/rooks-4v3", 11, 11, &[Rooks]),
+    Rooks4v4 => ("endgame/rooks-4v4", 12, 12, &[Rooks]),
+
+    RookOppositeBishops2v1 => ("endgame/rbvrb-opposite-2v1", 9, 9, &[Other]),
+    RookOppositeBishops3v2 => ("endgame/rbvrb-opposite-3v2", 11, 11, &[Other]),
+    RookOppositeBishops4v3 => ("endgame/rbvrb-opposite-4v3", 13, 13, &[Other]),
+    RookOppositeBishops5v4 => ("endgame/rbvrb-opposite-5v4", 15, 15, &[Other]),
+    RookOppositeBishops2v2 => ("endgame/rbvrb-opposite-2v2", 10, 10, &[Other]),
+    RookOppositeBishops3v3 => ("endgame/rbvrb-opposite-3v3", 12, 12, &[Other]),
+    RookOppositeBishops4v4 => ("endgame/rbvrb-opposite-4v4", 14, 14, &[Other]),
+    RookOppositeBishops5v5 => ("endgame/rbvrb-opposite-5v5", 16, 16, &[Other]),
+
+    RookBishopKnight1v2 => ("endgame/rbvrn-1v2", 9, 9, &[Other]),
+    RookBishopKnight2v1 => ("endgame/rbvrn-2v1", 9, 9, &[Other]),
+    RookBishopKnight2v3 => ("endgame/rbvrn-2v3", 11, 11, &[Other]),
+    RookBishopKnight3v2 => ("endgame/rbvrn-3v2", 11, 11, &[Other]),
+    RookBishopKnight3v4 => ("endgame/rbvrn-3v4", 13, 13, &[Other]),
+    RookBishopKnight4v3 => ("endgame/rbvrn-4v3", 13, 13, &[Other]),
+    RookBishopKnight4v5 => ("endgame/rbvrn-4v5", 15, 15, &[Other]),
+    RookBishopKnight5v4 => ("endgame/rbvrn-5v4", 15, 15, &[Other]),
+
+    RookKnights2v1 => ("endgame/rnvrn-2v1", 9, 9, &[Other]),
+    RookKnights2v2 => ("endgame/rnvrn-2v2", 10, 10, &[Other]),
+    RookKnights3v2 => ("endgame/rnvrn-3v2", 11, 11, &[Other]),
+    RookKnights3v3 => ("endgame/rnvrn-3v3", 12, 12, &[Other]),
+    RookKnights4v3 => ("endgame/rnvrn-4v3", 13, 13, &[Other]),
+    RookKnights4v4 => ("endgame/rnvrn-4v4", 14, 14, &[Other]),
+    RookKnights5v4 => ("endgame/rnvrn-5v4", 15, 15, &[Other]),
+
     BishopsSame => ("endgame/bvb-same", 5, 20, &[Bishops]),
     BishopsOpposite => ("endgame/bvb-opposite", 6, 20, &[Bishops]),
     BishopKnight => ("endgame/bvn", 5, 20, &[BishopKnight]),
@@ -264,9 +306,9 @@ impl QueenlessId {
     fn profile(self) -> Profile {
         use QueenlessId::*;
         match self {
-            Rooks1P | Rooks2P | Rooks3P | Rooks4P | Rooks5P | Rooks6P | Rooks7P | Rooks8PlusP => {
-                Profile::Rooks
-            }
+            Rooks1v1 | Rooks2v1 | Rooks2v2 | Rooks3v1 | Rooks3v3 | Rooks4v2 | Rooks4v3
+            | Rooks4v4 | Rooks1P | Rooks2P | Rooks3P | Rooks4P | Rooks5P | Rooks6P | Rooks7P
+            | Rooks8PlusP => Profile::Rooks,
             _ => Profile::Queenless,
         }
     }
