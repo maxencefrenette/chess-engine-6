@@ -19,8 +19,9 @@ const WEIGHT_SCALE: i32 = 4096;
 const UNITS: f32 = 300.0;
 const CAPTURE: f32 = 0.75;
 
+// Keep the two cache lines of each row aligned, even for random contacts.
 #[derive(Clone, Copy)]
-#[repr(align(32))]
+#[repr(align(64))]
 struct Row([i16; WIDTH]);
 
 #[derive(Clone)]
@@ -75,11 +76,19 @@ impl Activity {
             })
         });
         let hidden = layer::apply(&inputs, &self.hidden);
-        let mut out = self.offset;
         let scale = (INPUT_SCALE * WEIGHT_SCALE) as f32;
-        for ((x, &bias), &w) in hidden.into_iter().zip(&self.hidden_bias).zip(&self.output) {
-            out += (x as f32 / scale + bias).max(0.0) * w;
+        // Keep eight independent partial sums through the readout.
+        let mut terms = [0.0; HIDDEN];
+        for i in 0..HIDDEN {
+            terms[i] = (hidden[i] as f32 / scale + self.hidden_bias[i]).max(0.0) * self.output[i];
         }
+        let mut lanes = [0.0; 8];
+        for group in terms.as_chunks::<8>().0 {
+            for i in 0..8 {
+                lanes[i] += group[i];
+            }
+        }
+        let out = lanes.into_iter().fold(self.offset, |a, b| a + b);
         let pawns = out + features.material as f32 + features.capture as f32 * CAPTURE;
         (pawns * UNITS).round() as i32
     }

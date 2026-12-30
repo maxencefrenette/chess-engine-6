@@ -5,12 +5,21 @@ use anyhow::{Result, ensure};
 
 impl Profile {
     fn header(self) -> [u8; 8] {
-        let kind = match self {
-            Self::Attack => b'A',
-            Self::Queenless => b'E',
-            Self::Rooks => b'R',
+        let (version, kind) = match self {
+            Self::Attack => (b'2', b'A'),
+            Self::Queenless => (b'1', b'E'),
+            Self::Rooks => (b'1', b'R'),
         };
-        [b'A', b'C', b'T', b'1', kind, WIDTH as u8, HIDDEN as u8, 0]
+        [
+            b'A',
+            b'C',
+            b'T',
+            version,
+            kind,
+            WIDTH as u8,
+            HIDDEN as u8,
+            0,
+        ]
     }
 }
 

@@ -207,6 +207,15 @@ impl EvalBoard {
         self.pawns & 0xff00_0000_0000_00ff == 0 && self.one_each(self.kings)
     }
 
+    // Exactly one king on files a–d means the kings are on opposite flanks.
+    fn by_flank(&self, same: GeneralId, opposite: GeneralId) -> GeneralId {
+        if (self.kings & 0x0f0f_0f0f_0f0f_0f0f).is_power_of_two() {
+            opposite
+        } else {
+            same
+        }
+    }
+
     fn opening(&self) -> GeneralId {
         let minors = self.bishops | self.knights;
         if self.standard_kings_and_pawns()
@@ -217,17 +226,29 @@ impl EvalBoard {
             let equal =
                 (self.white & self.pawns).count_ones() == (self.black & self.pawns).count_ones();
             match (equal, minors.count_ones() == 8) {
-                (true, true) => OpeningEqualPawnsFullMinors,
-                (false, true) => OpeningUnequalPawnsFullMinors,
-                (true, false) => OpeningEqualPawns,
-                (false, false) => OpeningUnequalPawns,
+                (true, true) => self.by_flank(
+                    OpeningEqualPawnsFullMinors,
+                    OpeningEqualPawnsFullMinorsOppositeFlanks,
+                ),
+                (false, true) => self.by_flank(
+                    OpeningUnequalPawnsFullMinors,
+                    OpeningUnequalPawnsFullMinorsOppositeFlanks,
+                ),
+                (true, false) => self.by_flank(OpeningEqualPawns, OpeningEqualPawnsOppositeFlanks),
+                (false, false) => {
+                    self.by_flank(OpeningUnequalPawns, OpeningUnequalPawnsOppositeFlanks)
+                }
             }
         } else {
             match (self.material_gap() == 0, self.queens == 0) {
                 (true, true) => OpeningEqualMaterialQueenless,
                 (false, true) => OpeningUnequalMaterialQueenless,
-                (true, false) => OpeningEqualMaterial,
-                (false, false) => OpeningUnequalMaterial,
+                (true, false) => {
+                    self.by_flank(OpeningEqualMaterial, OpeningEqualMaterialOppositeFlanks)
+                }
+                (false, false) => {
+                    self.by_flank(OpeningUnequalMaterial, OpeningUnequalMaterialOppositeFlanks)
+                }
             }
         }
     }
@@ -248,9 +269,9 @@ impl EvalBoard {
         }
         if self.kings_on_home_flanks() {
             return if two_queens {
-                MidFlanksCloseTwoQueens
+                self.by_flank(MidFlanksCloseTwoQueens, MidOppositeFlanksCloseTwoQueens)
             } else {
-                MidFlanksCloseOther
+                self.by_flank(MidFlanksCloseOther, MidOppositeFlanksCloseOther)
             };
         }
         match (count, two_queens, rooks) {

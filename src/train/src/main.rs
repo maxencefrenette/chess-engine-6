@@ -104,7 +104,6 @@ fn main() -> Result<()> {
     let config = Config::window(offset, sequences)?;
     let limit = config.mae.limit_cp;
     let settings = TrainingConfig::load(Path::new("config/train.toml"))?;
-    let mut state = EvalState::empty();
     let mut buckets = HashMap::<EvaluatorId, Samples>::new();
     let mut training = Mae::default();
     let mut validation = Mae::default();

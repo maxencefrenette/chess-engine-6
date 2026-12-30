@@ -66,7 +66,7 @@ pub(super) fn optimize(
     let mut order: Vec<_> = (0..data.height()).collect();
     let batch_size =
         (order.len() / config.batches_per_epoch).clamp(config.min_batch, config.max_batch);
-    let mut optimizer = Adam::new(net.table.len());
+    let mut optimizer = Adam::new(net.table.len(), values);
     let mut gradient = Network::zero(net.table.len());
     let (epochs, rate) = if cold {
         (config.cold_epochs, config.cold_rate)

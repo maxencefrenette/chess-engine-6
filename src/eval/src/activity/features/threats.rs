@@ -61,7 +61,7 @@ impl Side {
     }
 
     #[inline(never)]
-    pub(super) fn threats(
+    pub(super) fn threats<const ATTACK: bool>(
         &self,
         board: &EvalBoard,
         them: &Side,
@@ -81,7 +81,7 @@ impl Side {
                     0
                 };
         }
-        let won = self.gain(board, them, targets);
+        let won = self.gain::<ATTACK>(board, them, targets);
         self.attacked(board, them, pinned, rows);
         let safe = !self.own & (!them.all | (self.twice & !them.twice & !them.moves[0]));
         let knight = n & attacks::knight_attacks(them.king).0;
@@ -89,29 +89,19 @@ impl Side {
         let rook = r & them.straight;
         let queen = q & (them.straight | them.diagonal);
         let checks = knight | bishop | rook | queen;
-        let types = usize::from(knight & safe != 0)
-            | (usize::from(bishop & safe != 0) << 1)
-            | (usize::from(rook & safe != 0) << 2)
-            | (usize::from(queen & safe != 0) << 3);
-        rows.push(CHECKERS.row(count(checkers).min(2) + 3 * usize::from(pinned & them.own != 0)));
-        if profile == Profile::Attack {
+        if ATTACK {
             let zone = them.moves[5];
-            let expanded = zone | forward(zone, !self.white);
             rows.push(ZONE_ATTACKS.row(count(zone & self.all)));
             rows.push(ESCAPES.row(count(zone & !them.own & !self.all)));
-            rows.push(ZONE_PRESSURE.row(count(expanded & self.all & !them.twice & !them.moves[0])));
-            rows.push(ZONE_DOUBLE_ATTACKS.row(count(expanded & self.twice)));
+            rows.push(ZONE_DOUBLE_ATTACKS.row(count(zone & self.twice)));
             rows.push(SHIELD.row(count(king & self.pawns)));
             rows.push(KING_RAYS.row(count(self.diagonal | self.straight)));
-            let half = orient(self.white)(0xffff_ffff_0000_0000);
-            rows.push(SPACE.row(count(self.all & !them.all & half)));
-            rows.push(
-                OVERLOADED.row(count(self.twice & !them.twice & !them.moves[0] & them.all).min(31)),
-            );
-            rows.push(CHECKING_CAPTURES.row(count(safe & checks & them.own).min(7)));
+            rows.push(SAFE_CHECKS.row(count(safe & checks).min(15)));
             rows.push(QUEEN_CONTACT.row(count(safe & q & zone).min(7)));
-            rows.push(SAFE_QUEEN_MOVES.row(count(safe & q).min(31)));
         } else {
+            rows.push(
+                CHECKERS.row(count(checkers).min(2) + 3 * usize::from(pinned & them.own != 0)),
+            );
             self.ending(board, them, profile, rows);
         }
         let gap = self.material - them.material;
@@ -119,6 +109,13 @@ impl Side {
         rows.push(CAPTURE_GAIN.row((won as usize).min(15)));
         rows.push(MATERIAL_GAP.row((10 + gap.clamp(-10, 10)) as usize));
         rows.push(GAP_AFTER_CAPTURE.row((10 + (gap + won).clamp(-10, 10)) as usize));
+        if ATTACK {
+            return won;
+        }
+        let types = usize::from(knight & safe != 0)
+            | (usize::from(bishop & safe != 0) << 1)
+            | (usize::from(rook & safe != 0) << 2)
+            | (usize::from(queen & safe != 0) << 3);
         rows.push(CHECK_TYPES.row(types));
         rows.push(UNDEFENDED.row(count(self.own & !self.all & !(board.pawns | board.kings))));
         rows.push(SAFE_CHECKS.row(count(safe & checks).min(15)));
@@ -135,14 +132,15 @@ impl Side {
         won
     }
 
-    // With no recapture sequence or promotion the cheapest attacker suffices.
-    fn gain(&self, board: &EvalBoard, them: &Side, targets: u64) -> i32 {
+    // The attack model sees the contacts directly. Only the endgame models
+    // need exchange evaluation for contested targets. All handle promotions.
+    fn gain<const ATTACK: bool>(&self, board: &EvalBoard, them: &Side, targets: u64) -> i32 {
         if targets == 0 {
             return 0;
         }
         let [pawn, knight, bishop, rook, _, _] = self.moves;
         let promotions = pawn & 0xff00_0000_0000_00ff;
-        if targets & ((self.twice & them.all) | promotions) != 0 {
+        if targets & promotions != 0 || (!ATTACK && targets & self.twice & them.all != 0) {
             return See([1, 3, 3, 5, 9]).capture_bonus(board, self.white, targets, them.all);
         }
         let queens = targets & board.queens;

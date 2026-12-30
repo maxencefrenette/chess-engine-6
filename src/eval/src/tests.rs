@@ -13,6 +13,10 @@ fn routes_openings_and_preserves_color_symmetry() {
             OpeningEqualPawnsFullMinors,
         ),
         (
+            "2kr1bnr/pppppppp/2n1bq2/8/8/2N1BN2/PPPPPPPP/R2Q1BKR",
+            OpeningEqualPawnsFullMinorsOppositeFlanks,
+        ),
+        (
             "rnbqkb1r/ppppp3/8/8/8/8/PPPPPP2/RNBQKB1R",
             OpeningUnequalPawns,
         ), // 25 pieces, three minors each
@@ -67,7 +71,15 @@ fn routes_general_by_count_and_material() {
         ),
         (
             "2kr3r/pppppppp/8/8/8/8/PPPPPPPP/R4RK1",
+            Route(MidOppositeFlanksCloseOther),
+        ),
+        (
+            "r4rk1/pppppppp/8/8/8/8/PPPPPPPP/R4RK1",
             Route(MidFlanksCloseOther),
+        ),
+        (
+            "2kr1q1r/pppppppp/8/8/8/8/PPPPPPPP/R2Q1RK1",
+            Route(MidOppositeFlanksCloseTwoQueens),
         ),
         (
             "2kr3r/pppppppp/8/8/8/8/PPPPPP2/R4RK1",

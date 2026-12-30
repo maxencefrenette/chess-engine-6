@@ -27,7 +27,7 @@ index 3179efa4a6c5119bf0d07f42afe92e5b0a124ca1..f0ba95825f74eae9fa36eb168fd58390
 +    return std::make_unique<NN::Network>();
  }
 diff --git a/src/evaluate.cpp b/src/evaluate.cpp
-index 7ec314fb898c017b132b099f8c344e8feeaf73f4..c290541cab506bcb822ca4a36fb7768024c7ab54 100644
+index 7ec314fb898c017b132b099f8c344e8feeaf73f4..c1f80b759be36de910224cab6d4fdb2056058937 100644
 --- a/src/evaluate.cpp
 +++ b/src/evaluate.cpp
 @@ -22,16 +22,7 @@
@@ -49,7 +49,7 @@ index 7ec314fb898c017b132b099f8c344e8feeaf73f4..c290541cab506bcb822ca4a36fb77680
 -#include "uci.h"
 -#include "nnue/nnue_accumulator.h"
 
-@@ -39,39 +30,25 @@ namespace Stockfish {
+@@ -39,25 +30,14 @@ namespace Stockfish {
 
 -// Evaluate is the evaluator for the outer world. It returns a static evaluation
 -// of the position from the point of view of the side to move.
@@ -70,19 +70,22 @@ index 7ec314fb898c017b132b099f8c344e8feeaf73f4..c290541cab506bcb822ca4a36fb77680
 -    int nnueComplexity = std::abs(psqt - positional);
 -    optimism += optimism * i64(nnueComplexity) / 476;
 -    nnue -= nnue * i64(nnueComplexity) / 18236;
--
--    int material = 534 * pos.count<PAWN>() + pos.non_pawn_material();
--    int v        = nnue + (nnue * i64(material) + optimism * i64(7675)) / 91000;
--
--    // Damp down the evaluation linearly when shuffling
--    v -= v * pos.rule50_count() / 199;
-+static Value rust_value(const Position& pos) {
++static Value rust_value(const Position& pos, int optimism = 0) {
 +    const EvalBoard board = {pos.pieces(WHITE),  pos.pieces(BLACK),
 +                             pos.pieces(PAWN),   pos.pieces(KNIGHT),
 +                             pos.pieces(BISHOP), pos.pieces(ROOK),
 +                             pos.pieces(QUEEN),  pos.pieces(KING)};
 +    Value v = chess_evaluate(evalState, &board, pos.side_to_move() == WHITE);
 
+-    int material = 534 * pos.count<PAWN>() + pos.non_pawn_material();
+-    int v        = nnue + (nnue * i64(material) + optimism * i64(7675)) / 91000;
+-
+-    // Damp down the evaluation linearly when shuffling
++    // Keep the search's optimism and fifty-move damping, preserving exact draws.
++    if (v != VALUE_DRAW)
++        v += optimism / 6;
+     v -= v * pos.rule50_count() / 199;
+@@ -65,13 +45,15 @@ Value Eval::evaluate(const Eval::NNUE::Network&     network,
      // Guarantee evaluation does not hit the tablebase range
 -    v = std::clamp(v, VALUE_TB_LOSS_IN_MAX_PLY + 1, VALUE_TB_WIN_IN_MAX_PLY - 1);
 -
@@ -99,14 +102,14 @@ index 7ec314fb898c017b132b099f8c344e8feeaf73f4..c290541cab506bcb822ca4a36fb77680
 +                     const Position& pos,
 +                     Eval::NNUE::AccumulatorStack&,
 +                     Eval::NNUE::AccumulatorCaches&,
-+                     int) {
++                     int optimism) {
 +    assert(!pos.checkers());
-+    return rust_value(pos);
++    return rust_value(pos, optimism);
 +}
 
 +std::string Eval::trace(Position& pos, const Eval::NNUE::Network&) {
      if (pos.checkers())
-@@ -79,25 +56,3 @@ std::string Eval::trace(Position& pos, const Eval::NNUE::Network& network) {
+@@ -79,25 +61,3 @@ std::string Eval::trace(Position& pos, const Eval::NNUE::Network& network) {
 
 -    auto accumulators = std::make_unique<Eval::NNUE::AccumulatorStack>();
 -    auto caches       = std::make_unique<Eval::NNUE::AccumulatorCaches>(network);

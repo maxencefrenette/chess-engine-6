@@ -1,4 +1,5 @@
-//! ACT1 row layout. Sizes include reserved padding in existing weight files.
+//! Row layouts for the activity models. The attack and endgame profiles
+//! have separate tables after PAWN_CONTACT.
 #[derive(Clone, Copy)]
 pub(super) struct Table {
     pub start: usize,
@@ -55,6 +56,37 @@ pub(super) const SAFE_QUEEN_MOVES: Table = SAFE_ROOK_MOVES.next(32);
 pub(super) const PAWN_FORKS: Table = SAFE_QUEEN_MOVES.next(8);
 pub(super) const PAWN_CONTACT: Table = PAWN_FORKS.next(24);
 
+// One block per target role and color. Only empty-board attacks need a row.
+pub(super) const LINKS: usize = 3766;
+pub(super) const CONTACTS: Table = PAWN_CONTACT.next(12 * LINKS);
+pub(super) const KING_PIECE_SQUARE: Table = CONTACTS.next(24 * 5 * 64);
+pub(super) const PAWN_STATE: Table = KING_PIECE_SQUARE.next(64 * 64);
+pub(super) const SHELTER: Table = PAWN_STATE.next(4 * 512);
+const _: () = assert!(SHELTER.end <= 1 << u16::BITS);
+
+// Order by attacking role, origin and destination, with pawns facing north.
+pub(super) static LINK_INDEX: [[[u16; 64]; 64]; 6] = {
+    use shakmaty::{Bitboard, Color, Role, attacks};
+
+    let mut table = [[[u16::MAX; 64]; 64]; 6];
+    let mut next = 0;
+    let mut role = 0;
+    while role < Role::ALL.len() {
+        let piece = Role::ALL[role].of(Color::White);
+        let mut origins = Bitboard::FULL;
+        while let Some(from) = origins.pop_front() {
+            let mut targets = attacks::attacks(from, piece, Bitboard::EMPTY);
+            while let Some(to) = targets.pop_front() {
+                table[role][from as usize][to as usize] = next;
+                next += 1;
+            }
+        }
+        role += 1;
+    }
+    assert!(next as usize == LINKS);
+    table
+};
+
 pub(super) const PAWN_RANK_DISTANCE: Table = PAWN_CONTACT.next(1024);
 pub(super) const PAWN_FILE_DISTANCE: Table = PAWN_RANK_DISTANCE.next(512);
 pub(super) const RACE: Table = PAWN_FILE_DISTANCE.next(256);
@@ -75,7 +107,7 @@ pub(super) const ROOK_PAWN_FILE: Table = ROOK_ALIGNMENT.next(512);
 pub(super) const ROOK_PAWN_DISTANCE: Table = ROOK_PAWN_FILE.next(512);
 
 #[test]
-fn act1_tables_are_contiguous_and_keep_their_original_offsets() {
+fn tables_keep_their_expected_offsets() {
     let tables = [
         (PIECE_SQUARE, 0),
         (PAWN_FLAGS, 768),
@@ -134,4 +166,9 @@ fn act1_tables_are_contiguous_and_keep_their_original_offsets() {
         end = table.end;
     }
     assert_eq!(end, 6400);
+    assert_eq!(CONTACTS.start, 2176);
+    assert_eq!(KING_PIECE_SQUARE.start, 47368);
+    assert_eq!(PAWN_STATE.start, 55048);
+    assert_eq!(SHELTER.start, 59144);
+    assert_eq!(SHELTER.end, 61192);
 }

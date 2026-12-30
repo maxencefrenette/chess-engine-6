@@ -200,16 +200,25 @@ impl Network {
 }
 
 struct Adam {
+    active: Vec<usize>,
     first: Network,
     second: Network,
     steps: i32,
 }
 
 impl Adam {
-    fn new(rows: usize) -> Self {
+    fn new(rows: usize, indices: &[u32]) -> Self {
+        // Only rows used by this training run can develop momentum. Keep
+        // updating them even in batches where their gradient is zero.
+        let mut used = vec![false; rows];
+        for &id in indices {
+            used[id as usize] = true;
+        }
+        let active: Vec<_> = (0..rows).filter(|&i| used[i]).collect();
         Self {
-            first: Network::zero(rows),
-            second: Network::zero(rows),
+            first: Network::zero(active.len()),
+            second: Network::zero(active.len()),
+            active,
             steps: 0,
         }
     }
@@ -226,12 +235,14 @@ impl Adam {
                 *w -= alpha * *m / (v.sqrt() + 1e-8);
             }
         };
-        update(
-            net.table.as_flattened_mut(),
-            grad.table.as_flattened_mut(),
-            self.first.table.as_flattened_mut(),
-            self.second.table.as_flattened_mut(),
-        );
+        for (i, &row) in self.active.iter().enumerate() {
+            update(
+                &mut net.table[row],
+                &mut grad.table[row],
+                &mut self.first.table[i],
+                &mut self.second.table[i],
+            );
+        }
         fn values(h: &mut Dense) -> &mut [f32] {
             bytemuck::cast_slice_mut(std::slice::from_mut(h))
         }
@@ -268,6 +279,22 @@ impl Random {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn sparse_adam_matches_dense_updates_across_batches() {
+        let mut sparse = Adam::new(5, &[4, 1, 4]);
+        let mut dense = Adam::new(5, &[0, 1, 2, 3, 4]);
+        let mut a = Network::zero(5);
+        let mut b = Network::zero(5);
+        let mut gradient = Network::zero(5);
+        for row in [4, 1, 1, 4] {
+            for (optimizer, net) in [(&mut sparse, &mut a), (&mut dense, &mut b)] {
+                gradient.table[row][0] = 1.0;
+                optimizer.step(net, &mut gradient, 0.001, 1);
+            }
+            assert_eq!(a.table, b.table);
+        }
+    }
 
     #[test]
     fn cold_start_fits_a_search_target_and_warm_start_preserves_zero_loss() {

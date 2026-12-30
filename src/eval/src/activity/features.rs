@@ -22,23 +22,26 @@ pub(crate) enum Profile {
 impl Profile {
     pub fn rows(self) -> usize {
         match self {
-            Self::Attack => PAWN_CONTACT.end,
+            Self::Attack => SHELTER.end,
             Self::Queenless => MATERIAL_BY_PAWNS.end,
             Self::Rooks => ROOK_PAWN_DISTANCE.end,
         }
     }
 }
 
-// One list per player. Up to 16 pieces, 8 pawns and 8 rays from the king.
+// Up to ten rows per piece including contacts (eight for a queen or knight,
+// two for a pawn). Reserve 48 for attacked pieces, pins and global features.
+const MAX_INDICES: usize = 16 * (2 + 8) + 48;
+
 pub(in crate::activity) struct Indices {
-    rows: [u16; 128],
+    rows: [u16; MAX_INDICES],
     len: usize,
 }
 
 impl Indices {
     fn empty() -> Self {
         Self {
-            rows: [0; 128],
+            rows: [0; MAX_INDICES],
             len: 0,
         }
     }
@@ -64,16 +67,49 @@ pub(in crate::activity) struct Features {
 impl Features {
     #[inline]
     pub fn extract(board: &EvalBoard, white: bool, profile: Profile) -> Self {
-        let mut sides = [Indices::empty(), Indices::empty()];
-        let us = Side::new(board, white, profile, &mut sides[0]);
-        let them = Side::new(board, !white, profile, &mut sides[1]);
-        let capture = us.threats(board, &them, profile, &mut sides[0]);
-        them.threats(board, &us, profile, &mut sides[1]);
-        Self {
-            sides,
-            material: us.material - them.material,
-            capture,
+        // Select once so the per-piece loops can omit all contact work
+        // for the smaller endgame models.
+        match profile {
+            Profile::Attack => Self::extract_profile::<true>(board, white, profile),
+            _ => Self::extract_profile::<false>(board, white, profile),
         }
+    }
+
+    #[inline(always)]
+    fn extract_profile<const ATTACK: bool>(
+        board: &EvalBoard,
+        white: bool,
+        profile: Profile,
+    ) -> Self {
+        let mut result = Self {
+            sides: [Indices::empty(), Indices::empty()],
+            material: 0,
+            capture: 0,
+        };
+        // Both views need the role of each occupied target. Pawn = 0,
+        // knight = 1, ... king = 5. Empty squares never enter a contact.
+        let mut roles = [0u8; 64];
+        if ATTACK {
+            let pieces = [
+                board.knights,
+                board.bishops,
+                board.rooks,
+                board.queens,
+                board.kings,
+            ];
+            for (i, bits) in pieces.into_iter().enumerate() {
+                for sq in Bitboard(bits) {
+                    roles[sq as usize] = i as u8 + 1;
+                }
+            }
+        }
+        let [us_rows, them_rows] = &mut result.sides;
+        let us = Side::new::<ATTACK>(board, white, profile, &roles, us_rows);
+        let them = Side::new::<ATTACK>(board, !white, profile, &roles, them_rows);
+        result.capture = us.threats::<ATTACK>(board, &them, profile, us_rows);
+        them.threats::<ATTACK>(board, &us, profile, them_rows);
+        result.material = us.material - them.material;
+        result
     }
 }
 
@@ -92,6 +128,82 @@ fn square(bits: u64) -> Square {
     Square::new(bits.trailing_zeros())
 }
 
+// All piece features use the same rank and file reflections. The king
+// and endgame tables distinguish same-flank from opposite-flank kings.
+struct Squares<const ATTACK: bool> {
+    flip: usize,
+    flank: usize,
+    bucket: usize,
+}
+
+impl<const ATTACK: bool> Squares<ATTACK> {
+    #[inline]
+    fn new(white: bool, king: Square, enemy: Square) -> Self {
+        let flip = if white { 0 } else { 56 } ^ if king as usize & 4 != 0 { 7 } else { 0 };
+        let flank = ((king as usize ^ enemy as usize) & 4) << 4;
+        // The enemy king's file and distance from its back rank, capped at two.
+        let their_king = enemy as usize ^ flip ^ 56;
+        let bucket = (their_king / 8).min(2) * 8 + their_king % 8;
+        Self {
+            flip,
+            flank,
+            bucket,
+        }
+    }
+
+    #[inline]
+    fn piece(&self, role: usize, relative: usize) -> usize {
+        if ATTACK {
+            KING_PIECE_SQUARE.row((self.bucket * 5 + role) * 64 + relative)
+        } else {
+            PIECE_SQUARE.row(role * 128 + self.flank + relative)
+        }
+    }
+
+    #[inline(always)]
+    fn pawns(&self, board: &EvalBoard, white: bool, king: Square, pawns: u64, rows: &mut Indices) {
+        let relative = orient(white);
+        let ours = relative(pawns);
+        let theirs = relative(board.pawns ^ pawns);
+        let passed = passed_pawns(ours, theirs);
+        let adjacent = ((ours & !FILE_A) >> 1) | ((ours & !FILE_H) << 1);
+        let supported = adjacent << 8;
+        let blocked = relative(board.white | board.black) >> 8;
+        let unsafe_push = pawn_attacks(theirs, false) >> 8;
+        let pawn_blocked = theirs >> 8;
+        for sq in Bitboard(ours) {
+            let bit = 1u64 << sq as u32;
+            let flags = usize::from(bit & passed != 0)
+                | (usize::from(bit & supported != 0) << 1)
+                | (usize::from(bit & adjacent != 0) << 2)
+                | (usize::from(bit & blocked != 0) << 3);
+            let square = sq as usize ^ (self.flip & 7);
+            rows.push(self.piece(0, square));
+            if ATTACK {
+                let flags = flags
+                    | (usize::from(bit & unsafe_push != 0) << 4)
+                    | (usize::from(bit & pawn_blocked != 0) << 5);
+                rows.push(PAWN_STATE.row(square * 64 + flags));
+            } else {
+                rows.push(PAWN_FLAGS.row(sq.rank() as usize * 16 + flags));
+            }
+        }
+        if ATTACK {
+            // The 3x3 home pawn pattern, centered on the king's file when
+            // possible. Mirror files so the king always lies on a–d.
+            let file = (king as usize ^ self.flip) & 7;
+            let home = if self.flip & 7 == 0 {
+                ours
+            } else {
+                ours.reverse_bits().swap_bytes()
+            };
+            let window = home >> file.saturating_sub(1);
+            let shelter = (window >> 8 & 7) | (window >> 13 & 56) | (window >> 18 & 448);
+            rows.push(SHELTER.row(file * 512 + shelter as usize));
+        }
+    }
+}
+
 struct Side {
     white: bool,
     own: u64,
@@ -107,7 +219,13 @@ struct Side {
 
 impl Side {
     #[inline(never)]
-    fn new(board: &EvalBoard, white: bool, profile: Profile, rows: &mut Indices) -> Self {
+    fn new<const ATTACK: bool>(
+        board: &EvalBoard,
+        white: bool,
+        profile: Profile,
+        roles: &[u8; 64],
+        rows: &mut Indices,
+    ) -> Self {
         let own = if white { board.white } else { board.black };
         let occupied = Bitboard(board.white | board.black);
         let other = occupied.0 ^ own;
@@ -124,24 +242,33 @@ impl Side {
         let mut moves = [attacks, 0, 0, 0, 0, zone];
         let mut material = pawns.count_ones() as i32;
 
-        // Mirror ranks for Black and files for a king on e–h. The second
-        // half of each square table is for kings on opposite flanks.
-        let flip = if white { 0 } else { 56 } ^ if king as usize & 4 != 0 { 7 } else { 0 };
-        let pst = flip ^ (((king as usize ^ enemy as usize) & 4) << 4);
-        let relative = orient(white);
-        let ours = relative(pawns);
-        let passed = passed_pawns(ours, relative(other & board.pawns));
-        let adjacent = relative(west | east);
-        let supported = relative(attacks);
-        let blocked = relative(occupied.0) >> 8;
-        for sq in Bitboard(ours) {
-            let bit = 1u64 << sq as u32;
-            let flags = usize::from(bit & passed != 0)
-                | (usize::from(bit & supported != 0) << 1)
-                | (usize::from(bit & adjacent != 0) << 2)
-                | (usize::from(bit & blocked != 0) << 3);
-            rows.push(PIECE_SQUARE.row(sq as usize ^ (pst & !56)));
-            rows.push(PAWN_FLAGS.row(sq.rank() as usize * 16 + flags));
+        let squares = Squares::<ATTACK>::new(white, king, enemy);
+        squares.pawns(board, white, king, pawns, rows);
+        // Include defended pieces as well as captures. The first occupied
+        // square on each ray is already in the piece's attack mask.
+        let contacts = |rows: &mut Indices, role: usize, from: Square, moves: u64| {
+            if !ATTACK {
+                return;
+            }
+            let links = &LINK_INDEX[role][from as usize ^ squares.flip];
+            for to in Bitboard(moves & occupied.0) {
+                let bit = 1u64 << to as u32;
+                let target = usize::from(roles[to as usize]) + 6 * usize::from(bit & other != 0);
+                let link = links[to as usize ^ squares.flip];
+                debug_assert_ne!(link, u16::MAX);
+                rows.push(CONTACTS.row(target * LINKS + usize::from(link)));
+            }
+        };
+        if ATTACK {
+            // Keep the two diagonals separate. A pawn defended by two
+            // pawns must contribute one contact for each origin.
+            let step = if white { 8 } else { -8 };
+            for (mask, delta) in [(west, step - 1), (east, step + 1)] {
+                for to in Bitboard(forward(mask, white) & occupied.0) {
+                    let from = Square::new((to as i32 - delta) as u32);
+                    contacts(rows, 0, from, 1u64 << to as u32);
+                }
+            }
         }
 
         let usable = !(own | pawn_attacks(other & board.pawns, !white));
@@ -154,7 +281,8 @@ impl Side {
                     moves[i] |= reachable;
                     twice |= all & reachable;
                     all |= reachable;
-                    rows.push(PIECE_SQUARE.row(i * 128 + (sq as usize ^ pst)));
+                    rows.push(squares.piece(i, sq as usize ^ squares.flip));
+                    contacts(rows, i, sq, reachable);
                     let mobility = count(reachable & usable);
                     let pressure = usize::from(reachable & enemy_zone != 0);
                     rows.push(MOBILITY.row((i - 1) * 64 + mobility + 32 * pressure));
@@ -165,10 +293,11 @@ impl Side {
             add(2, board.bishops, 3, attacks::bishop_attacks);
         }
         add(3, board.rooks, 5, attacks::rook_attacks);
-        if profile == Profile::Attack {
+        if ATTACK {
             add(4, board.queens, 9, attacks::queen_attacks);
+            contacts(rows, 5, king, zone);
         }
-        rows.push(PIECE_SQUARE.row(5 * 128 + (king as usize ^ pst)));
+        rows.push(PIECE_SQUARE.row(5 * 128 + (king as usize ^ squares.flip ^ squares.flank)));
         Self {
             white,
             own,
@@ -188,6 +317,70 @@ impl Side {
 mod tests {
     use super::*;
     use crate::bitboard::board;
+
+    #[test]
+    fn contacts_distinguish_origins_and_target_color_from_either_side() {
+        // Both knights and the bishop cover the same pawn.
+        for (fen, white, enemy) in [
+            ("7k/8/8/8/8/2P5/8/KN1NB3", true, false),
+            ("7k/8/8/8/8/2p5/8/KN1NB3", true, true),
+            ("k7/8/8/8/8/5P2/8/3BN1NK", true, false),
+            ("kn1nb3/8/2p5/8/8/8/8/7K", false, false),
+        ] {
+            let f = Features::extract(&board(fen), white, Profile::Attack);
+            for (attacker, from) in [(1, Square::B1), (1, Square::D1), (2, Square::E1)] {
+                let contacts = |pawn: usize| {
+                    let link = LINK_INDEX[attacker][from as usize][Square::C3 as usize];
+                    let index = pawn * LINKS + usize::from(link);
+                    let row = CONTACTS.row(index) as u16;
+                    f.sides[0]
+                        .as_slice()
+                        .iter()
+                        .filter(|&&id| id == row)
+                        .count()
+                };
+                assert_eq!(contacts(0), usize::from(!enemy));
+                assert_eq!(contacts(6), usize::from(enemy));
+            }
+        }
+    }
+
+    #[test]
+    fn both_pawn_defenders_survive_mirroring() {
+        let positions = [
+            ("7k/8/8/8/8/2N5/1P1P4/K7", true),
+            ("k7/8/8/8/8/5N2/4P1P1/7K", true),
+            ("k7/1p1p4/2n5/8/8/8/8/7K", false),
+        ];
+        let mut reference = None;
+        for (fen, white) in positions {
+            let features = Features::extract(&board(fen), white, Profile::Attack);
+            let mut rows = features.sides[0].as_slice().to_vec();
+            for from in [Square::B2, Square::D2] {
+                let link = LINK_INDEX[0][from as usize][Square::C3 as usize];
+                let id = CONTACTS.row(LINKS + usize::from(link));
+                assert!(rows.contains(&(id as u16)));
+            }
+            rows.sort_unstable();
+            assert_eq!(reference.get_or_insert_with(|| rows.clone()), &rows);
+        }
+    }
+
+    #[test]
+    fn attack_pawns_track_the_enemy_king_and_obstacles() {
+        // The black pawn on d4 guards c3. The pawn on c3 blocks the push.
+        for (fen, bucket, flags) in [
+            ("7k/8/8/8/3p4/2p5/2P5/K7", 7, 8 | 16 | 32),
+            ("8/7k/8/8/8/8/2P5/K7", 15, 1),
+        ] {
+            let f = Features::extract(&board(fen), true, Profile::Attack);
+            let rows = f.sides[0].as_slice();
+            let pawn = Square::C2 as usize;
+            assert!(rows.contains(&(KING_PIECE_SQUARE.row(bucket * 5 * 64 + pawn) as u16)));
+            assert!(rows.contains(&(PAWN_STATE.row(pawn * 64 + flags) as u16)));
+            assert!(rows.contains(&(SHELTER.row(4) as u16)));
+        }
+    }
 
     #[test]
     fn promoted_queens_keep_their_full_material_value() {
