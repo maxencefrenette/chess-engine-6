@@ -1,13 +1,10 @@
 //! Lazy scans over the Hive partitions produced by chess-convert.
-use super::{Position, Split, Targets};
+use super::{Position, Targets};
 use anyhow::{Context, Result, ensure};
 use chess_eval::EvaluatorId;
 use polars::prelude::*;
 use serde::Deserialize;
-use std::{
-    fs,
-    path::{Path, PathBuf},
-};
+use std::{fs, path::PathBuf};
 
 #[derive(Deserialize)]
 pub struct Config {
@@ -23,27 +20,26 @@ pub struct MaeConfig {
 #[derive(Deserialize)]
 pub struct Dataset {
     pub parquet: PathBuf,
-    pub sequences: usize,
-    #[serde(default)]
-    pub offset: usize,
+    pub train_positions: usize,
+    pub test_positions: usize,
     #[serde(skip)]
     pub validation_only: bool,
 }
 
 impl Config {
     pub fn load() -> Result<Self> {
-        Self::window(None, None)
+        Self::sample(None, None)
     }
 
-    pub fn window(offset: Option<usize>, sequences: Option<usize>) -> Result<Self> {
+    pub fn sample(train: Option<usize>, test: Option<usize>) -> Result<Self> {
         let text = fs::read_to_string("config/eval.toml").context("reading config/eval.toml")?;
         let mut config: Self = toml::from_str(&text).context("invalid config/eval.toml")?;
-        config.dataset.offset = offset.unwrap_or(config.dataset.offset);
-        config.dataset.sequences = sequences.unwrap_or(config.dataset.sequences);
+        config.dataset.train_positions = train.unwrap_or(config.dataset.train_positions);
+        config.dataset.test_positions = test.unwrap_or(config.dataset.test_positions);
         ensure!(config.mae.limit_cp > 0, "mae.limit_cp must be positive");
         ensure!(
-            config.dataset.sequences > 0,
-            "dataset.sequences must be positive"
+            config.dataset.train_positions > 0 && config.dataset.test_positions > 0,
+            "position counts must be positive"
         );
         Ok(config)
     }
@@ -54,19 +50,10 @@ impl Config {
         targets: &Targets,
         mut visit: impl FnMut(DataFrame) -> Result<()>,
     ) -> Result<()> {
-        let mut predicate = targets.predicate();
-        let validation = (col("sequence_id") % lit(Split::EVERY as i64)).eq(lit(0i64));
-        if self.dataset.validation_only {
-            predicate = predicate.and(validation.clone());
-        }
         let selected: Vec<_> = EvaluatorId::all().map(|id| targets.matches(id)).collect();
-        let query = scan(
-            &self.dataset.parquet,
-            self.dataset.offset,
-            self.dataset.sequences,
-            predicate,
-        )?
-        .with_column(validation.alias("validation"));
+        let Some(query) = self.dataset.scan(targets)? else {
+            return Ok(());
+        };
         batches(query, |mut data| {
             let mut cp = Vec::with_capacity(data.height());
             let mut units = Vec::with_capacity(data.height());
@@ -79,7 +66,6 @@ impl Config {
                     selected[id].then_some(id as u32)
                 })
                 .collect();
-            data.drop_in_place("sequence_id")?;
             data.drop_in_place("score")?;
             data.with_column(Column::new("search_cp".into(), cp))?;
             data.with_column(Column::new("units_per_pawn".into(), units))?;
@@ -131,123 +117,148 @@ pub struct Partition {
     pub validation: DataFrame,
 }
 
-/// Scan the first complete sequences and push the candidate predicate into Polars.
-pub fn read(
-    root: &Path,
-    sequences: usize,
-    predicate: Expr,
-    mut visit: impl FnMut(usize, Position),
-) -> Result<()> {
-    batches(scan(root, 0, sequences, predicate)?, |frame| {
-        let ids = frame.column("sequence_id")?.i64()?.no_null_iter();
-        for (id, p) in ids.zip(positions(&frame)?) {
-            visit(id as usize, p);
+impl Dataset {
+    fn scan(&self, targets: &Targets) -> Result<Option<LazyFrame>> {
+        let file = fs::File::open(self.parquet.join("_files")).with_context(|| {
+            format!(
+                "incomplete dataset in {}, run mise run convert",
+                self.parquet.display()
+            )
+        })?;
+        let files = ParquetReader::new(file).finish()?;
+        let mut scans = Vec::new();
+        for (split, count) in [
+            ("train", self.train_positions),
+            ("test", self.test_positions),
+        ] {
+            if self.validation_only && split == "train" {
+                continue;
+            }
+            let files = files
+                .clone()
+                .lazy()
+                .filter(col("split").eq(lit(split)))
+                .collect()?;
+            let total = files.column("rows")?.i64()?.sum().unwrap_or(0) as usize;
+            ensure!(
+                count > 0 && count <= total,
+                "requested {count} {split} positions, found {total}"
+            );
+            // Round cumulative quotas so they add up exactly. Compute these before
+            // filtering, so selecting a model never changes its training examples.
+            let mut seen = 0;
+            let mut assigned = 0;
+            for group in files.partition_by_stable(["piece_count"], true)? {
+                seen += group.column("rows")?.i64()?.sum().unwrap() as usize;
+                let end = (seen as u128 * count as u128 / total as u128) as usize;
+                let take = end - assigned;
+                assigned = end;
+                let pieces = group.column("piece_count")?.i64()?.get(0).unwrap() as u32;
+                if take == 0 || !targets.includes_count(pieces) {
+                    continue;
+                }
+                let paths = group
+                    .column("path")?
+                    .str()?
+                    .no_null_iter()
+                    .map(|path| PlRefPath::try_from_pathbuf(self.parquet.join(path)))
+                    .collect::<PolarsResult<Vec<_>>>()?;
+                let mut args = ScanArgsParquet {
+                    glob: false,
+                    schema: Some(schema().into()),
+                    ..Default::default()
+                };
+                args.hive_options.try_parse_dates = false;
+                let scan = LazyFrame::scan_parquet_files(paths.into_iter().collect(), args)?
+                    .slice(0, take.try_into()?)
+                    .filter(targets.material_predicate())
+                    .select(
+                        ["score", "white_to_move"]
+                            .into_iter()
+                            .chain(BITBOARDS)
+                            .map(col)
+                            .collect::<Vec<_>>(),
+                    )
+                    .with_column(lit(split == "test").alias("validation"));
+                scans.push(scan);
+            }
         }
-        Ok(())
-    })
+        if scans.is_empty() {
+            return Ok(None);
+        }
+        Ok(Some(concat(scans, UnionArgs::default())?))
+    }
 }
 
-fn scan(root: &Path, skip: usize, sequences: usize, predicate: Expr) -> Result<LazyFrame> {
-    let last = skip
-        .checked_add(sequences)
-        .filter(|&n| n <= i64::MAX as usize)
-        .context("sequence range overflow")?;
-    // The index maps sequence boundaries to blocks. A capture can put
-    // positions from one sequence into several material partitions.
-    let index = fs::read_to_string(root.join("_index"))
-        .with_context(|| format!("missing index in {}, run mise run convert", root.display()))?;
-    let mut paths = Vec::new();
-    let mut offset = 0;
-    for (block, line) in index.lines().enumerate() {
-        if offset >= last {
-            break;
-        }
-        let mut fields = line.split_whitespace();
-        let end = fields
-            .next()
-            .context("missing sequence boundary")?
-            .parse::<usize>()?;
-        ensure!(end > offset, "invalid block boundary");
-        offset = end;
-        if end <= skip {
-            continue;
-        }
-        for label in fields {
-            ensure!(
-                label
-                    .bytes()
-                    .all(|b| b.is_ascii_alphanumeric() || b == b'-'),
-                "invalid family"
-            );
-            let path = root.join(format!("block={block:05}/family={label}/positions.parquet"));
-            paths.push(PlRefPath::try_from_pathbuf(path)?);
-        }
+const BITBOARDS: [&str; 12] = [
+    "wp", "wn", "wb", "wr", "wq", "wk", "bp", "bn", "bb", "br", "bq", "bk",
+];
+
+// Per-color boards compress well on disk. Keep just a color mask and three
+// piece-type bit planes in memory while partitioning and training.
+fn pack(mut frame: DataFrame) -> Result<DataFrame> {
+    let n = frame.height();
+    let mut white = Vec::with_capacity(n);
+    let mut low = Vec::with_capacity(n);
+    let mut mid = Vec::with_capacity(n);
+    let mut high = Vec::with_capacity(n);
+    let bits = |name| frame.column(name)?.u64()?.cont_slice();
+    let [wp, wn, wb, wr, wq, wk, bp, bn, bb, br, bq, bk] = BITBOARDS
+        .map(bits)
+        .into_iter()
+        .collect::<PolarsResult<Vec<_>>>()?
+        .try_into()
+        .unwrap();
+    for i in 0..n {
+        white.push(wp[i] | wn[i] | wb[i] | wr[i] | wq[i] | wk[i]);
+        let b = wb[i] | bb[i];
+        let q = wq[i] | bq[i];
+        let k = wk[i] | bk[i];
+        low.push(wp[i] | bp[i] | b | q);
+        mid.push(wn[i] | bn[i] | b | k);
+        high.push(wr[i] | br[i] | q | k);
     }
-    ensure!(
-        offset >= last && sequences > 0,
-        "expected {last} sequences, found {offset}"
-    );
-    let mut args = ScanArgsParquet {
-        glob: false,
-        // Avoid opening an unrelated first file for schema inference.
-        schema: Some(schema().into()),
-        ..Default::default()
-    };
-    args.hive_options.try_parse_dates = false;
-    let query = LazyFrame::scan_parquet_files(paths.into_iter().collect(), args)?
-        .filter(predicate)
-        .filter(col("sequence_id").gt(lit(skip as i64)))
-        .filter(col("sequence_id").lt_eq(lit(last as i64)))
-        .select(
-            [
-                "sequence_id",
-                "score",
-                "white_to_move",
-                "white",
-                "pawns",
-                "knights",
-                "bishops",
-                "rooks",
-                "queens",
-                "kings",
-            ]
-            .map(col),
-        );
-    Ok(query)
+    for name in BITBOARDS {
+        frame.drop_in_place(name)?;
+    }
+    for (name, values) in [("white", white), ("low", low), ("mid", mid), ("high", high)] {
+        frame.with_column(Column::new(name.into(), values))?;
+    }
+    Ok(frame)
 }
 
 fn batches(query: LazyFrame, mut visit: impl FnMut(DataFrame) -> Result<()>) -> Result<()> {
-    for batch in query.collect_batches(Engine::Streaming, true, None, false)? {
+    for batch in query.collect_batches(
+        Engine::Streaming,
+        true,
+        std::num::NonZeroUsize::new(262_144),
+        false,
+    )? {
         let mut frame = batch?;
         frame.rechunk_mut();
         ensure!(
             frame.columns().iter().all(|c| c.null_count() == 0),
             "null position data"
         );
-        visit(frame)?;
+        visit(pack(frame)?)?;
     }
     Ok(())
 }
 
 fn schema() -> Schema {
     use DataType::*;
-    Schema::from_iter([
-        ("material".into(), Int64),
-        ("piece_count".into(), Int32),
-        ("sequence_id".into(), Int64),
-        ("score".into(), Int16),
-        ("white_to_move".into(), Boolean),
-        ("white".into(), UInt64),
-        ("pawns".into(), UInt64),
-        ("knights".into(), UInt64),
-        ("bishops".into(), UInt64),
-        ("rooks".into(), UInt64),
-        ("queens".into(), UInt64),
-        ("kings".into(), UInt64),
-    ])
+    Schema::from_iter(
+        [
+            ("score".into(), Int16),
+            ("white_to_move".into(), Boolean),
+            ("material".into(), Int64),
+        ]
+        .into_iter()
+        .chain(BITBOARDS.map(|n| (n.into(), UInt64))),
+    )
 }
 
-pub fn positions(data: &DataFrame) -> Result<impl ExactSizeIterator<Item = Position> + '_> {
+fn positions(data: &DataFrame) -> Result<impl ExactSizeIterator<Item = Position> + '_> {
     let scores = data.column("score")?.i16()?.cont_slice()?;
     Ok(chess_eval::boards(data)?
         .zip(scores)

@@ -12,11 +12,11 @@ pub(super) fn prepare(
     let n = samples.len();
     let mut target = Vec::with_capacity(n);
     let mut scale = Vec::with_capacity(n);
-    let mut ids = ListPrimitiveChunkedBuilder::<UInt32Type>::new(
+    let mut ids = ListPrimitiveChunkedBuilder::<UInt16Type>::new(
         "indices".into(),
         n,
         n * 80,
-        DataType::UInt32,
+        DataType::UInt16,
     );
     let mut mid = Vec::with_capacity(n);
     let mut base = Vec::with_capacity(n);
@@ -28,12 +28,7 @@ pub(super) fn prepare(
         scale.push(UNITS * 100.0 / s.units_per_pawn as f32);
         mid.push(x.sides[0].as_slice().len() as u32);
         base.push(x.material as f32 + x.capture as f32 * CAPTURE);
-        ids.append_values_iter(
-            x.sides
-                .iter()
-                .flat_map(|side| side.as_slice())
-                .map(|&v| u32::from(v)),
-        );
+        ids.append_values_iter(x.sides.iter().flat_map(|side| side.as_slice()).copied());
     }
     let mut frame = df!(
         "split" => mid,
@@ -46,7 +41,7 @@ pub(super) fn prepare(
 }
 
 pub(super) struct Row<'a> {
-    pub sides: [&'a [u32]; 2],
+    pub sides: [&'a [u16]; 2],
     pub base: f32,
     pub scale: f32,
     pub target: f32,
@@ -62,7 +57,7 @@ pub(super) fn optimize(
 ) -> Result<()> {
     let lists = data.column("indices")?.list()?;
     let values = lists.get_inner();
-    let values = values.u32()?.cont_slice()?;
+    let values = values.u16()?.cont_slice()?;
     let offsets = lists.downcast_iter().next().unwrap().offsets().as_slice();
     let split = data.column("split")?.u32()?.cont_slice()?;
     let base = data.column("base")?.f32()?.cont_slice()?;

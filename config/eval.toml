@@ -7,7 +7,9 @@ limit_cp = 300
 [dataset]
 parquet = "data/positions"
 binpack = "data/nodes5000pv2_UHO.binpack"
-sequences = 100000
+train_positions = 9_000_000
+test_positions = 1_000_000
+max_positions = 50_000_000
 
 # Separate slopes against Stockfish 19, 2026-12-29, Ryzen 7 3800X.
 # 3+0.03, one thread, 16 MiB hash per engine. Both colors on each opening.

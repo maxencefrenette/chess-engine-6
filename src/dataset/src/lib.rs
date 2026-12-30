@@ -20,24 +20,8 @@ fn units_per_pawn(b: &EvalBoard) -> f64 {
     ((-142.72052667 * m + 372.35176398) * m - 340.71073572) * m + 415.23490212
 }
 
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub enum Split {
-    Training,
-    Validation,
-}
-
-impl Split {
-    const EVERY: usize = 10;
-    pub fn for_sequence(id: usize) -> Self {
-        if id.is_multiple_of(Self::EVERY) {
-            Self::Validation
-        } else {
-            Self::Training
-        }
-    }
-}
-
 /// Raw evaluator inputs, before Stockfish unit conversion and clipping.
+#[derive(Clone, Copy)]
 pub struct Position {
     pub board: EvalBoard,
     pub white_to_move: bool,
@@ -64,36 +48,5 @@ impl Position {
         };
         let (x, y) = (side(b.white), side(b.black));
         x.max(y) << 16 | x.min(y)
-    }
-}
-
-/// The keys encode QRBN counts per side, larger numeric key first.
-pub fn family(material: u32, pieces: u32) -> &'static str {
-    match material {
-        0 => "pawns",
-        0x0001_0001 => "nvn",
-        0x0010_0001 => "bvn",
-        0x0010_0010 => "bvb",
-        0x0100_0100 => "rvr",
-        0x1000_1000 => "qvq",
-        _ => other_family(pieces),
-    }
-}
-
-fn other_family(pieces: u32) -> &'static str {
-    match pieces {
-        0..=8 => "other02-08",
-        9..=10 => "other09-10",
-        11..=12 => "other11-12",
-        13..=14 => "other13-14",
-        15..=16 => "other15-16",
-        17..=18 => "other17-18",
-        19..=20 => "other19-20",
-        21..=22 => "other21-22",
-        23..=24 => "other23-24",
-        25..=26 => "other25-26",
-        27..=28 => "other27-28",
-        29..=30 => "other29-30",
-        _ => "other31-32",
     }
 }

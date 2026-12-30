@@ -69,12 +69,12 @@ struct Args {
     /// Initialize selected targets from one compatible evaluator in the source directory.
     #[arg(long, requires = "evaluators")]
     init_from: Option<String>,
-    /// Number of complete sequences to read.
+    /// Training positions to sample before evaluator selection.
     #[arg(long)]
-    sequences: Option<usize>,
-    /// Skip this many complete sequences.
+    train_positions: Option<usize>,
+    /// Test positions to sample before evaluator selection.
     #[arg(long)]
-    offset: Option<usize>,
+    test_positions: Option<usize>,
     /// Print available evaluator names and exit.
     #[arg(long, conflicts_with = "evaluators")]
     list: bool,
@@ -82,27 +82,21 @@ struct Args {
     evaluators: Vec<String>,
 }
 
-fn main() -> Result<()> {
-    let Args {
-        weights: output,
-        from: source,
-        init_from,
-        sequences,
-        offset,
-        list,
-        evaluators,
-    } = Args::parse();
-    let Some(targets) = Targets::select(Task::Train, evaluators, list)? else {
-        return Ok(());
-    };
+fn initialize(
+    targets: &Targets,
+    output: &Path,
+    source: Option<&Path>,
+    init_from: Option<&str>,
+) -> Result<(EvalState, Vec<EvaluatorId>)> {
     // Check the entire selection before scanning Parquet. The final save also
     // refuses existing files in case two runs race for the same destination.
     let mut state = EvalState::empty();
-    let seed = init_from.as_deref().map(Targets::source).transpose()?;
-    let dir = source.as_deref().unwrap_or(Path::new("weights"));
+    let seed = init_from.map(Targets::source).transpose()?;
+    let dir = source.unwrap_or(Path::new("weights"));
+    let mut inputs = Vec::new();
     let mut cold = Vec::new();
     for (id, model) in state.instances().filter(|(id, _)| targets.matches(*id)) {
-        let path = id.weight_path(&output);
+        let path = id.weight_path(output);
         ensure!(
             !path.try_exists()? && !path.is_symlink(),
             "refusing to overwrite {}. Use --weights <new-directory>",
@@ -110,14 +104,34 @@ fn main() -> Result<()> {
         );
         let input = seed.unwrap_or(id).weight_path(dir);
         if seed.is_some() || source.is_some() || input.try_exists()? || input.is_symlink() {
-            model
-                .load(&input)
-                .with_context(|| format!("initializing {}", id.name()))?;
+            inputs.push((id, model, input));
         } else {
             cold.push(id);
         }
     }
-    let config = Config::window(offset, sequences)?;
+    inputs.into_par_iter().try_for_each(|(id, model, input)| {
+        model
+            .load(&input)
+            .with_context(|| format!("initializing {}", id.name()))
+    })?;
+    Ok((state, cold))
+}
+
+fn main() -> Result<()> {
+    let Args {
+        weights: output,
+        from: source,
+        init_from,
+        train_positions,
+        test_positions,
+        list,
+        evaluators,
+    } = Args::parse();
+    let Some(targets) = Targets::select(Task::Train, evaluators, list)? else {
+        return Ok(());
+    };
+    let (mut state, cold) = initialize(&targets, &output, source.as_deref(), init_from.as_deref())?;
+    let config = Config::sample(train_positions, test_positions)?;
     let limit = config.mae.limit_cp;
     let settings = TrainingConfig::load(Path::new("config/train.toml"))?;
     let partitions = config.partitions(&targets)?;
@@ -139,7 +153,7 @@ fn main() -> Result<()> {
             );
         }
     }
-    // Fit independent routes concurrently, then save and report in registry order.
+    // Only publish checkpoints after all fits succeed.
     let mut jobs: Vec<_> = state
         .instances()
         .filter_map(|(id, model)| {
@@ -151,7 +165,17 @@ fn main() -> Result<()> {
         .par_iter_mut()
         .map(|(model, data)| fit(data, *model, limit, &settings))
         .collect::<Result<_>>()?;
-    for ((evaluator, group), (loss, valid)) in jobs.into_iter().zip(results) {
+    jobs.par_iter_mut()
+        .try_for_each(|(model, group)| -> Result<()> {
+            if group.training.height() > 0 {
+                let path = group.evaluator.weight_path(&output);
+                model
+                    .save(&path)
+                    .with_context(|| format!("saving {}", path.display()))?;
+            }
+            Ok(())
+        })?;
+    for ((_, group), (loss, valid)) in jobs.into_iter().zip(results) {
         let id = group.evaluator;
         validation.add(group.validation.height(), valid);
         let n = group.training.height();
@@ -161,10 +185,6 @@ fn main() -> Result<()> {
         let name = id.name();
         let initialize = cold.contains(&id);
         training.add(n, loss);
-        let path = id.weight_path(&output);
-        evaluator
-            .save(&path)
-            .with_context(|| format!("saving {}", path.display()))?;
         println!(
             "{name} ({n} positions): {:.3} -> {:.3} cp  {}",
             loss.before as f64 / n as f64,

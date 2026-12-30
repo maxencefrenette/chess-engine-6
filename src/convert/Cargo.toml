@@ -6,16 +6,13 @@ publish = false
 
 [dependencies]
 anyhow = "1"
-chess-eval = { path = "../eval" }
+chess-eval = { path = "../eval", features = ["runtime-weights"] }
 sfbinpack = "0.6.5"
 serde = { version = "1", features = ["derive"] }
 toml = { version = "0.9", default-features = false, features = ["parse", "serde"] }
-chess-dataset = { path = "../dataset" }
 parquet.workspace = true
 rayon = "1"
 tempfile = "3"
-
-[dev-dependencies]
 polars = { version = "0.55.2", default-features = false, features = ["lazy"] }
 chess-dataset = { path = "../dataset", features = ["polars"] }
 

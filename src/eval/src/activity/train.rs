@@ -67,7 +67,7 @@ impl Network {
     fn from_model(model: &Activity) -> Self {
         let input = |x: i16| f32::from(x) / INPUT_SCALE as f32;
         let weight = |x: i16| f32::from(x) / WEIGHT_SCALE as f32;
-        let mut net = Self::zero(model.table.len());
+        let mut net = Self::zero(model.profile.rows());
         for (row, fixed) in net.table.iter_mut().zip(&model.table) {
             *row = fixed.0.map(input);
         }
@@ -201,7 +201,7 @@ struct Adam {
 }
 
 impl Adam {
-    fn new(rows: usize, indices: &[u32]) -> Self {
+    fn new(rows: usize, indices: &[u16]) -> Self {
         // Only rows used by this training run can develop momentum. Keep
         // updating them even in batches where their gradient is zero.
         let mut used = vec![false; rows];

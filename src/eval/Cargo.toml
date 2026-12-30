@@ -9,7 +9,7 @@ frames = ["scoring", "dep:polars-core"]
 experiment = []
 capture = []
 runtime-weights = ["dep:zstd"]
-training = ["runtime-weights", "dep:serde", "dep:toml", "frames", "dep:tempfile"]
+training = ["runtime-weights", "dep:serde", "dep:toml", "frames", "dep:tempfile", "polars-core/dtype-u16"]
 
 [dependencies]
 zstd = { version = "0.13", optional = true, default-features = false }

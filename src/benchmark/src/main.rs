@@ -12,9 +12,8 @@ const BASELINE: &str = "results/benchmark/baseline.toml";
 #[derive(Serialize, Deserialize)]
 struct Baseline {
     parquet: PathBuf,
-    sequences: usize,
-    #[serde(default)]
-    offset: usize,
+    train_positions: usize,
+    test_positions: usize,
     trace_blake3: Option<String>,
     limit_cp: i32,
     validation_positions: usize,
@@ -60,9 +59,9 @@ impl Baseline {
     fn changes(&self, old: &Self) -> Result<(f64, f64)> {
         ensure!(
             self.parquet == old.parquet
-                && self.offset == old.offset
+                && self.test_positions == old.test_positions
                 && self.trace_blake3 == old.trace_blake3
-                && self.sequences == old.sequences
+                && self.train_positions == old.train_positions
                 && self.limit_cp == old.limit_cp
                 && self.validation_positions == old.validation_positions,
             "baseline uses a different validation sample, latency trace or MAE limit"
@@ -232,12 +231,12 @@ fn report_breakdown(
 #[derive(Parser)]
 #[command(about = "Measure evaluation MAE and latency")]
 struct Args {
-    /// Number of complete sequences to read.
+    /// Training positions to sample before evaluator selection.
     #[arg(long)]
-    sequences: Option<usize>,
-    /// Skip this many complete sequences.
+    train_positions: Option<usize>,
+    /// Test positions to sample before evaluator selection.
     #[arg(long)]
-    offset: Option<usize>,
+    test_positions: Option<usize>,
     /// Score validation only and time one pass.
     #[arg(long, conflicts_with = "save_baseline")]
     fast: bool,
@@ -245,7 +244,7 @@ struct Args {
     #[arg(long)]
     trace: bool,
     /// Replay the trace without opening Parquet.
-    #[arg(long, conflicts_with_all = ["save_baseline", "breakdown", "sequences", "offset"])]
+    #[arg(long, conflicts_with_all = ["save_baseline", "breakdown", "train_positions", "test_positions"])]
     trace_only: bool,
     /// Override selected models here, falling back to weights/ for missing files.
     #[arg(long, default_value = "weights", value_name = "DIR")]
@@ -322,8 +321,8 @@ fn main() -> Result<()> {
         save_baseline: save,
         list,
         evaluators,
-        sequences,
-        offset,
+        train_positions,
+        test_positions,
         fast,
         trace,
         trace_only,
@@ -352,7 +351,7 @@ fn main() -> Result<()> {
         measure(&state, &positions, true, fast);
         return Ok(());
     }
-    let mut config = Config::window(offset, sequences)?;
+    let mut config = Config::sample(train_positions, test_positions)?;
     config.dataset.validation_only = fast;
     let limit = config.mae.limit_cp;
     let (totals, timing) = score(&config, &targets, &state, trace, breakdown)?;
@@ -373,9 +372,9 @@ fn main() -> Result<()> {
     let timed = if trace { &positions } else { &timing.boards };
     let current = Baseline {
         parquet: config.dataset.parquet,
-        sequences: config.dataset.sequences,
+        train_positions: config.dataset.train_positions,
         limit_cp: limit,
-        offset: config.dataset.offset,
+        test_positions: config.dataset.test_positions,
         trace_blake3,
         validation_positions,
         mae_cp,
@@ -402,7 +401,12 @@ fn report_baseline(current: Baseline, save: bool) -> Result<()> {
         fs::write(BASELINE, toml::to_string(&current)?)?;
         println!("Saved {BASELINE}");
     } else if fs::exists(BASELINE)? {
-        let old = toml::from_str(&fs::read_to_string(BASELINE)?)?;
+        let Ok(old) = toml::from_str(&fs::read_to_string(BASELINE)?) else {
+            println!(
+                "Skipping Elo estimate: incompatible baseline, use --save-baseline to refresh"
+            );
+            return Ok(());
+        };
         let (cp, ns) = match current.changes(&old) {
             Ok(delta) => delta,
             Err(reason) => {
@@ -477,8 +481,8 @@ mod tests {
     fn compare_matching_samples_new_minus_old() {
         let old = Baseline {
             parquet: "data/positions".into(),
-            sequences: 100,
-            offset: 0,
+            train_positions: 100,
+            test_positions: 0,
             trace_blake3: None,
             limit_cp: 300,
             validation_positions: 42,
@@ -490,15 +494,15 @@ mod tests {
         new.mae_cp -= 1.;
         new.eval_ns += 100.;
         assert_eq!(new.changes(&old).unwrap(), (-1., 100.));
-        new.offset = 1;
+        new.test_positions = 1;
         assert!(new.changes(&old).is_err());
-        new.offset = 0;
+        new.test_positions = 0;
         new.trace_blake3 = Some("trace".into());
         assert!(new.changes(&old).is_err());
         new.trace_blake3 = None;
-        new.sequences += 1;
+        new.train_positions += 1;
         assert!(new.changes(&old).is_err());
-        new.sequences = old.sequences;
+        new.train_positions = old.train_positions;
         new.limit_cp -= 1;
         assert!(new.changes(&old).is_err());
     }

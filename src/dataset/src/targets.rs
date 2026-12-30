@@ -81,46 +81,44 @@ impl Targets {
         self.0.is_empty() || self.0.contains(&id)
     }
 
-    pub(super) fn predicate(&self) -> Expr {
-        self.0
-            .iter()
-            .copied()
-            .map(candidate)
-            .reduce(Expr::or)
-            .unwrap_or_else(|| lit(true))
+    pub(super) fn includes_count(&self, count: u32) -> bool {
+        self.0.is_empty()
+            || self.0.iter().any(|id| {
+                let (lo, hi) = id.piece_range();
+                (lo..=hi).contains(&count)
+            })
+    }
+
+    pub(super) fn material_predicate(&self) -> Expr {
+        match self.0.first() {
+            Some(&first) if self.0.iter().all(|id| id.families() == first.families()) => {
+                materials(first)
+            }
+            _ => lit(true),
+        }
     }
 }
 
-// Only prune impossible partitions. The orchestrator decides which rows belong
-// to each evaluator, including pawnless endings in the dedicated families.
-fn candidate(id: EvaluatorId) -> Expr {
+fn materials(id: EvaluatorId) -> Expr {
     use chess_eval::MaterialFamily::*;
-    let (lo, hi) = id.piece_range();
-    let family = |label: &'static str| col("family").eq(lit(label));
-    // The zero-padded otherNN-NN labels sort in piece-count order.
-    let other = || {
-        col("family")
-            .gt_eq(lit(super::other_family(lo)))
-            .and(col("family").lt_eq(lit(super::other_family(hi))))
-    };
-    let files = id
-        .families()
+    if id.families().contains(&Other) {
+        return lit(true);
+    }
+    let material = |key: u32| col("material").eq(lit(i64::from(key)));
+    id.families()
         .iter()
         .map(|kind| match kind {
-            Pawns => family("pawns"),
-            Rooks => family("rvr"),
-            Bishops => family("bvb"),
-            BishopKnight => family("bvn"),
-            Knights => family("nvn"),
-            Queens => family("qvq"),
-            Other => other(),
-            Exact(key) => other().and(col("material").eq(lit(i64::from(*key)))),
+            Pawns => material(0),
+            Knights => material(0x0001_0001),
+            BishopKnight => material(0x0010_0001),
+            Bishops => material(0x0010_0010),
+            Rooks => material(0x0100_0100),
+            Queens => material(0x1000_1000),
+            Exact(key) => material(*key),
+            Other => unreachable!(),
         })
         .reduce(Expr::or)
-        .expect("every evaluator has a material family");
-    files
-        .and(col("piece_count").gt_eq(lit(lo as i32)))
-        .and(col("piece_count").lt_eq(lit(hi as i32)))
+        .expect("material class")
 }
 
 #[cfg(test)]
@@ -174,75 +172,32 @@ mod tests {
     }
 
     #[test]
-    fn exact_endgames_select_their_material_partition_and_piece_count() {
-        let rows = df!("family"=>["rvr","rvr","qvq","qvq","other09-10","bvb","other09-10"],
-                       "material"=>[0i64,0,0,0,0x0110_0110,0,0x0110_0101],
-                       "piece_count"=>[7,8,5,7,10,10,10])
-        .unwrap();
+    fn exact_endgames_select_material_and_piece_count() {
+        let rows =
+            df!("material"=>[0x0100_0100i64,0x0100_0100,0x1000_1000,0x0110_0110,0x0110_0101],
+                   "piece_count"=>[7i64,8,5,10,10])
+            .unwrap();
         for id in [Queenless(KRPPvKRP), General(KQPvKQ), Queenless(KRBPPvKRBPP)] {
-            let selected = rows.clone().lazy().filter(candidate(id)).collect().unwrap();
+            let (lo, hi) = id.piece_range();
+            let selected = rows
+                .clone()
+                .lazy()
+                .filter(
+                    materials(id)
+                        .and(col("piece_count").gt_eq(lit(lo as i64)))
+                        .and(col("piece_count").lt_eq(lit(hi as i64))),
+                )
+                .collect()
+                .unwrap();
             assert_eq!(selected.height(), 1);
         }
     }
 
     #[test]
-    fn shared_partition_still_selects_exact_evaluator() {
-        let targets = Targets(vec![Queenless(BishopsSame)]);
-        assert!(targets.matches(Queenless(BishopsSame)));
-        assert!(!targets.matches(Queenless(BishopsOpposite)));
-        let rows = df!("family"=>["bvb","bvb","bvn"],"piece_count"=>[4,5,5]).unwrap();
-        let selected = rows.lazy().filter(targets.predicate()).collect().unwrap();
-        assert_eq!(selected.height(), 1);
-        assert_eq!(
-            selected
-                .column("piece_count")
-                .unwrap()
-                .i32()
-                .unwrap()
-                .get(0),
-            Some(5)
-        );
-    }
-
-    #[test]
-    fn exact_evaluators_keep_their_candidate_partitions() {
-        let rows =
-            df!("family"=>["pawns","pawns","other02-08","bvb","rvr"],"piece_count"=>[2,3,3,4,4])
-                .unwrap();
-        for (id, count) in [(EvaluatorId::Draw, 4), (EvaluatorId::KPvK, 1)] {
-            let selected = rows.clone().lazy().filter(candidate(id)).collect().unwrap();
-            assert_eq!(selected.height(), count);
-        }
-    }
-
-    #[test]
-    fn queen_only_partitions_require_compatible_material_and_piece_count() {
-        let rows = df!("family"=>["qvq","other09-10","qvq"],"piece_count"=>[10,10,12]).unwrap();
-        for (id, count) in [
-            (Queenless(End9To10CloseQueenless), 1),
-            (General(End9To10CloseQueens), 2),
-        ] {
-            let selected = rows.clone().lazy().filter(candidate(id)).collect().unwrap();
-            assert_eq!(selected.height(), count);
-        }
-    }
-
-    #[test]
-    fn mixed_selection_retains_pawnless_endgames_and_openings() {
-        let targets = Targets(vec![General(Equal0P), General(OpeningEqualPawns)]);
-        let rows =
-            df!("family"=>["rvr","other31-32","other13-14","pawns"],"piece_count"=>[4,32,14,3])
-                .unwrap();
-        let selected = rows.lazy().filter(targets.predicate()).collect().unwrap();
-        assert_eq!(
-            selected
-                .column("piece_count")
-                .unwrap()
-                .i32()
-                .unwrap()
-                .cont_slice()
-                .unwrap(),
-            &[4, 32]
-        );
+    fn mixed_selection_keeps_disjoint_piece_ranges() {
+        let targets = Targets(vec![Queenless(KRPPvKRP), General(OpeningEqualPawns)]);
+        assert!(targets.includes_count(7));
+        assert!(!targets.includes_count(15));
+        assert!(targets.includes_count(32));
     }
 }

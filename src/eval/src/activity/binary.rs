@@ -94,6 +94,9 @@ impl Activity {
         for row in &self.table {
             bytes.extend(row.0.into_iter().flat_map(i16::to_le_bytes));
         }
+        if self.table.is_empty() {
+            bytes.resize(bytes.len() + self.profile.rows() * size_of::<Row>(), 0);
+        }
         for row in [&self.bias, &self.cross] {
             bytes.extend(row.0.into_iter().flat_map(i16::to_le_bytes));
         }

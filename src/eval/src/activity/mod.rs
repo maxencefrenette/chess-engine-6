@@ -46,7 +46,8 @@ impl Activity {
     pub(crate) fn new(profile: Profile) -> Self {
         Self {
             profile,
-            table: vec![Row([0; WIDTH]); profile.rows()].into_boxed_slice(),
+            // An empty table represents all zeros until this route is loaded or trained.
+            table: Box::default(),
             bias: Row([0; WIDTH]),
             cross: Row([0; WIDTH]),
             hidden: [[[0; 2]; HIDDEN]; WIDTH],
@@ -57,6 +58,11 @@ impl Activity {
     }
 
     fn score(&self, features: &Features) -> i32 {
+        #[cfg(any(test, feature = "runtime-weights"))]
+        if self.table.is_empty() {
+            return ((features.material as f32 + features.capture as f32 * CAPTURE) * UNITS).round()
+                as i32;
+        }
         let mut sums = [Row([0; WIDTH]); 2];
         for (sum, side) in sums.iter_mut().zip(&features.sides) {
             for &id in side.as_slice() {
@@ -132,6 +138,7 @@ mod tests {
     // Isolate one input so the test does not depend on learned correlations.
     fn bishop_pair() -> Activity {
         let mut model = Activity::new(Profile::Attack);
+        model.table = vec![Row([0; WIDTH]); model.profile.rows()].into_boxed_slice();
         model.table[layout::BISHOPS.row(2)].0[0] = INPUT_SCALE as i16;
         model.hidden[0][0][0] = WEIGHT_SCALE as i16;
         model.hidden[WIDTH / 2][0][0] = -WEIGHT_SCALE as i16;

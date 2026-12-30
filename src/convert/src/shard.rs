@@ -15,27 +15,23 @@ use parquet::{
     },
     schema::{parser::parse_message_type, types::TypePtr},
 };
+use polars::prelude::{DataFrame, df};
 use rayon::prelude::*;
 use std::{
-    collections::BTreeMap,
     fs::{self, File},
     io::{Cursor, Write},
     path::Path,
 };
 
-// Keep source order within a material class. Adjacent positions generally
-// differ by one move, so Zstd sees long runs of identical bitboards.
+#[derive(Clone, Copy)]
 struct Row {
     position: Position,
     sequence: usize,
-    material: u32,
-    pieces: u32,
 }
 
 pub struct Shard {
-    groups: BTreeMap<(u32, u32), Vec<Row>>,
+    rows: Vec<Row>,
     sequences: usize,
-    rows: usize,
 }
 
 fn position(entry: TrainingDataEntry) -> Position {
@@ -59,98 +55,108 @@ fn position(entry: TrainingDataEntry) -> Position {
 
 impl Shard {
     pub fn decode(bytes: Vec<u8>) -> Result<Self> {
-        let mut groups = BTreeMap::new();
-
-        let mut rows = 0;
+        let mut rows = Vec::with_capacity(bytes.len() / 3);
         let mut reader = CompressedTrainingDataEntryReader::new(Cursor::new(bytes))?;
         let mut sequences = 0;
-        // Count whole stems. All continuations retain their stem's ID.
         while reader.has_next() {
             if !reader.is_next_entry_continuation() {
                 sequences += 1;
             }
-            let position = position(reader.next());
-            let material = position.material();
-            let pieces = (position.board.white | position.board.black).count_ones();
-            let key = (material, pieces);
-            groups.entry(key).or_insert_with(Vec::new).push(Row {
-                position,
+            rows.push(Row {
+                position: position(reader.next()),
                 sequence: sequences,
-                material,
-                pieces,
             });
-            rows += 1;
         }
-        Ok(Self {
-            groups,
-            sequences,
-            rows,
-        })
+        Ok(Self { rows, sequences })
     }
 }
 
-type Groups = BTreeMap<(u32, u32), Vec<(usize, Vec<Row>)>>;
-
-pub fn write(shards: Vec<Shard>, offset: usize, root: &Path) -> Result<(usize, usize)> {
-    let mut families = BTreeMap::<_, Groups>::new();
+pub fn write(
+    mut shards: Vec<Shard>,
+    offset: usize,
+    root: &Path,
+    remaining: usize,
+) -> Result<(usize, usize, bool)> {
     let mut sequences = 0;
-    let mut rows = 0;
-    for shard in shards {
-        for (key, group) in shard.groups {
-            families
-                .entry(chess_dataset::family(key.0, key.1))
-                .or_default()
-                .entry(key)
-                .or_default()
-                .push((offset + sequences, group));
+    let mut done = false;
+    let mut index = DataFrame::empty();
+    // Only partition indices. Keep decoded positions in the original chunks.
+    for (chunk, shard) in shards.iter_mut().enumerate() {
+        let left = remaining - index.height();
+        if shard.rows.len() > left {
+            // The first excluded row may be a continuation. Drop its whole sequence.
+            let excluded = shard.rows[left].sequence;
+            shard
+                .rows
+                .truncate(shard.rows.partition_point(|r| r.sequence < excluded));
+            shard.sequences = excluded - 1;
+            done = true;
         }
+        let (pieces, test): (Vec<_>, Vec<_>) = shard
+            .rows
+            .iter()
+            .map(|r| {
+                let id = r.sequence + offset + sequences;
+                let b = &r.position.board;
+                ((b.white | b.black).count_ones(), id.is_multiple_of(10))
+            })
+            .unzip();
+        let n = pieces.len();
+        index.vstack_mut_owned(df!(
+            "piece_count" => pieces,
+            "test" => test,
+            "chunk" => vec![chunk as u32; n],
+            "row" => (0..u32::try_from(n)?).collect::<Vec<_>>(),
+        )?)?;
         sequences += shard.sequences;
-        rows += shard.rows;
+        if done || index.height() == remaining {
+            done = true;
+            break;
+        }
     }
-    families
-        .into_par_iter()
-        .try_for_each(|(family, groups)| -> Result<()> {
-            let dir = root.join(format!("family={family}"));
-            fs::create_dir(&dir)?;
-            write_family(File::create(dir.join("positions.parquet"))?, groups)
-        })?;
-    Ok((sequences, rows))
+    let n = index.height();
+    if n == 0 {
+        return Ok((0, 0, true));
+    }
+
+    let mut groups = index.partition_by_stable(["test", "piece_count"], true)?;
+    drop(index);
+    groups.sort_unstable_by_key(|g| std::cmp::Reverse(g.height()));
+    groups.into_par_iter().try_for_each(|group| -> Result<()> {
+        let count = group.column("piece_count")?.u32()?.get(0).unwrap();
+        let test = group.column("test")?.bool()?.get(0).unwrap();
+        let split = if test { "test" } else { "train" };
+        let dir = root.join(format!("split={split}/piece_count={count}"));
+        fs::create_dir_all(&dir)?;
+        let chunks = group.column("chunk")?.u32()?.no_null_iter();
+        let rows = group.column("row")?.u32()?.no_null_iter();
+        let positions = chunks
+            .zip(rows)
+            .map(|(chunk, row)| shards[chunk as usize].rows[row as usize].position);
+        write_partition(File::create(dir.join("positions.parquet"))?, positions)
+    })?;
+    Ok((sequences, n, done))
 }
 
-fn write_family(sink: impl Write + Send, groups: Groups) -> Result<()> {
+fn write_partition(
+    sink: impl Write + Send,
+    mut rows: impl Iterator<Item = Position>,
+) -> Result<()> {
     let props = WriterProperties::builder()
         .set_dictionary_enabled(false)
+        .set_column_dictionary_enabled("material".into(), true)
         .set_statistics_enabled(EnabledStatistics::Chunk)
         .set_compression(Compression::ZSTD(ZstdLevel::try_new(1)?))
-        .set_column_encoding("sequence_id".into(), Encoding::DELTA_BINARY_PACKED)
         .set_column_encoding("score".into(), Encoding::DELTA_BINARY_PACKED)
         .build();
     let mut writer = SerializedFileWriter::new(sink, schema()?, props.into())?;
-    let mut all = groups
-        .into_values()
-        .flatten()
-        .flat_map(|(offset, rows)| {
-            rows.into_iter().map(move |mut r| {
-                r.sequence += offset;
-                r
-            })
-        })
-        .peekable();
-    // Keep common keys together and coalesce the long tail of rare keys.
-    const MIN_ROWS: usize = 8_192;
-    const MAX_ROWS: usize = 65_536;
-    let mut batch = Vec::with_capacity(MAX_ROWS);
-    while all.peek().is_some() {
+    const ROWS: usize = 65_536;
+    let mut batch = Vec::with_capacity(ROWS);
+    loop {
         batch.clear();
-        while let Some(row) = all.next() {
-            let key = (row.material, row.pieces);
-            batch.push(row);
-            if batch.len() == MAX_ROWS
-                || (batch.len() >= MIN_ROWS
-                    && all.peek().is_some_and(|r| (r.material, r.pieces) != key))
-            {
-                break;
-            }
+        batch.extend(rows.by_ref().take(ROWS));
+        if batch.is_empty() {
+            break;
         }
         let mut group = writer.next_row_group()?;
         macro_rules! col {
@@ -161,18 +167,24 @@ fn write_family(sink: impl Write + Send, groups: Groups) -> Result<()> {
                 c.close()?;
             }};
         }
-        col!(Int64Type, |r| i64::from(r.material));
-        col!(Int32Type, |r| r.pieces as i32);
-        col!(Int64Type, |r| r.sequence as i64);
-        col!(Int32Type, |r| i32::from(r.position.score));
-        col!(BoolType, |r| r.position.white_to_move);
-        col!(Int64Type, |r| r.position.board.white as i64);
-        col!(Int64Type, |r| r.position.board.pawns as i64);
-        col!(Int64Type, |r| r.position.board.knights as i64);
-        col!(Int64Type, |r| r.position.board.bishops as i64);
-        col!(Int64Type, |r| r.position.board.rooks as i64);
-        col!(Int64Type, |r| r.position.board.queens as i64);
-        col!(Int64Type, |r| r.position.board.kings as i64);
+        col!(Int32Type, |r| i32::from(r.score));
+        col!(BoolType, |r| r.white_to_move);
+        col!(Int64Type, |r| i64::from(r.material()));
+        for white in [true, false] {
+            for piece in [
+                |b: &EvalBoard| b.pawns,
+                |b: &EvalBoard| b.knights,
+                |b: &EvalBoard| b.bishops,
+                |b: &EvalBoard| b.rooks,
+                |b: &EvalBoard| b.queens,
+                |b: &EvalBoard| b.kings,
+            ] {
+                col!(Int64Type, |r| {
+                    let b = &r.board;
+                    (piece(b) & if white { b.white } else { b.black }) as i64
+                });
+            }
+        }
         group.close()?;
     }
     writer.close()?;
@@ -182,18 +194,21 @@ fn write_family(sink: impl Write + Send, groups: Groups) -> Result<()> {
 fn schema() -> Result<TypePtr> {
     Ok(parse_message_type(
         "message positions {
-        REQUIRED INT64 material;
-        REQUIRED INT32 piece_count;
-        REQUIRED INT64 sequence_id;
         REQUIRED INT32 score (INT_16);
         REQUIRED BOOLEAN white_to_move;
-        REQUIRED INT64 white (UINT_64);
-        REQUIRED INT64 pawns (UINT_64);
-        REQUIRED INT64 knights (UINT_64);
-        REQUIRED INT64 bishops (UINT_64);
-        REQUIRED INT64 rooks (UINT_64);
-        REQUIRED INT64 queens (UINT_64);
-        REQUIRED INT64 kings (UINT_64);
+        REQUIRED INT64 material;
+        REQUIRED INT64 wp (UINT_64);
+        REQUIRED INT64 wn (UINT_64);
+        REQUIRED INT64 wb (UINT_64);
+        REQUIRED INT64 wr (UINT_64);
+        REQUIRED INT64 wq (UINT_64);
+        REQUIRED INT64 wk (UINT_64);
+        REQUIRED INT64 bp (UINT_64);
+        REQUIRED INT64 bn (UINT_64);
+        REQUIRED INT64 bb (UINT_64);
+        REQUIRED INT64 br (UINT_64);
+        REQUIRED INT64 bq (UINT_64);
+        REQUIRED INT64 bk (UINT_64);
     }",
     )?
     .into())

@@ -59,24 +59,22 @@ pub fn boards(
     anyhow::ensure!(turns.null_count() == 0, "null side to move");
     let bits = |name| data.column(name)?.u64()?.cont_slice();
     let white = bits("white")?;
-    let pawns = bits("pawns")?;
-    let knights = bits("knights")?;
-    let bishops = bits("bishops")?;
-    let rooks = bits("rooks")?;
-    let queens = bits("queens")?;
-    let kings = bits("kings")?;
+    let low = bits("low")?;
+    let mid = bits("mid")?;
+    let high = bits("high")?;
     Ok((0..data.height()).map(move |i| {
         let white_to_move = turns.get(i).unwrap();
-        let occupied = pawns[i] | knights[i] | bishops[i] | rooks[i] | queens[i] | kings[i];
+        let (a, b, c) = (low[i], mid[i], high[i]);
+        // Codes 1..6 are pawn, knight, bishop, rook, queen and king.
         let board = EvalBoard {
             white: white[i],
-            black: occupied & !white[i],
-            pawns: pawns[i],
-            knights: knights[i],
-            bishops: bishops[i],
-            rooks: rooks[i],
-            queens: queens[i],
-            kings: kings[i],
+            black: (a | b | c) & !white[i],
+            pawns: a & !(b | c),
+            knights: b & !(a | c),
+            bishops: a & b,
+            rooks: c & !(a | b),
+            queens: a & c,
+            kings: b & c,
         };
         (board, white_to_move)
     }))
@@ -114,9 +112,8 @@ pub fn total_error(
 pub(super) fn test_frame(fen: &str, targets: &[i32]) -> DataFrame {
     let (b, turn) = crate::bitboard::position(fen);
     let n = targets.len();
-    df!("white"=>vec![b.white;n], "pawns"=>vec![b.pawns;n], "knights"=>vec![b.knights;n],
-        "bishops"=>vec![b.bishops;n], "rooks"=>vec![b.rooks;n], "queens"=>vec![b.queens;n],
-        "kings"=>vec![b.kings;n], "white_to_move"=>vec![turn;n],
+    df!("white"=>vec![b.white;n], "low"=>vec![b.pawns|b.bishops|b.queens;n],
+        "mid"=>vec![b.knights|b.bishops|b.kings;n], "high"=>vec![b.rooks|b.queens|b.kings;n], "white_to_move"=>vec![turn;n],
         "search_cp"=>targets, "units_per_pawn"=>vec![300.0;n])
     .unwrap()
 }
