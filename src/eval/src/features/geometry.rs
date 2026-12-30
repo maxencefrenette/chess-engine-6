@@ -1,5 +1,7 @@
-use super::{Bitboard, CENTRALITY, Square, Weights, count};
+use super::{Square, Weights, count};
+use crate::bitboard::CENTRALITY;
 use crate::tables::{PieceSquares, orientation, position};
+use shakmaty::Bitboard;
 
 // Each entry describes one king and one pawn facing north. Up to eight
 // entries add without carries in the low 48 bits. Distances need 6 bits

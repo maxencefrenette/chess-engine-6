@@ -419,6 +419,7 @@ dependencies = [
  "anyhow",
  "bytemuck",
  "nalgebra",
+ "polars-core",
  "shakmaty",
 ]
 

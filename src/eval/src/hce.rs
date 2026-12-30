@@ -30,7 +30,8 @@ impl Hce {
 impl Expert {
     #[inline(always)]
     pub(super) fn score(&self, x: &Features) -> i32 {
-        self.calibration.apply(x, x.score(self.weights.as_array()))
+        self.calibration
+            .apply(x.net, x.pawns, x.score(self.weights.as_array()))
     }
 }
 

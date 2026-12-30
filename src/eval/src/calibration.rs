@@ -1,6 +1,5 @@
 //! Correct the linear score for drawing tendencies at different material balances.
 //! Entries are offsets in engine units. Rows count pawns (0, 1, 2, 3, 4+).
-use crate::features::Features;
 
 const WIDTH: i32 = 80;
 const BINS: usize = 16;
@@ -19,12 +18,12 @@ pub(super) struct Calibration {
 impl Calibration {
     // Material from the perspective of the side favored by the raw evaluation,
     // including the side to move's best immediate exchange.
-    fn group(x: &Features, score: i32) -> usize {
-        ((x.net * score.signum()).clamp(-1, 2) + 1) as usize
+    fn group(net: i32, score: i32) -> usize {
+        ((net * score.signum()).clamp(-1, 2) + 1) as usize
     }
 
     #[inline(always)]
-    pub fn apply(&self, x: &Features, score: i32) -> i32 {
+    pub fn apply(&self, net: i32, pawns: usize, score: i32) -> i32 {
         let magnitude = score.abs();
         if magnitude == 0 || magnitude >= WIDTH * BINS as i32 {
             return score;
@@ -35,7 +34,7 @@ impl Calibration {
             &self.one_ahead,
             &self.two_or_more,
         ];
-        let curve = &groups[Self::group(x, score)][x.pawns];
+        let curve = &groups[Self::group(net, score)][pawns];
         // Interpolate between bin centers. Leave zero and decisive scores unchanged.
         let bin = (magnitude / WIDTH) as usize;
         let delta = magnitude % WIDTH - WIDTH / 2;
@@ -51,21 +50,20 @@ impl Calibration {
     }
 
     #[cfg(feature = "training")]
-    pub fn fit(
-        xs: &[Features],
-        samples: &[crate::Sample],
+    pub fn fit<'a>(
+        rows: impl Iterator<Item = crate::train::Row<'a>>,
         weights: &[i32; crate::weights::N],
         limit: i32,
     ) -> Self {
         let mut bins = vec![Vec::new(); 4 * 5 * BINS];
-        for (x, s) in xs.iter().zip(samples) {
-            let score = x.score(weights);
+        for row in rows {
+            let score = row.score(weights);
             let bin = (score.abs() / WIDTH) as usize;
             if score == 0 || bin >= BINS {
                 continue;
             }
-            let index = (Self::group(x, score) * 5 + x.pawns) * BINS + bin;
-            let residual = s.residual_from_score(score, limit) as f64 * s.units_per_pawn / 100.;
+            let index = (Self::group(row.net, score) * 5 + row.pawns) * BINS + bin;
+            let residual = row.residual(score, limit) as f64 * row.units_per_pawn / 100.;
             bins[index].push(score.signum() * residual.round() as i32);
         }
         let mut result = Self::default();
@@ -90,46 +88,40 @@ impl Calibration {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::weights::N;
 
     #[test]
     fn calibration_uses_material_from_the_favored_sides_perspective() {
         let mut table = Calibration::default();
         table.one_ahead[2][0] = -20;
         table.behind[2][0] = 10;
-        let mut x = Features {
-            values: [0; N],
-            expert: 0,
-            net: 1,
-            pawns: 2,
-        };
-        assert_eq!(table.apply(&x, 40), 20);
-        assert_eq!(table.apply(&x, -40), -50);
-        assert_eq!(table.apply(&x, 80), 70);
-        assert_eq!(table.apply(&x, 0), 0);
-        assert_eq!(table.apply(&x, 1500), 1500);
-        x.pawns = 3;
-        assert_eq!(table.apply(&x, 40), 40);
+        assert_eq!(table.apply(1, 2, 40), 20);
+        assert_eq!(table.apply(1, 2, -40), -50);
+        assert_eq!(table.apply(1, 2, 80), 70);
+        assert_eq!(table.apply(1, 2, 0), 0);
+        assert_eq!(table.apply(1, 2, 1500), 1500);
+        assert_eq!(table.apply(1, 3, 40), 40);
     }
 
     #[cfg(feature = "training")]
     #[test]
     fn a_draw_majority_reduces_the_score_only_in_observed_bins() {
         let board = "4k2r/6p1/8/8/8/8/5P2/R5K1 w";
-        let samples: Vec<_> = (0..100)
-            .map(|i| crate::Sample::test(board, if i < 90 { 0 } else { 300 }))
-            .collect();
-        let xs: Vec<_> = samples
-            .iter()
-            .map(|s| crate::features::features(&s.board, true))
-            .collect();
+        let values = crate::features::features(&crate::bitboard::board(board), true).values;
+        let rows = (0..100).map(|index| crate::train::Row {
+            index,
+            values: &values,
+            net: 0,
+            pawns: 2,
+            target: if index < 90 { 0 } else { 300 },
+            units_per_pawn: 300.,
+        });
         let weights = crate::weights::Weights {
             tempo: 120,
             ..Default::default()
         }
         .vector();
-        let table = Calibration::fit(&xs, &samples, &weights, 300);
-        assert!((0..120).contains(&table.apply(&xs[0], 120)));
-        assert_eq!(table.apply(&xs[0], 280), 280);
+        let table = Calibration::fit(rows, &weights, 300);
+        assert!((0..120).contains(&table.apply(0, 2, 120)));
+        assert_eq!(table.apply(0, 2, 280), 280);
     }
 }

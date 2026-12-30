@@ -1,7 +1,6 @@
 use crate::{
     Sample, TrainingLoss,
     calibration::Calibration,
-    features::{EXPERTS, Features, extract},
     hce::{Expert, Hce},
     tables::Tables,
     total_error,
@@ -10,42 +9,25 @@ use crate::{
 use anyhow::{Context, Result};
 use nalgebra::{DMatrix, DVector};
 
-#[derive(Default)]
-struct Group {
-    samples: Vec<Sample>,
-    features: Vec<Features>,
-    indices: Vec<usize>,
-}
+mod frame;
+pub(super) use frame::Row;
 
 impl Hce {
     pub(super) fn fit(&mut self, samples: &[Sample], limit: i32) -> Result<TrainingLoss> {
         // Extract the expensive features once per sample. Fit one linear expert
         // per tactical situation, then learn positional residuals across the
         // whole material bucket. Validate the rounded result as a unit.
-        let mut before = 0;
+        if samples.is_empty() {
+            return Ok(TrainingLoss {
+                before: 0,
+                after: 0,
+            });
+        }
         let mut candidate = self.clone();
-        let mut groups: [Group; EXPERTS] = Default::default();
-        for (index, sample) in samples.iter().enumerate() {
-            let (x, positional) =
-                extract(&sample.board, sample.white_to_move, &self.tables.squares);
-            before += sample
-                .residual_from_score(self.score(&x) + positional, limit)
-                .unsigned_abs();
-            let group = &mut groups[x.expert];
-            group.indices.push(index);
-            group.samples.push(Sample { ..*sample });
-            group.features.push(x);
-        }
-        let mut base = vec![0; samples.len()];
-        for (expert, group) in candidate.experts.iter_mut().zip(groups) {
-            if group.samples.is_empty() {
-                continue;
-            }
-            expert.fit(&group.samples, limit, &group.features)?;
-            for (i, x) in group.indices.into_iter().zip(group.features) {
-                base[i] = expert.score(&x);
-            }
-        }
+        let (base, before) = {
+            let (frame, before) = frame::prepare(self, samples, limit)?;
+            (frame::fit_experts(&mut candidate, &frame, limit)?, before)
+        };
         candidate.tables = Tables::fit(samples, &base, limit);
         let after = total_error(&candidate, samples, limit);
         if after < before {
@@ -59,14 +41,16 @@ impl Hce {
 }
 
 impl Expert {
-    fn fit(&mut self, samples: &[Sample], limit: i32, xs: &[Features]) -> Result<()> {
+    fn fit<'a>(
+        &mut self,
+        rows: impl ExactSizeIterator<Item = Row<'a>> + Clone,
+        limit: i32,
+    ) -> Result<()> {
         let loss = |weights: &[i32; N], table: &Calibration| -> u64 {
-            samples
-                .iter()
-                .zip(xs)
-                .map(|(s, x)| {
-                    let score = table.apply(x, x.score(weights));
-                    s.residual_from_score(score, limit).unsigned_abs()
+            rows.clone()
+                .map(|row| {
+                    let score = table.apply(row.net, row.pawns, row.score(weights));
+                    row.residual(score, limit).unsigned_abs()
                 })
                 .sum()
         };
@@ -80,7 +64,7 @@ impl Expert {
         // Iteratively reweighted least squares approaches MAE. Start with a smooth
         // loss and narrow its quadratic region as the material fit stabilizes.
         for floor in [105., 65., 40., 24., 24.] {
-            let next = regression(xs, samples, limit, &prior, &weights, floor)?;
+            let next = regression(rows.clone(), limit, &prior, &weights, floor)?;
             if next == weights {
                 break;
             }
@@ -93,7 +77,7 @@ impl Expert {
         }
         // Only accept changes that improve the same clipped and rounded loss
         // reported by chess-benchmark, including the effect of the calibration table.
-        for table in [identity, Calibration::fit(xs, samples, &fitted, limit)] {
+        for table in [identity, Calibration::fit(rows.clone(), &fitted, limit)] {
             let error = loss(&fitted, &table);
             if error < best {
                 best = error;
@@ -105,9 +89,8 @@ impl Expert {
     }
 }
 
-fn regression(
-    xs: &[Features],
-    samples: &[Sample],
+fn regression<'a>(
+    mut rows: impl ExactSizeIterator<Item = Row<'a>>,
     limit: i32,
     prior: &[i32; N],
     weights: &[i32; N],
@@ -118,11 +101,12 @@ fn regression(
     let mut gram = DMatrix::identity(N, N) * RIDGE;
     let mut rhs = DVector::from_iterator(N, prior.iter().map(|&v| v as f32 * RIDGE));
     let mut batch = DMatrix::zeros(N, BATCH);
-    for (chunk, rows) in samples.chunks(BATCH).zip(xs.chunks(BATCH)) {
-        for (i, (s, x)) in chunk.iter().zip(rows).enumerate() {
-            let score = x.score(weights) as f32;
-            let scale = (s.units_per_pawn / 100.) as f32;
-            let target = s.search_cp.clamp(-limit, limit);
+    while rows.len() != 0 {
+        let count = rows.len().min(BATCH);
+        for (i, row) in rows.by_ref().take(count).enumerate() {
+            let score = row.score(weights) as f32;
+            let scale = (row.units_per_pawn / 100.) as f32;
+            let target = row.target;
             let units = target as f32 * scale;
             // Account for the position-dependent conversion to centipawns.
             // A correctly saturated prediction has no residual to fit.
@@ -135,12 +119,12 @@ fn regression(
             let column = &mut batch.as_mut_slice()[i * N..][..N];
             let factor = w.sqrt();
             let y = w * units;
-            for ((v, &value), r) in column.iter_mut().zip(&x.values).zip(rhs.as_mut_slice()) {
+            for ((v, &value), r) in column.iter_mut().zip(row.values).zip(rhs.as_mut_slice()) {
                 *v = value as f32 * factor;
                 *r += value as f32 * y;
             }
         }
-        let matrix = batch.columns(0, chunk.len());
+        let matrix = batch.columns(0, count);
         gram.gemm(1., &matrix, &matrix.transpose(), 1.);
     }
     let fit = gram

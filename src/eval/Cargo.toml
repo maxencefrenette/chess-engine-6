@@ -6,9 +6,10 @@ edition.workspace = true
 [features]
 scoring = []
 experiment = []
-training = ["scoring", "dep:nalgebra"]
+training = ["scoring", "dep:nalgebra", "dep:polars-core"]
 
 [dependencies]
+polars-core = { version = "0.55.2", optional = true, default-features = false }
 anyhow = "1"
 bytemuck = { version = "1", features = ["derive", "must_cast"] }
 nalgebra = { version = "0.34", optional = true, default-features = false, features = ["std"] }

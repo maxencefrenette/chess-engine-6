@@ -43,7 +43,7 @@ impl Sample {
     }
 }
 
-fn to_cp(score: i32, units_per_pawn: f64) -> i32 {
+pub(super) fn to_cp(score: i32, units_per_pawn: f64) -> i32 {
     (100.0 * f64::from(score) / units_per_pawn).round() as i32
 }
 
