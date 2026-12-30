@@ -57,7 +57,30 @@ pub(super) const PAWN_FORKS: Table = SAFE_QUEEN_MOVES.next(8);
 pub(super) const PAWN_CONTACT: Table = PAWN_FORKS.next(24);
 
 // One block per target role and color. Only empty-board attacks need a row.
-pub(super) const LINKS: usize = 3766;
+// Bit order is pawn, knight, bishop, rook, queen, king.
+pub(super) const ALL: u8 = 0b111111;
+pub(super) const QUEENS: u8 = 0b110001;
+pub(super) const ROOK_BISHOP: u8 = 0b101101;
+pub(super) const ROOK_KNIGHT: u8 = 0b101011;
+
+pub(super) const LINK_COUNTS: [usize; 6] = [98, 336, 560, 896, 1456, 420];
+pub(super) const fn links(mask: u8) -> usize {
+    let mut n = 0;
+    let mut i = 0;
+    while i < 6 {
+        if mask & (1 << i) != 0 {
+            n += LINK_COUNTS[i];
+        }
+        i += 1;
+    }
+    n
+}
+
+pub(super) const fn omitted(mask: u8) -> usize {
+    12 * LINKS - 2 * mask.count_ones() as usize * links(mask)
+}
+
+pub(super) const LINKS: usize = links(ALL);
 pub(super) const CONTACTS: Table = PAWN_CONTACT.next(12 * LINKS);
 pub(super) const KING_PIECE_SQUARE: Table = CONTACTS.next(24 * 5 * 64);
 pub(super) const PAWN_STATE: Table = KING_PIECE_SQUARE.next(64 * 64);
@@ -72,6 +95,7 @@ pub(super) static LINK_INDEX: [[[u16; 64]; 64]; 6] = {
     let mut next = 0;
     let mut role = 0;
     while role < Role::ALL.len() {
+        let start = next;
         let piece = Role::ALL[role].of(Color::White);
         let mut origins = Bitboard::FULL;
         while let Some(from) = origins.pop_front() {
@@ -81,6 +105,7 @@ pub(super) static LINK_INDEX: [[[u16; 64]; 64]; 6] = {
                 next += 1;
             }
         }
+        assert!((next - start) as usize == LINK_COUNTS[role]);
         role += 1;
     }
     assert!(next as usize == LINKS);

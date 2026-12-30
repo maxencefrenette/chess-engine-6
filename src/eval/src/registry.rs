@@ -591,6 +591,17 @@ impl EvaluatorId {
     }
 }
 
+impl GeneralId {
+    fn profile(self) -> Profile {
+        match GENERAL_REGISTRY[self as usize].metadata.families {
+            [Queens] => Profile::Queens,
+            [Exact(0x0100_0010 | 0x0110_0100)] => Profile::RookBishop,
+            [Exact(0x0100_0001 | 0x0101_0100)] => Profile::RookKnight,
+            _ => Profile::Attack,
+        }
+    }
+}
+
 impl QueenlessId {
     fn profile(self) -> Profile {
         if QUEENLESS_REGISTRY[self as usize].metadata.families == [Rooks] {
@@ -645,7 +656,7 @@ impl EvalState {
 
     fn unloaded() -> Self {
         Self {
-            general: models(GENERAL_REGISTRY, |_| Profile::Attack),
+            general: models(GENERAL_REGISTRY, GeneralId::profile),
             queenless: models(QUEENLESS_REGISTRY, QueenlessId::profile),
             single_pawn: SINGLE_PAWN_REGISTRY
                 .iter()

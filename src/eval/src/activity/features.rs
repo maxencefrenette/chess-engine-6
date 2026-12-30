@@ -15,16 +15,32 @@ mod threats;
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(crate) enum Profile {
     Attack,
+    Queens,
+    RookBishop,
+    RookKnight,
     Queenless,
     Rooks,
 }
 
 impl Profile {
-    pub fn rows(self) -> usize {
+    pub fn roles(self) -> u8 {
         match self {
-            Self::Attack => SHELTER.end,
+            Self::Queens => QUEENS,
+            Self::RookBishop => ROOK_BISHOP,
+            Self::RookKnight => ROOK_KNIGHT,
+            _ => ALL,
+        }
+    }
+
+    pub fn rows(self) -> usize {
+        self.full_rows() - omitted(self.roles())
+    }
+
+    pub fn full_rows(self) -> usize {
+        match self {
             Self::Queenless => MATERIAL_BY_PAWNS.end,
             Self::Rooks => ROOK_PAWN_DISTANCE.end,
+            _ => SHELTER.end,
         }
     }
 }
@@ -71,20 +87,23 @@ impl Features {
             indices.0.clear();
         }
         match profile {
-            Profile::Attack => self.extract_profile::<true>(board, white, profile),
-            _ => self.extract_profile::<false>(board, white, profile),
+            Profile::Queens => self.extract_profile::<true, QUEENS>(board, white, profile),
+            Profile::RookBishop => self.extract_profile::<true, ROOK_BISHOP>(board, white, profile),
+            Profile::RookKnight => self.extract_profile::<true, ROOK_KNIGHT>(board, white, profile),
+            Profile::Attack => self.extract_profile::<true, ALL>(board, white, profile),
+            _ => self.extract_profile::<false, ALL>(board, white, profile),
         }
     }
 
     #[inline(always)]
-    fn extract_profile<const ATTACK: bool>(
+    fn extract_profile<const ATTACK: bool, const MASK: u8>(
         &mut self,
         board: &EvalBoard,
         white: bool,
         profile: Profile,
     ) {
-        // Both views need the role of each occupied target. Pawn = 0,
-        // knight = 1, ... king = 5. Empty squares never enter a contact.
+        // Number only the target roles this material can contain. Both views
+        // use the same numbering, with pawns always first.
         let mut roles = [0u8; 64];
         if ATTACK {
             let pieces = [
@@ -95,14 +114,19 @@ impl Features {
                 board.kings,
             ];
             for (i, bits) in pieces.into_iter().enumerate() {
+                if MASK & (2 << i) == 0 {
+                    debug_assert_eq!(bits, 0, "unexpected piece for material profile");
+                    continue;
+                }
+                let target = (MASK & ((2 << i) - 1)).count_ones() as u8;
                 for sq in Bitboard(bits) {
-                    roles[sq as usize] = i as u8 + 1;
+                    roles[sq as usize] = target;
                 }
             }
         }
         let [us_rows, them_rows] = &mut self.sides;
-        let us = Side::new::<ATTACK>(board, white, profile, &roles, us_rows);
-        let them = Side::new::<ATTACK>(board, !white, profile, &roles, them_rows);
+        let us = Side::new::<ATTACK, MASK>(board, white, profile, &roles, us_rows);
+        let them = Side::new::<ATTACK, MASK>(board, !white, profile, &roles, them_rows);
         self.capture = us.threats::<ATTACK>(board, &them, profile, us_rows);
         them.threats::<ATTACK>(board, &us, profile, them_rows);
         self.material = us.material - them.material;
@@ -122,13 +146,13 @@ fn forward(bits: u64, white: bool) -> u64 {
 
 // All piece features use the same rank and file reflections. The king
 // and endgame tables distinguish same-flank from opposite-flank kings.
-struct Squares<const ATTACK: bool> {
+struct Squares<const ATTACK: bool, const MASK: u8> {
     flip: usize,
     flank: usize,
     bucket: usize,
 }
 
-impl<const ATTACK: bool> Squares<ATTACK> {
+impl<const ATTACK: bool, const MASK: u8> Squares<ATTACK, MASK> {
     #[inline]
     fn new(white: bool, king: Square, enemy: Square) -> Self {
         let flip = if white { 0 } else { 56 } ^ if king as usize & 4 != 0 { 7 } else { 0 };
@@ -146,7 +170,7 @@ impl<const ATTACK: bool> Squares<ATTACK> {
     #[inline]
     fn piece(&self, role: usize, relative: usize) -> usize {
         if ATTACK {
-            KING_PIECE_SQUARE.row((self.bucket * 5 + role) * 64 + relative)
+            KING_PIECE_SQUARE.row((self.bucket * 5 + role) * 64 + relative) - omitted(MASK)
         } else {
             PIECE_SQUARE.row(role * 128 + self.flank + relative)
         }
@@ -182,7 +206,7 @@ impl<const ATTACK: bool> Squares<ATTACK> {
                 let flags = flags
                     | (usize::from(bit & unsafe_push != 0) << 4)
                     | (usize::from(bit & pawn_blocked != 0) << 5);
-                rows.push(PAWN_STATE.row(square * 64 + flags));
+                rows.push(PAWN_STATE.row(square * 64 + flags) - omitted(MASK));
             } else {
                 rows.push(PAWN_FLAGS.row(sq.rank() as usize * 16 + flags));
             }
@@ -198,7 +222,7 @@ impl<const ATTACK: bool> Squares<ATTACK> {
             };
             let window = home >> file.saturating_sub(1);
             let shelter = (window >> 8 & 7) | (window >> 13 & 56) | (window >> 18 & 448);
-            rows.push(SHELTER.row(file * 512 + shelter as usize));
+            rows.push(SHELTER.row(file * 512 + shelter as usize) - omitted(MASK));
         }
         passed
     }
@@ -220,7 +244,7 @@ struct Side {
 
 impl Side {
     #[inline(never)]
-    fn new<const ATTACK: bool>(
+    fn new<const ATTACK: bool, const MASK: u8>(
         board: &EvalBoard,
         white: bool,
         profile: Profile,
@@ -243,7 +267,7 @@ impl Side {
         let mut moves = [attacks, 0, 0, 0, 0, zone];
         let mut material = pawns.count_ones() as i32;
 
-        let squares = Squares::<ATTACK>::new(white, king, enemy);
+        let squares = Squares::<ATTACK, MASK>::new(white, king, enemy);
         let passers = squares.pawns(board, white, king, pawns, rows);
         // Include defended pieces as well as captures. The first occupied
         // square on each ray is already in the piece's attack mask.
@@ -251,13 +275,16 @@ impl Side {
             if !ATTACK {
                 return;
             }
-            let links = &LINK_INDEX[role][from as usize ^ squares.flip];
+            // The attacker is constant at each call site.
+            let skipped = links(!MASK & ((1 << role) - 1));
+            let indices = &LINK_INDEX[role][from as usize ^ squares.flip];
             for to in Bitboard(moves & occupied.0) {
                 let bit = 1u64 << to as u32;
-                let target = usize::from(roles[to as usize]) + 6 * usize::from(bit & other != 0);
-                let link = links[to as usize ^ squares.flip];
+                let target = usize::from(roles[to as usize])
+                    + MASK.count_ones() as usize * usize::from(bit & other != 0);
+                let link = indices[to as usize ^ squares.flip];
                 debug_assert_ne!(link, u16::MAX);
-                rows.push(CONTACTS.row(target * LINKS + usize::from(link)));
+                rows.push(CONTACTS.row(target * links(MASK) + usize::from(link) - skipped));
             }
         };
         if ATTACK {
@@ -275,6 +302,9 @@ impl Side {
         let usable = !(own | pawn_attacks(other & board.pawns, !white));
         let mut add =
             |i: usize, pieces: u64, value: i32, attacks: fn(Square, Bitboard) -> Bitboard| {
+                if MASK & (1 << i) == 0 {
+                    return;
+                }
                 let pieces = own & pieces;
                 material += pieces.count_ones() as i32 * value;
                 for sq in Bitboard(pieces) {
@@ -319,6 +349,29 @@ impl Side {
 mod tests {
     use super::*;
     use crate::bitboard::board;
+
+    #[test]
+    fn reduced_contacts_preserve_the_full_feature_sequence() {
+        for (profile, fen) in [
+            (Profile::Queens, "4k3/3qp3/8/8/8/8/3PQ3/4K3"),
+            (Profile::RookBishop, "4k3/3rp3/8/8/8/8/3PBR2/4K3"),
+            (Profile::RookKnight, "4k3/3rp3/8/8/8/8/3PNR2/4K3"),
+        ] {
+            let ids = profile.row_ids().collect::<Vec<_>>();
+            assert_eq!(ids.len(), profile.rows());
+            let b = board(fen);
+            let full = Features::extract(&b, true, Profile::Attack);
+            let compact = Features::extract(&b, true, profile);
+            for (a, b) in compact.sides.iter().zip(&full.sides) {
+                assert!(
+                    a.as_slice()
+                        .iter()
+                        .map(|&i| ids[i as usize] as u16)
+                        .eq(b.as_slice().iter().copied())
+                );
+            }
+        }
+    }
 
     #[test]
     fn reusing_the_feature_buffer_drops_previous_indices() {
