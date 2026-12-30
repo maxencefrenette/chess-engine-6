@@ -1,7 +1,7 @@
 //! Route by board geometry and material alone, independently of the trained weights.
 use crate::{
     EvalBoard, EvaluatorId,
-    HceId::{self, *},
+    GeneralId::{self, *},
     PawnId,
     QueenlessId::*,
     draw,
@@ -14,16 +14,16 @@ impl EvalBoard {
         }
         let count = (self.white | self.black).count_ones();
         if count >= 25 {
-            return EvaluatorId::Hce(self.opening());
+            return EvaluatorId::General(self.opening());
         }
         if let Some(id) = self.specialized_endgame(count) {
             return id;
         }
         let gap = self.material_gap();
         match count {
-            0..=8 => EvaluatorId::Hce(self.small_endgame(gap)),
+            0..=8 => EvaluatorId::General(self.small_endgame(gap)),
             9..=16 => self.endgame(count, gap),
-            _ => EvaluatorId::Hce(self.middlegame(count, gap)),
+            _ => EvaluatorId::General(self.middlegame(count, gap)),
         }
     }
 
@@ -109,7 +109,7 @@ impl EvalBoard {
             && (self.black & self.kings).is_power_of_two()
     }
 
-    fn opening(&self) -> HceId {
+    fn opening(&self) -> GeneralId {
         let minors = self.bishops | self.knights;
         if self.standard_kings_and_pawns()
             && [self.white, self.black].into_iter().all(|side| {
@@ -128,7 +128,7 @@ impl EvalBoard {
         }
     }
 
-    fn middlegame(&self, count: u32, gap: u32) -> HceId {
+    fn middlegame(&self, count: u32, gap: u32) -> GeneralId {
         let two_queens = self.queens.count_ones() == 2;
         let pair = if gap >= 2 {
             if count <= 20 {
@@ -168,12 +168,12 @@ impl EvalBoard {
         if self.queens == 0 {
             EvaluatorId::Queenless(queenless)
         } else {
-            EvaluatorId::Hce(queens)
+            EvaluatorId::General(queens)
         }
     }
 
     // Equal refers to piece count per side. P counts pawns, PQ includes queens.
-    fn small_endgame(&self, gap: u32) -> HceId {
+    fn small_endgame(&self, gap: u32) -> GeneralId {
         let pawns = self.pawns.count_ones();
         let pq = pawns + self.queens.count_ones();
         if self.white.count_ones() != self.black.count_ones() {

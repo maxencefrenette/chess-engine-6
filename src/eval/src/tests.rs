@@ -1,7 +1,7 @@
 use super::*;
 use crate::bitboard::board;
-use EvaluatorId::Hce as Route;
-use HceId::*;
+use EvaluatorId::General as Route;
+use GeneralId::*;
 use QueenlessId::*;
 
 #[test]
@@ -19,7 +19,10 @@ fn routes_openings_and_preserves_color_symmetry() {
     ] {
         let b = board(fen);
         assert_eq!(b.evaluator_id(), Route(id));
-        assert_eq!(state.eval(&b, true), state.hce[id as usize].eval(&b, true));
+        assert_eq!(
+            state.eval(&b, true),
+            state.general[id as usize].eval(&b, true)
+        );
     }
     let a = board("rnbqkbnr/pppppppp/8/8/4P3/5N2/PPPP1PPP/RNBQKB1R");
     let b = board("rnbqkb1r/pppp1ppp/5n2/4p3/8/8/PPPPPPPP/RNBQKBNR");
@@ -40,7 +43,7 @@ fn opening_training_reduces_clipped_error() {
 }
 
 #[test]
-fn routes_hce_by_count_and_material() {
+fn routes_general_by_count_and_material() {
     let state = chess_init();
 
     for (fen, expected) in [

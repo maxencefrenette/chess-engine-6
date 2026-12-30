@@ -23,13 +23,13 @@ pub use bitboard::EvalBoard;
 pub use sample::{Sample, total_error};
 
 use activity::Activity;
-pub use registry::{EvaluatorId, HceId, MaterialFamily, PawnId, QueenlessId};
+pub use registry::{EvaluatorId, GeneralId, MaterialFamily, PawnId, QueenlessId};
 use std::sync::LazyLock;
 
 /// Opaque to C++. Rust owns the evaluator instances for the process lifetime.
 #[derive(Clone)]
 pub struct EvalState {
-    hce: Box<[Activity]>,
+    general: Box<[Activity]>,
     queenless: Box<[Activity]>,
     rvb: rook_minor::RookMinor,
     rvn: rook_minor::RookMinor,
@@ -76,7 +76,7 @@ impl EvalState {
     pub fn evaluator(&self, id: EvaluatorId) -> &dyn Evaluator {
         match id {
             EvaluatorId::Queenless(id) => &self.queenless[id as usize],
-            EvaluatorId::Hce(id) => &self.hce[id as usize],
+            EvaluatorId::General(id) => &self.general[id as usize],
             EvaluatorId::RookBishop => &self.rvb,
             EvaluatorId::RookKnight => &self.rvn,
             EvaluatorId::Pawns(id) => &self.pawns[id as usize],
@@ -93,7 +93,7 @@ impl EvalState {
     #[cfg(feature = "training")]
     pub fn instances(&mut self) -> impl Iterator<Item = (EvaluatorId, &mut dyn Evaluator)> {
         EvaluatorId::trainable().zip(
-            self.hce
+            self.general
                 .iter_mut()
                 .map(|h| h as &mut dyn Evaluator)
                 .chain(self.queenless.iter_mut().map(|h| h as &mut dyn Evaluator))

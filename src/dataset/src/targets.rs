@@ -110,8 +110,8 @@ fn candidate(id: EvaluatorId) -> Expr {
 mod tests {
     use super::*;
     use chess_eval::{
-        EvaluatorId::{Hce, Queenless},
-        HceId::*,
+        EvaluatorId::{General, Queenless},
+        GeneralId::*,
         QueenlessId::*,
     };
     use polars::prelude::*;
@@ -122,7 +122,7 @@ mod tests {
         let endgames = Targets::resolve("endgame", &available).unwrap();
         assert!(endgames.contains(&Queenless(Rooks1P)));
         assert!(endgames.contains(&Queenless(End9To10CloseQueenless)));
-        assert!(!endgames.contains(&Hce(Mid17To18CloseTwoQueens)));
+        assert!(!endgames.contains(&General(Mid17To18CloseTwoQueens)));
         assert_eq!(
             Targets::resolve("endgame/rooks-1p", &available).unwrap(),
             [Queenless(Rooks1P)]
@@ -180,7 +180,7 @@ mod tests {
         let rows = df!("family"=>["qvq","other09-10","qvq"],"piece_count"=>[10,10,12]).unwrap();
         for (id, count) in [
             (Queenless(End9To10CloseQueenless), 1),
-            (Hce(End9To10CloseQueens), 2),
+            (General(End9To10CloseQueens), 2),
         ] {
             let selected = rows.clone().lazy().filter(candidate(id)).collect().unwrap();
             assert_eq!(selected.height(), count);
@@ -189,7 +189,7 @@ mod tests {
 
     #[test]
     fn mixed_selection_retains_pawnless_endgames_and_openings() {
-        let targets = Targets(vec![Hce(Equal0P), Hce(OpeningEqualPawns)]);
+        let targets = Targets(vec![General(Equal0P), General(OpeningEqualPawns)]);
         let rows =
             df!("family"=>["rvr","other31-32","other13-14","pawns"],"piece_count"=>[4,32,14,3])
                 .unwrap();

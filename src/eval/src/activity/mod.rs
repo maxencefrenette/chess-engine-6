@@ -133,10 +133,10 @@ mod tests {
         let early = board("rnbqk1nr/pppppppp/8/8/8/8/PPPPPPPP/RNBQKB1R");
         let late = board("4k3/8/8/8/8/8/8/2B1KB2");
         let unchanged = state.eval(&early, true);
-        let crate::EvaluatorId::Hce(id) = late.evaluator_id() else {
+        let crate::EvaluatorId::General(id) = late.evaluator_id() else {
             panic!()
         };
-        state.hce[id as usize] = bishop_pair();
+        state.general[id as usize] = bishop_pair();
         assert_eq!(state.eval(&early, true), unchanged);
         assert_eq!(state.eval(&late, true), 7 * UNITS as i32);
         assert_eq!(state.eval(&late, false), -7 * UNITS as i32);

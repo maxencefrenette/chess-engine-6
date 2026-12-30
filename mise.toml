@@ -24,7 +24,7 @@ run = '''
 set -eu
 features=""
 engine=stockfish-rust
-if [ "${HCE_EXPERIMENT:-0}" = 1 ]; then
+if [ "${CHESS_EVAL_EXPERIMENT:-0}" = 1 ]; then
     features=experiment
     engine=stockfish-experiment
 fi
@@ -65,7 +65,7 @@ run = [
 [tasks.build-experiment]
 hide = true
 run = [
-  "HCE_EXPERIMENT=1 mise run build-stockfish",
+  "CHESS_EVAL_EXPERIMENT=1 mise run build-stockfish",
   "git submodule update --init --checkout -- vendor/books",
 ]
 

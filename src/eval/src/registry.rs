@@ -18,7 +18,7 @@ pub enum MaterialFamily {
 
 const GENERAL: &[MaterialFamily] = &[Other];
 const GENERAL_WITH_QUEENS: &[MaterialFamily] = &[Other, Queens];
-// Pawnless positions in the specialist families still reach the small HCEs.
+// Pawnless positions in the specialist families still reach the general endgame evaluators.
 const SMALL: &[MaterialFamily] = &[Other, Queens, Bishops, Knights, BishopKnight, Rooks];
 
 struct Metadata {
@@ -48,7 +48,7 @@ macro_rules! registry {
     };
 }
 
-registry! { HceId, REGISTRY,
+registry! { GeneralId, GENERAL_REGISTRY,
     OpeningEqualPawns => ("openings/25-32-queens-and-minors-equal-pawns", 25, 32, GENERAL),
     OpeningUnequalPawns => ("openings/25-32-queens-and-minors-unequal-pawns", 25, 32, GENERAL),
     OpeningEqualMaterial => ("openings/25-32-equal-material", 25, 32, GENERAL),
@@ -145,7 +145,7 @@ pub enum EvaluatorId {
     MinorDuel,
     OppositeBishopsPawn,
     Kpk,
-    Hce(HceId),
+    General(GeneralId),
     Queenless(QueenlessId),
 }
 
@@ -162,9 +162,9 @@ impl EvaluatorId {
     ];
 
     pub fn trainable() -> impl Iterator<Item = Self> {
-        REGISTRY
+        GENERAL_REGISTRY
             .iter()
-            .map(|entry| Self::Hce(entry.id))
+            .map(|entry| Self::General(entry.id))
             .chain(QUEENLESS_REGISTRY.iter().map(|e| Self::Queenless(e.id)))
             .chain([Self::RookBishop, Self::RookKnight])
             .chain(PAWN_REGISTRY.iter().map(|e| Self::Pawns(e.id)))
@@ -219,7 +219,7 @@ impl EvaluatorId {
                 families: &[Pawns],
             },
             Self::Queenless(id) => &QUEENLESS_REGISTRY[id as usize].metadata,
-            Self::Hce(id) => &REGISTRY[id as usize].metadata,
+            Self::General(id) => &GENERAL_REGISTRY[id as usize].metadata,
         }
     }
 
@@ -270,7 +270,7 @@ fn models<T: Copy>(entries: &[Entry<T>], profile: impl Fn(T) -> Profile) -> Box<
 impl EvalState {
     pub fn for_training() -> Self {
         Self {
-            hce: models(REGISTRY, |_| Profile::Attack),
+            general: models(GENERAL_REGISTRY, |_| Profile::Attack),
             queenless: models(QUEENLESS_REGISTRY, QueenlessId::profile),
             pawns: PAWN_REGISTRY.iter().map(|_| Default::default()).collect(),
             rvb: Default::default(),
@@ -297,7 +297,7 @@ pub(super) fn init() -> EvalState {
 #[cfg(not(feature = "training"))]
 pub(super) fn init() -> EvalState {
     EvalState {
-        hce: models(REGISTRY, |_| Profile::Attack),
+        general: models(GENERAL_REGISTRY, |_| Profile::Attack),
         queenless: models(QUEENLESS_REGISTRY, QueenlessId::profile),
         pawns: PAWN_REGISTRY
             .iter()
@@ -340,10 +340,10 @@ fn every_id_loads_its_registered_weights() {
         assert!(names.insert(id.name()));
         check(id, state.pawns[entry.id as usize].encode());
     }
-    for entry in REGISTRY {
-        let id = EvaluatorId::Hce(entry.id);
+    for entry in GENERAL_REGISTRY {
+        let id = EvaluatorId::General(entry.id);
         assert!(names.insert(id.name()));
         assert_eq!(id.name(), entry.metadata.name);
-        check(id, state.hce[entry.id as usize].encode());
+        check(id, state.general[entry.id as usize].encode());
     }
 }

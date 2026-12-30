@@ -7,14 +7,14 @@ use std::{
 };
 
 static SETTINGS: LazyLock<(i32, Duration)> = LazyLock::new(|| {
-    let noise = std::env::var("HCE_NOISE")
+    let noise = std::env::var("CHESS_EVAL_NOISE")
         .unwrap_or_else(|_| "0".into())
         .parse()
-        .expect("invalid HCE_NOISE");
-    let nanos = std::env::var("HCE_DELAY_NS")
+        .expect("invalid CHESS_EVAL_NOISE");
+    let nanos = std::env::var("CHESS_EVAL_DELAY_NS")
         .unwrap_or_else(|_| "0".into())
         .parse()
-        .expect("invalid HCE_DELAY_NS");
+        .expect("invalid CHESS_EVAL_DELAY_NS");
     (noise, Duration::from_nanos(nanos))
 });
 

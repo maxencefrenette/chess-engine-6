@@ -1,4 +1,4 @@
-//! Small endgames scored directly, without HCE feature extraction.
+//! Small endgames scored directly, without extracting general evaluation features.
 use crate::{EvalBoard, Evaluator, bitboard::pawn_attacks};
 use shakmaty::{Bitboard, Square, attacks};
 
@@ -122,7 +122,7 @@ mod tests {
         assert_eq!(state.eval(&board("r6k/8/8/8/K7/8/8/R7"), true), 0);
         assert!(matches!(
             board("q6k/8/8/8/8/8/8/Q6K").evaluator_id(),
-            Hce(_)
+            General(_)
         ));
     }
 

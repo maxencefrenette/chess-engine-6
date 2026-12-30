@@ -4,7 +4,7 @@ use shakmaty::{Bitboard, Color, Role, Square, attacks};
 
 impl EvalBoard {
     // Work backwards from the contested square. Removing each attacker from
-    // occupancy exposes any sliders behind it. Like the HCE, ignore pins.
+    // occupancy exposes any sliders behind it. This approximation ignores pins.
     fn least_attacker(&self, target: Square, occupied: u64, white: bool) -> Option<(Role, u64)> {
         let own = occupied & if white { self.white } else { self.black };
         let reverse = if white { Color::Black } else { Color::White };
