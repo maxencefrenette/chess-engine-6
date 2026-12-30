@@ -114,7 +114,7 @@ mod tests {
 
     fn score(fen: &str) -> i32 {
         let (board, white) = position(fen);
-        assert_eq!(board.evaluator_id(), crate::EvaluatorId::Kpk);
+        assert_eq!(board.evaluator_id(), crate::EvaluatorId::KPvK);
         chess_evaluate(test_state(), &board, white)
     }
 

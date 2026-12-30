@@ -94,16 +94,16 @@ impl EvalState {
         match id {
             EvaluatorId::Queenless(id) => &self.queenless[id as usize],
             EvaluatorId::General(id) => &self.general[id as usize],
-            EvaluatorId::RookBishop => &self.rvb,
-            EvaluatorId::RookKnight => &self.rvn,
+            EvaluatorId::KRvKB => &self.rvb,
+            EvaluatorId::KRvKN => &self.rvn,
             EvaluatorId::Pawns(id) => &self.pawns[id as usize],
-            EvaluatorId::LoneRook => &endgame::LoneMajor::<false>,
-            EvaluatorId::LoneQueen => &endgame::LoneMajor::<true>,
-            EvaluatorId::RookDuel => &endgame::RookDuel,
+            EvaluatorId::KRvK => &endgame::LoneMajor::<false>,
+            EvaluatorId::KQvK => &endgame::LoneMajor::<true>,
+            EvaluatorId::KRvKR => &endgame::RookDuel,
             EvaluatorId::MinorDuel => &endgame::MinorDuel,
-            EvaluatorId::OppositeBishopsPawn => &endgame::OppositeBishopsPawn,
+            EvaluatorId::KBPvKB => &endgame::OppositeBishopsPawn,
             EvaluatorId::Draw => &draw::Draw,
-            EvaluatorId::Kpk => &*kpk::KPK,
+            EvaluatorId::KPvK => &*kpk::KPK,
         }
     }
 }

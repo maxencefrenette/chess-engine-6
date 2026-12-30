@@ -48,6 +48,9 @@ impl Targets {
             .iter()
             .copied()
             .filter(|id| {
+                if name.starts_with('K') {
+                    return id.name().rsplit('/').next() == Some(name);
+                }
                 // Phase and family names still select all their subdivisions.
                 id.name()
                     .strip_prefix(name)
@@ -120,16 +123,20 @@ mod tests {
     fn phases_select_only_their_own_weight_files() {
         let available: Vec<_> = EvaluatorId::trainable().collect();
         let endgames = Targets::resolve("endgame", &available).unwrap();
-        assert!(endgames.contains(&Queenless(Rooks1P)));
+        assert!(endgames.contains(&Queenless(KRPvKR)));
         assert!(endgames.contains(&Queenless(End9To10CloseQueenless)));
         assert!(!endgames.contains(&General(Mid17To18CloseTwoQueens)));
         assert_eq!(
-            Targets::resolve("endgame/rooks-1p", &available).unwrap(),
-            [Queenless(Rooks1P)]
+            Targets::resolve("endgame/rooks/KRPvKR", &available).unwrap(),
+            [Queenless(KRPvKR)]
+        );
+        assert_eq!(
+            Targets::resolve("KRPvKR", &available).unwrap(),
+            [Queenless(KRPvKR)]
         );
         let rooks = Targets::resolve("endgame/rooks", &available).unwrap();
         assert!(rooks.contains(&Queenless(Rooks8PlusP)));
-        assert!(rooks.contains(&Queenless(Rooks2v1)));
+        assert!(rooks.contains(&Queenless(KRPPvKRP)));
         assert!(
             rooks
                 .iter()
@@ -144,11 +151,7 @@ mod tests {
         let rows = df!("family"=>["rvr","rvr","qvq","qvq","other09-10","bvb"],
                        "piece_count"=>[7,8,5,7,10,10])
         .unwrap();
-        for id in [
-            Queenless(Rooks2v1),
-            General(Queens1v0),
-            Queenless(RookOppositeBishops2v2),
-        ] {
+        for id in [Queenless(KRPPvKRP), General(KQPvKQ), Queenless(KRBPPvKRBPP)] {
             let selected = rows.clone().lazy().filter(candidate(id)).collect().unwrap();
             assert_eq!(selected.height(), 1);
         }
@@ -178,7 +181,7 @@ mod tests {
         let rows =
             df!("family"=>["pawns","pawns","other02-08","bvb","rvr"],"piece_count"=>[2,3,3,4,4])
                 .unwrap();
-        for (id, count) in [(EvaluatorId::Draw, 4), (EvaluatorId::Kpk, 1)] {
+        for (id, count) in [(EvaluatorId::Draw, 4), (EvaluatorId::KPvK, 1)] {
             let selected = rows.clone().lazy().filter(candidate(id)).collect().unwrap();
             assert_eq!(selected.height(), count);
         }

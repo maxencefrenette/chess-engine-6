@@ -248,7 +248,7 @@ mod tests {
         let capture = |dir: &str, contents: &[u8]| {
             Provenance::capture(
                 dir.into(),
-                BTreeMap::from([("endgame/rvb", blake3::hash(contents))]),
+                BTreeMap::from([("endgame/KRvKB", blake3::hash(contents))]),
             )
             .weights_blake3
         };

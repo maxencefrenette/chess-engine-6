@@ -129,8 +129,8 @@ mod tests {
     #[test]
     fn color_reversal_preserves_geometry() {
         for (fen, mirror, id) in [
-            ("7k/4n3/8/8/8/8/R7/1K6", "1k6/r7/8/8/8/8/4N3/7K", RookKnight),
-            ("7k/4b3/8/8/8/8/R7/1K6", "1k6/r7/8/8/8/8/4B3/7K", RookBishop),
+            ("7k/4n3/8/8/8/8/R7/1K6", "1k6/r7/8/8/8/8/4N3/7K", KRvKN),
+            ("7k/4b3/8/8/8/8/R7/1K6", "1k6/r7/8/8/8/8/4B3/7K", KRvKB),
         ] {
             let a = board(fen);
             let b = board(mirror);

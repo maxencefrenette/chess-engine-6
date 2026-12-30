@@ -114,7 +114,7 @@ fn routes_general_by_count_and_material() {
         ("r3k2r/8/8/8/8/8/PP6/R3K2R", Route(UnequalWideWithRook2P)),
         ("r3k2r/8/8/8/8/8/P7/R3K2R", Route(UnequalClose0To1PQ)),
         ("4k2r/8/8/8/8/8/8/3QK3", Route(EqualWideNoMinor0To1PQ)),
-        ("4k2r/8/8/8/8/8/8/3BK3", EvaluatorId::RookBishop),
+        ("4k2r/8/8/8/8/8/8/3BK3", EvaluatorId::KRvKB),
         (
             "rnb1kbnr/pppppppp/8/8/8/8/PPPPPPPP/RNBQKBN1",
             Route(OpeningUnequalMaterial),
@@ -154,10 +154,7 @@ fn distinguishes_material_within_a_piece_count_bucket() {
             "r2bk3/pppppp2/8/8/8/8/PPPPPP2/R2BK3",
             Route(Mid17To18CloseOther2R),
         ),
-        (
-            "r2bk3/pp6/8/8/8/8/PP6/R2BK3",
-            Queenless(RookOppositeBishops2v2),
-        ),
+        ("r2bk3/pp6/8/8/8/8/PP6/R2BK3", Queenless(KRBPPvKRBPP)),
         (
             "r2bk3/pp6/8/8/8/8/PP6/R1B1K3",
             Queenless(End9To10CloseOneRookEach),
@@ -220,17 +217,43 @@ fn queen_presence_and_piece_count_select_the_trained_weights() {
 }
 
 #[test]
+fn material_names_route_to_their_own_evaluators() {
+    // Put each side's pieces on its home rank and pawns one rank ahead.
+    // Mirroring the bishops this way puts them on opposite colors.
+    fn ranks(side: &str) -> (String, String) {
+        let pieces = side.trim_end_matches('P');
+        let pawns = &side[pieces.len()..];
+        let rank = |s: &str| format!("{s}{}", 8 - s.len());
+        (rank(pieces), rank(pawns))
+    }
+
+    for id in EvaluatorId::trainable().chain(EvaluatorId::FIXED.iter().copied()) {
+        let label = id.name().rsplit('/').next().unwrap();
+        if !label.starts_with('K') {
+            continue;
+        }
+        let (white, black) = label.split_once('v').unwrap();
+        assert!(white.len() >= black.len(), "{label}");
+        let (w, wp) = ranks(white);
+        let (b, bp) = ranks(black);
+        let top = format!("{b}/{bp}").to_ascii_lowercase();
+        let position = board(&format!("{top}/8/8/8/8/{wp}/{w}"));
+        assert_eq!(position.evaluator_id(), id, "{label}");
+    }
+}
+
+#[test]
 fn exact_endgames_preserve_pawn_ownership_under_color_reversal() {
     use EvaluatorId::Queenless;
     for (fen, id) in [
-        ("4k2r/p7/8/8/8/8/PP6/4K2R", Queenless(Rooks2v1)),
-        ("4k2r/8/8/8/8/8/PPP5/4K2R", Queenless(Rooks3P)),
-        ("4k2q/8/8/8/8/8/P7/4K2Q", Route(Queens1v0)),
-        ("4k2q/p7/8/8/8/8/PP6/4K2Q", Route(Queens2v1)),
+        ("4k2r/p7/8/8/8/8/PP6/4K2R", Queenless(KRPPvKRP)),
+        ("4k2r/8/8/8/8/8/PPP5/4K2R", Queenless(KRPPPvKR)),
+        ("4k2q/8/8/8/8/8/P7/4K2Q", Route(KQPvKQ)),
+        ("4k2q/p7/8/8/8/8/PP6/4K2Q", Route(KQPPvKQP)),
         ("4k2q/p7/8/8/8/8/P7/4K2Q", Route(Equal2P)),
-        ("r2nk3/pp6/8/8/8/8/P7/R2BK3", Queenless(RookBishopKnight1v2)),
-        ("r2nk3/p7/8/8/8/8/PP6/R2BK3", Queenless(RookBishopKnight2v1)),
-        ("r2nk3/p7/8/8/8/8/PP6/R2NK3", Queenless(RookKnights2v1)),
+        ("r2nk3/pp6/8/8/8/8/P7/R2BK3", Queenless(KRNPPvKRBP)),
+        ("r2nk3/p7/8/8/8/8/PP6/R2BK3", Queenless(KRBPPvKRNP)),
+        ("r2nk3/p7/8/8/8/8/PP6/R2NK3", Queenless(KRNPPvKRNP)),
     ] {
         let b = board(fen);
         let reversed = EvalBoard {
@@ -253,10 +276,10 @@ fn rook_endings_cap_the_pawn_bucket_at_eight() {
         let id = b.evaluator_id();
         assert_eq!(
             id.name(),
-            if count >= 8 {
-                "endgame/rooks-8pplus".to_owned()
-            } else {
-                format!("endgame/rooks-{count}p")
+            match count {
+                1..=4 => format!("endgame/rooks/KR{}vKR", "P".repeat(count)),
+                5..=7 => format!("endgame/rooks-{count}p"),
+                _ => "endgame/rooks-8pplus".to_owned(),
             }
         );
         let (lo, hi) = id.piece_range();
@@ -330,7 +353,7 @@ fn king_prefers_safety_early_and_activity_late() {
 fn selects_one_minor_per_side_with_pawns() {
     for (fen, name) in [
         ("2b4k/8/8/8/8/8/P7/4KB2", "endgame/bvb-same"),
-        ("2b4k/8/8/8/8/8/P7/2B1K3", "endgame/bvb-opposite-1p"),
+        ("2b4k/8/8/8/8/8/P7/2B1K3", "endgame/bvb-opposite/KBPvKB"),
         ("2b4k/8/8/8/8/8/P7/1N2K3", "endgame/bvn"),
         ("1n5k/8/8/8/8/8/P7/2B1K3", "endgame/bvn"),
         ("1n5k/8/8/8/8/8/P7/1N2K3", "endgame/nvn"),
@@ -386,12 +409,12 @@ fn cached_training_improves_the_actual_score() {
 #[test]
 fn requires_one_rook_each_and_at_least_one_pawn() {
     for (fen, expected) in [
-        ("4k2r/8/8/8/8/8/P7/R3K3", EvaluatorId::Queenless(Rooks1P)),
+        ("4k2r/8/8/8/8/8/P7/R3K3", EvaluatorId::Queenless(KRPvKR)),
         (
             "4k2r/pppppppp/8/8/8/8/PPPPPPPP/R3K3",
             EvaluatorId::Queenless(Rooks8PlusP),
         ),
-        ("4k2r/8/8/8/8/8/8/R3K3", EvaluatorId::RookDuel),
+        ("4k2r/8/8/8/8/8/8/R3K3", EvaluatorId::KRvKR),
         ("4k3/8/8/8/8/8/P7/R3K2R", Route(UnequalWideWithRook1P)),
         ("4k2r/8/8/8/8/8/P7/RN2K3", Route(UnequalWideWithRook1P)),
     ] {
@@ -417,7 +440,7 @@ fn routes_only_multi_pawn_endings() {
             "7k/pppppppp/8/8/8/8/PPPPPPPP/K7",
             EvaluatorId::Pawns(PawnId::NinePlus),
         ),
-        ("7k/8/8/8/8/8/P7/K7", EvaluatorId::Kpk),
+        ("7k/8/8/8/8/8/P7/K7", EvaluatorId::KPvK),
         ("7k/8/8/8/8/8/PP6/KN6", Route(UnequalWideRookless2P)),
     ] {
         assert_eq!(board(fen).evaluator_id(), expected);

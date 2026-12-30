@@ -33,18 +33,18 @@ impl EvalBoard {
         }
         if count == 3 {
             return Some(if self.rooks != 0 {
-                EvaluatorId::LoneRook
+                EvaluatorId::KRvK
             } else {
-                EvaluatorId::LoneQueen
+                EvaluatorId::KQvK
             });
         }
         if self.queens != 0 || self.white.count_ones() != 2 || self.black.count_ones() != 2 {
             return None;
         }
         match self.rooks.count_ones() {
-            2 => Some(EvaluatorId::RookDuel),
-            1 if self.bishops != 0 => Some(EvaluatorId::RookBishop),
-            1 => Some(EvaluatorId::RookKnight),
+            2 => Some(EvaluatorId::KRvKR),
+            1 if self.bishops != 0 => Some(EvaluatorId::KRvKB),
+            1 => Some(EvaluatorId::KRvKN),
             0 if self.knights != 0 => Some(EvaluatorId::MinorDuel),
             _ => None,
         }
@@ -63,12 +63,12 @@ impl EvalBoard {
                 return None;
             }
             return Some(EvaluatorId::General(match self.pawn_counts() {
-                (1, 0) => Queens1v0,
-                (2, 1) => Queens2v1,
-                (3, 2) => Queens3v2,
-                (3, 3) => Queens3v3,
-                (4, 3) => Queens4v3,
-                (5, 5) => Queens5v5,
+                (1, 0) => KQPvKQ,
+                (2, 1) => KQPPvKQP,
+                (3, 2) => KQPPPvKQPP,
+                (3, 3) => KQPPPvKQPPP,
+                (4, 3) => KQPPPPvKQPPP,
+                (5, 5) => KQPPPPPvKQPPPPP,
                 _ => return None,
             }));
         }
@@ -77,7 +77,7 @@ impl EvalBoard {
         }
         let id = if self.rooks == 0 && minors == 0 {
             if count == 3 {
-                return Some(EvaluatorId::Kpk);
+                return Some(EvaluatorId::KPvK);
             }
             return Some(EvaluatorId::Pawns(match count - 2 {
                 2 => PawnId::Two,
@@ -102,7 +102,7 @@ impl EvalBoard {
                 1 => BishopKnight,
                 _ if self.opposite_bishops() => {
                     if count == 5 {
-                        return Some(EvaluatorId::OppositeBishopsPawn);
+                        return Some(EvaluatorId::KBPvKB);
                     }
                     BishopsOpposite
                 }
@@ -124,19 +124,19 @@ impl EvalBoard {
     fn rook_ending(&self) -> QueenlessId {
         let pawns = self.pawn_counts();
         match pawns {
-            (1, 1) => Rooks1v1,
-            (2, 1) => Rooks2v1,
-            (2, 2) => Rooks2v2,
-            (3, 1) => Rooks3v1,
-            (3, 3) => Rooks3v3,
-            (4, 2) => Rooks4v2,
-            (4, 3) => Rooks4v3,
-            (4, 4) => Rooks4v4,
+            (1, 0) => KRPvKR,
+            (2, 0) => KRPPvKR,
+            (3, 0) => KRPPPvKR,
+            (4, 0) => KRPPPPvKR,
+            (1, 1) => KRPvKRP,
+            (2, 1) => KRPPvKRP,
+            (2, 2) => KRPPvKRPP,
+            (3, 1) => KRPPPvKRP,
+            (3, 3) => KRPPPvKRPPP,
+            (4, 2) => KRPPPPvKRPP,
+            (4, 3) => KRPPPPvKRPPP,
+            (4, 4) => KRPPPPvKRPPPP,
             _ => match pawns.0 + pawns.1 {
-                1 => Rooks1P,
-                2 => Rooks2P,
-                3 => Rooks3P,
-                4 => Rooks4P,
                 5 => Rooks5P,
                 6 => Rooks6P,
                 7 => Rooks7P,
@@ -148,13 +148,13 @@ impl EvalBoard {
     fn rook_and_minor(&self) -> Option<QueenlessId> {
         if self.bishops == 0 {
             return Some(match self.pawn_counts() {
-                (2, 1) => RookKnights2v1,
-                (2, 2) => RookKnights2v2,
-                (3, 2) => RookKnights3v2,
-                (3, 3) => RookKnights3v3,
-                (4, 3) => RookKnights4v3,
-                (4, 4) => RookKnights4v4,
-                (5, 4) => RookKnights5v4,
+                (2, 1) => KRNPPvKRNP,
+                (2, 2) => KRNPPvKRNPP,
+                (3, 2) => KRNPPPvKRNPP,
+                (3, 3) => KRNPPPvKRNPPP,
+                (4, 3) => KRNPPPPvKRNPPP,
+                (4, 4) => KRNPPPPvKRNPPPP,
+                (5, 4) => KRNPPPPPvKRNPPPP,
                 _ => return None,
             });
         }
@@ -163,14 +163,14 @@ impl EvalBoard {
                 return None;
             }
             return Some(match self.pawn_counts() {
-                (2, 1) => RookOppositeBishops2v1,
-                (3, 2) => RookOppositeBishops3v2,
-                (4, 3) => RookOppositeBishops4v3,
-                (5, 4) => RookOppositeBishops5v4,
-                (2, 2) => RookOppositeBishops2v2,
-                (3, 3) => RookOppositeBishops3v3,
-                (4, 4) => RookOppositeBishops4v4,
-                (5, 5) => RookOppositeBishops5v5,
+                (2, 1) => KRBPPvKRBP,
+                (3, 2) => KRBPPPvKRBPP,
+                (4, 3) => KRBPPPPvKRBPPP,
+                (5, 4) => KRBPPPPPvKRBPPPP,
+                (2, 2) => KRBPPvKRBPP,
+                (3, 3) => KRBPPPvKRBPPP,
+                (4, 4) => KRBPPPPvKRBPPPP,
+                (5, 5) => KRBPPPPPvKRBPPPPP,
                 _ => return None,
             });
         }
@@ -183,14 +183,14 @@ impl EvalBoard {
         let bishop = (self.pawns & bishop_side).count_ones();
         let knight = (self.pawns & !bishop_side).count_ones();
         Some(match (bishop, knight) {
-            (1, 2) => RookBishopKnight1v2,
-            (2, 1) => RookBishopKnight2v1,
-            (2, 3) => RookBishopKnight2v3,
-            (3, 2) => RookBishopKnight3v2,
-            (3, 4) => RookBishopKnight3v4,
-            (4, 3) => RookBishopKnight4v3,
-            (4, 5) => RookBishopKnight4v5,
-            (5, 4) => RookBishopKnight5v4,
+            (1, 2) => KRNPPvKRBP,
+            (2, 1) => KRBPPvKRNP,
+            (2, 3) => KRNPPPvKRBPP,
+            (3, 2) => KRBPPPvKRNPP,
+            (3, 4) => KRNPPPPvKRBPPP,
+            (4, 3) => KRBPPPPvKRNPPP,
+            (4, 5) => KRNPPPPPvKRBPPPP,
+            (5, 4) => KRBPPPPPvKRNPPPP,
             _ => return None,
         })
     }

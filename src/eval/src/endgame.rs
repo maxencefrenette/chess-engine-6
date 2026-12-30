@@ -106,8 +106,8 @@ mod tests {
         let guarded = board("5k2/6R1/7K/8/8/8/8/8");
         let stalemate = board("7k/5Q2/6K1/8/8/8/8/8");
         let state = test_state();
-        assert_eq!(loose.evaluator_id(), LoneRook);
-        assert_eq!(stalemate.evaluator_id(), LoneQueen);
+        assert_eq!(loose.evaluator_id(), KRvK);
+        assert_eq!(stalemate.evaluator_id(), KQvK);
         assert_eq!(state.eval(&loose, false), 0);
         assert!(state.eval(&loose, true) > 0);
         assert!(state.eval(&guarded, false) < 0);
@@ -132,7 +132,7 @@ mod tests {
         let guarded = board("7k/Pb6/8/8/8/8/8/2B4K");
         let black = board("2b4k/8/8/8/8/8/p7/2B4K");
         let state = test_state();
-        assert_eq!(safe.evaluator_id(), OppositeBishopsPawn);
+        assert_eq!(safe.evaluator_id(), KBPvKB);
         assert!(state.eval(&safe, true) > 0);
         assert_eq!(state.eval(&safe, true), state.eval(&black, false));
         assert_eq!(state.eval(&guarded, true), 0);
