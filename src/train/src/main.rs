@@ -8,8 +8,8 @@ use std::path::Path;
 #[derive(Default)]
 struct Totals {
     count: usize,
-    before: u64,
-    after: u64,
+    before: f64,
+    after: f64,
 }
 
 impl Totals {
@@ -25,10 +25,10 @@ impl Totals {
             println!("{label} (0 positions): n/a");
         } else {
             println!(
-                "{label} ({} positions): {:.3} -> {:.3} cp",
+                "{label} ({} positions): {:.7} -> {:.7} nats",
                 self.count,
-                self.before as f64 / n,
-                self.after as f64 / n
+                self.before / n,
+                self.after / n
             );
         }
     }
@@ -43,8 +43,8 @@ fn fit(
     let before = total_error(model, &data.validation, limit)?;
     let loss = if data.training.height() == 0 {
         TrainingLoss {
-            before: 0,
-            after: 0,
+            before: 0.,
+            after: 0.,
         }
     } else {
         model.train(&data.training, limit, config)?
@@ -132,7 +132,7 @@ fn main() -> Result<()> {
     };
     let (mut state, cold) = initialize(&targets, &output, source.as_deref(), init_from.as_deref())?;
     let config = Config::sample(train_positions, test_positions)?;
-    let limit = config.mae.limit_cp;
+    let limit = config.wdl.limit_cp;
     let settings = TrainingConfig::load(Path::new("config/train.toml"))?;
     let partitions = config.partitions(&targets)?;
     let mut training = Totals::default();
@@ -186,9 +186,9 @@ fn main() -> Result<()> {
         let initialize = cold.contains(&id);
         training.add(n, loss);
         println!(
-            "{name} ({n} positions): {:.3} -> {:.3} cp  {}",
-            loss.before as f64 / n as f64,
-            loss.after as f64 / n as f64,
+            "{name} ({n} positions): {:.7} -> {:.7} nats  {}",
+            loss.before / n as f64,
+            loss.after / n as f64,
             if initialize {
                 "initialized"
             } else if loss.after < loss.before {
@@ -198,7 +198,7 @@ fn main() -> Result<()> {
             }
         );
     }
-    println!("MAE (±{limit} cp)");
+    println!("WDL cross-entropy (±{limit} cp)");
     training.report("Training");
     validation.report("Validation");
     Ok(())

@@ -1,7 +1,7 @@
 use super::*;
 use chess_dataset::{
     Targets,
-    parquet::{Config as Scan, Dataset, MaeConfig},
+    parquet::{Config as Scan, Dataset, WdlConfig},
 };
 
 use sfbinpack::{
@@ -54,7 +54,7 @@ fn config(root: &Path, train_positions: usize, test_positions: usize) -> Scan {
             test_positions,
             validation_only: false,
         },
-        mae: MaeConfig { limit_cp: 300 },
+        wdl: WdlConfig { limit_cp: 300 },
     }
 }
 

@@ -8,12 +8,12 @@ use std::{fs, path::PathBuf};
 
 #[derive(Deserialize)]
 pub struct Config {
-    pub mae: MaeConfig,
+    pub wdl: WdlConfig,
     pub dataset: Dataset,
 }
 
 #[derive(Deserialize)]
-pub struct MaeConfig {
+pub struct WdlConfig {
     pub limit_cp: i32,
 }
 
@@ -36,7 +36,7 @@ impl Config {
         let mut config: Self = toml::from_str(&text).context("invalid config/eval.toml")?;
         config.dataset.train_positions = train.unwrap_or(config.dataset.train_positions);
         config.dataset.test_positions = test.unwrap_or(config.dataset.test_positions);
-        ensure!(config.mae.limit_cp > 0, "mae.limit_cp must be positive");
+        ensure!(config.wdl.limit_cp > 0, "wdl.limit_cp must be positive");
         ensure!(
             config.dataset.train_positions > 0 && config.dataset.test_positions > 0,
             "position counts must be positive"

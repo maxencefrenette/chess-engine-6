@@ -77,7 +77,7 @@ run = [
 ]
 
 [tasks.match-noise]
-description = "Measure Elo vs MAE with uniform evaluation noise [amplitudes in engine units]"
+description = "Measure Elo vs WDL cross-entropy with uniform evaluation noise [amplitudes in engine units]"
 depends = ["build-experiment"]
 run = "cargo run --quiet --release --locked -p chess-match --features calibration -- noise"
 
@@ -104,7 +104,7 @@ description = "Fit Elo slopes from matching experiment directories"
 run = "cargo run --quiet --locked -p chess-match -- fit"
 
 [tasks.match-estimate]
-description = "Show Elo slopes or estimate a change [delta MAE in cp, delta ns/eval]"
+description = "Show Elo slopes or estimate a change [delta WDL cross-entropy in nats, delta ns/eval]"
 run = "cargo run --quiet --locked -p chess-match -- estimate"
 
 [tasks.capture-trace]
@@ -115,7 +115,7 @@ run = [
 ]
 
 [tasks.benchmark]
-description = "Measure MAE and evaluation latency [--fast] [--trace] [--weights DIR] [--breakdown] [evaluators... | --save-baseline]"
+description = "Measure WDL cross-entropy and evaluation latency [--fast] [--trace] [--weights DIR] [--breakdown] [evaluators... | --save-baseline]"
 run = 'RUSTFLAGS="-C target-cpu=native" cargo run --quiet --release --locked -p chess-benchmark --'
 
 [tasks.train]

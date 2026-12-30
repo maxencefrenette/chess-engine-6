@@ -228,6 +228,12 @@ impl Evaluator for Pawns {
         config: &crate::TrainingConfig,
     ) -> anyhow::Result<crate::TrainingLoss> {
         let before = crate::total_error(self, samples, limit)?;
+        let Some(sample) = crate::sample::samples(samples)?.next() else {
+            return Ok(crate::TrainingLoss {
+                before,
+                after: before,
+            });
+        };
         let rows: Vec<_> = crate::sample::samples(samples)?
             .map(|s| {
                 (
@@ -237,7 +243,9 @@ impl Evaluator for Pawns {
                 )
             })
             .collect();
-        let candidate = Self(Ensemble::fit(rows, &config.pawns));
+        let candidate = Self(Ensemble::fit(rows, &config.pawns, |bin| {
+            crate::sample::fit_endgame_score(bin, sample.units_per_pawn, sample.wdl_scale())
+        }));
         let after = crate::total_error(&candidate, samples, limit)?;
         if after < before {
             *self = candidate;

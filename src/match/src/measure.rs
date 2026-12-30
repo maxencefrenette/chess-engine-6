@@ -1,6 +1,7 @@
 use crate::{
     Experiment,
     experiment::{Measurement, TestSample},
+    study::WDL,
 };
 use anyhow::{Result, ensure};
 use chess_dataset::{Config, Targets};
@@ -17,35 +18,20 @@ struct Metrics {
     previous: Option<(u32, i32, i32)>,
 }
 
-// Stockfish 19's material-dependent WDL model (uci.cpp), without rounding
-// probabilities to per mille. Both distributions come from scores, not results.
-fn wdl(cp: i32, a: f64, b: f64) -> [f64; 3] {
-    let win = |v: f64| 1. / (1. + ((a - v) / b).exp());
-    let score = f64::from(cp) * a / 100.;
-    let (w, l) = (win(score), win(-score));
-    [w, (1. - w - l).max(0.), l]
-}
-
 impl Metrics {
-    fn add(&mut self, s: &Sample, score: i32, limit: i32, b: f64) {
-        let target = s.search_cp.clamp(-limit, limit);
-        let residual = s.residual_from_score(score, limit) as i32;
-        let prediction = target - residual;
-        let error = f64::from(residual).abs();
+    fn add(&mut self, s: &Sample, score: i32, limit: i32, scale: f64) {
+        let (target, prediction) = s.clipped_scores(score, limit);
+        let error = (f64::from(target) - f64::from(prediction)).abs();
         let sigmoid = |v: i32| 1. / (1. + (-f64::from(v) / 100.).exp());
         self.sums[0] += error;
+        self.sums[3] += (sigmoid(prediction) - sigmoid(target)).abs();
+        self.sums[WDL] += chess_eval::wdl_cross_entropy(target, prediction, scale);
         self.sums[1] += error * error;
         self.sums[2] += if error < 50. {
             error * error / 100.
         } else {
             error - 25.
         };
-        self.sums[3] += (sigmoid(prediction) - sigmoid(target)).abs();
-        self.sums[4] -= wdl(target, s.units_per_pawn, b)
-            .into_iter()
-            .zip(wdl(prediction, s.units_per_pawn, b))
-            .map(|(p, q)| p * q.max(1e-15).ln())
-            .sum::<f64>();
         self.sums[5] += f64::from(prediction.signum() != target.signum());
         // Disjoint consecutive positions within one piece count. This measures
         // relative ordering, not move ordering among children of the same node.
@@ -131,7 +117,7 @@ pub fn report() -> Result<()> {
         "Fixed blend (RMSE + 75 × WDL cross-entropy): {:.6}",
         crate::study::fixed_score(&metrics)
     );
-    crate::study::report_estimate(sample, metrics)
+    crate::study::report_estimate(sample, metrics[WDL])
 }
 
 fn evaluate(
@@ -140,7 +126,7 @@ fn evaluate(
 ) -> Result<()> {
     let mut config = Config::load()?;
     config.dataset.validation_only = true;
-    let limit = config.mae.limit_cp;
+    let limit = config.wdl.limit_cp;
     let engine = chess_init();
     let mut hash = blake3::Hasher::new();
     let mut n = 0;
@@ -155,7 +141,7 @@ fn evaluate(
             }
             hash.update(&[s.white_to_move as u8]);
             hash.update(&s.search_cp.to_le_bytes());
-            let (_, b) = chess_dataset::win_rate_params(x);
+            let scale = s.wdl_scale();
             for (&trial, acc) in &mut metrics {
                 let noisy = experiment::noisy_score(
                     x,
@@ -164,7 +150,7 @@ fn evaluate(
                     trial.kind(),
                     trial.values().0 as i32,
                 );
-                acc.add(&s, noisy, limit, b);
+                acc.add(&s, noisy, limit, scale);
             }
             n += 1;
         }
@@ -172,17 +158,17 @@ fn evaluate(
     })?;
     ensure!(n == config.dataset.test_positions, "incomplete test sample");
     let digest = hash.finalize();
-    let base = metrics[&Experiment::Control].sums[0] / n as f64;
     for (trial, acc) in metrics {
         let pairs = acc.pairs;
         ensure!(pairs > 0, "no comparable test pairs");
         let values = acc.finish(n);
-        println!("{trial:?} on {n} test positions: MAE {:.4} cp", values[0]);
+        println!(
+            "{trial:?} on {n} test positions: WDL cross-entropy {:.7} nats",
+            values[WDL]
+        );
         inputs.insert(
             trial,
             Measurement {
-                control_mae_cp: Some(base),
-                mae_cp: Some(values[0]),
                 metrics: Some(values),
                 sample: Some(TestSample {
                     test_positions: n,
@@ -239,8 +225,8 @@ mod tests {
     #[test]
     fn metrics_use_clipped_search_and_prediction() {
         let mut m = Metrics::default();
-        m.add(&sample(400), 1200, 300, 70.);
-        m.add(&sample(-50), 150, 300, 70.);
+        m.add(&sample(400), 1200, 300, 4.);
+        m.add(&sample(-50), 150, 300, 4.);
         let [mae, rmse, huber, sigmoid, entropy, sign, order] = m.finish(2);
         assert_eq!(mae, 50.);
         assert_eq!(rmse, 5000_f64.sqrt());
@@ -255,7 +241,7 @@ mod tests {
     fn order_ignores_equal_targets_and_half_counts_prediction_ties() {
         let mut m = Metrics::default();
         for (target, prediction) in [(1, 1), (1, 0), (0, 1), (1, 1), (0, 1), (1, -1)] {
-            m.add(&sample(target), prediction * 3, 300, 70.);
+            m.add(&sample(target), prediction * 3, 300, 4.);
         }
         assert_eq!(m.pairs, 2);
         assert_eq!(m.finish(6)[6], 0.75);

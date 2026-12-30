@@ -14,8 +14,6 @@ pub struct Run {
 
 #[derive(Clone, Default, serde::Deserialize, serde::Serialize)]
 pub struct Measurement {
-    pub control_mae_cp: Option<f64>,
-    pub mae_cp: Option<f64>,
     pub extra_ns: Option<f64>,
     pub metrics: Option<[f64; 7]>,
     #[serde(flatten)]

@@ -14,6 +14,7 @@ mod plot;
 
 const DATA: &str = "charts/noise.toml";
 const SVG: &str = "charts/noise.svg";
+pub(super) const WDL: usize = 4;
 pub(super) const METRICS: [(&str, &str); 7] = [
     ("Clipped MAE", "cp"),
     ("Clipped RMSE", "cp"),
@@ -27,7 +28,7 @@ pub(super) const METRICS: [(&str, &str); 7] = [
 // Equal weight to the two strongest pilot predictors in Elo units.
 // The pilot slopes were -8.48 Elo/cp and -641 Elo/nat.
 pub(super) fn fixed_score(metrics: &[f64; 7]) -> f64 {
-    metrics[1] + 75. * metrics[4]
+    metrics[1] + 75. * metrics[WDL]
 }
 
 const FIXED: usize = METRICS.len();
@@ -269,15 +270,15 @@ fn held_out_error(trials: &[Trial], ratings: &[f64], metric: Option<usize>) -> f
         let line = Line::robust(&train);
         for (t, &y) in trials.iter().zip(ratings) {
             if t.kind == kind {
-                error += (line.predict(x(t)) - y).abs();
+                error += (line.predict(x(t)) - y).powi(2);
             }
         }
     }
-    error / (trials.len() - 1) as f64
+    (error / (trials.len() - 1) as f64).sqrt()
 }
 
 #[cfg(feature = "calibration")]
-pub fn report_estimate(sample: &TestSample, metrics: [f64; 7]) -> Result<()> {
+pub fn report_estimate(sample: &TestSample, wdl_nats: f64) -> Result<()> {
     if !Path::new(DATA).is_file() {
         return Ok(());
     }
@@ -292,25 +293,10 @@ pub fn report_estimate(sample: &TestSample, metrics: [f64; 7]) -> Result<()> {
         .iter()
         .find(|t| t.kind == "control")
         .context("missing control")?;
-    let ratings = study.trials.iter().map(Trial::rating).collect::<Vec<_>>();
-    let stats = bootstrap::Stats::compute(&study.trials, &ratings);
-    let best = stats.ranking()[0];
-    let error = stats.error[best];
-    println!(
-        "Lowest held-out error: Theil–Sen {} ({error:.1} Elo, median {:.1})",
-        metric(best).0,
-        stats.baseline
-    );
-    if error < stats.baseline {
-        let current = if best == FIXED {
-            fixed_score(&metrics)
-        } else {
-            metrics[best]
-        };
-        let delta = stats.lines[best].slope * (current - control.metric(best));
-        let delta = if delta.abs() < 0.005 { 0. } else { delta };
-        println!("Experimental accuracy estimate: {delta:+.2} Elo vs study control");
-    }
+    let change = wdl_nats - control.metric(WDL);
+    let (delta, _) = chess_calibration::Calibration::load()?.contributions(change, 0.);
+    let delta = if delta.abs() < 0.005 { 0. } else { delta };
+    println!("WDL accuracy estimate: {delta:+.2} Elo vs study control");
     Ok(())
 }
 
@@ -379,7 +365,7 @@ mod tests {
             .collect::<Vec<_>>();
         // Only rare noise changes this metric. Its fold must fall back to
         // the median of the remaining conditions, all at 0 Elo.
-        let expected = elo(0.9) / 7.;
+        let expected = elo(0.9) / 7_f64.sqrt();
         let ratings = trials.iter().map(Trial::rating).collect::<Vec<_>>();
         assert!((held_out_error(&trials, &ratings, Some(0)) - expected).abs() < 1e-9);
         assert!((held_out_error(&trials, &ratings, None) - expected).abs() < 1e-9);

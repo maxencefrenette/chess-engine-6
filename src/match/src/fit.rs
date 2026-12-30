@@ -12,7 +12,7 @@ pub(super) struct Group {
     pub(super) run: Run,
     pub(super) extra: BTreeMap<String, f64>,
     pub(super) scores: BTreeMap<String, (f64, usize)>,
-    total_delta: f64,
+    total_delay: f64,
     pairs: usize,
 }
 
@@ -60,7 +60,7 @@ pub(super) fn read(dirs: &[String], prefix: Option<usize>) -> Result<BTreeMap<Ex
     let mut groups = BTreeMap::<Experiment, Group>::new();
     let mut seen = HashSet::new();
     let mut reference = None;
-    let mut baseline = None;
+    let mut sample = None;
     for name in dirs {
         let dir = Path::new(name);
         ensure!(
@@ -100,36 +100,31 @@ pub(super) fn read(dirs: &[String], prefix: Option<usize>) -> Result<BTreeMap<Ex
             &opponent.name(),
             &opponent.time_control,
         )?;
-        let delta = match experiment {
-            Experiment::Control => 0.,
-            Experiment::Noise(..) => {
-                let base = run
-                    .measurement
-                    .control_mae_cp
-                    .context("missing control MAE")?;
-                ensure!(
-                    *baseline.get_or_insert(base) == base,
-                    "different validation samples in {name}"
-                );
-                run.measurement.mae_cp.context("missing noisy MAE")? - base
-            }
+        if let Some(current) = &run.measurement.sample {
+            ensure!(
+                sample.get_or_insert_with(|| current.clone()) == current,
+                "different test samples in {name}"
+            );
+        }
+        let delay = match experiment {
+            Experiment::Control | Experiment::Noise(..) => 0.,
             Experiment::Latency(ns) => {
                 let measured = run.measurement.extra_ns.context("missing measured delay")?;
                 ensure!(measured >= ns as f64, "invalid measured latency in {name}");
                 measured
             }
         };
-        ensure!(delta.is_finite(), "invalid input change in {name}");
+        ensure!(delay.is_finite(), "invalid input change in {name}");
         let pairs = prefix.unwrap_or(run.pairs);
         ensure!(pairs <= run.pairs, "too few opening pairs in {name}");
         let group = groups.entry(experiment).or_insert_with(|| Group {
             run,
             scores: BTreeMap::new(),
             extra: BTreeMap::new(),
-            total_delta: 0.,
+            total_delay: 0.,
             pairs: 0,
         });
-        group.total_delta += delta * pairs as f64;
+        group.total_delay += delay * pairs as f64;
         group.pairs += pairs;
         let mut games = fens.into_iter().zip(points);
         for (fen, score) in games.by_ref().take(pairs) {
@@ -176,12 +171,24 @@ pub fn report(dirs: &[String]) -> Result<()> {
     );
     let groups = read(dirs, None)?;
     let baseline = &groups[&Experiment::Control];
+    let control_metrics = baseline.run.measurement.metrics;
     let mut control = Vec::new();
     let mut noise = Vec::new();
     let mut latency = Vec::new();
     println!("Matched openings: {}", baseline.scores.len());
     for (trial, group) in groups {
-        let delta = group.total_delta / group.pairs as f64;
+        let delta = match trial {
+            Experiment::Noise(..) => {
+                let base = control_metrics.context("missing control metrics")?;
+                let noisy = group
+                    .run
+                    .measurement
+                    .metrics
+                    .context("missing noise metrics")?;
+                noisy[crate::study::WDL] - base[crate::study::WDL]
+            }
+            _ => group.total_delay / group.pairs as f64,
+        };
         let scores = group
             .scores
             .values()
@@ -190,7 +197,7 @@ pub fn report(dirs: &[String]) -> Result<()> {
         let p = scores.iter().sum::<f64>() / scores.len() as f64;
         let metric = match trial {
             Experiment::Control => String::new(),
-            Experiment::Noise(..) => format!("{delta:+.4} cp MAE, "),
+            Experiment::Noise(..) => format!("{delta:+.4} nats WDL, "),
             Experiment::Latency(_) => format!("{delta:+.1} ns/eval, "),
         };
         println!(
@@ -205,6 +212,6 @@ pub fn report(dirs: &[String]) -> Result<()> {
             Experiment::Latency(_) => latency.push(Arm { delta, scores }),
         }
     }
-    coefficient(&control, &noise, "cp MAE")?;
+    coefficient(&control, &noise, "nat of WDL cross-entropy")?;
     coefficient(&control, &latency, "ns latency")
 }

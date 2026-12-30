@@ -94,17 +94,26 @@ impl Evaluator for RookMinor {
         config: &crate::TrainingConfig,
     ) -> anyhow::Result<crate::TrainingLoss> {
         let mut cells = vec![Vec::new(); SIZE];
+        let Some(sample) = crate::sample::samples(samples)?.next() else {
+            return Ok(crate::TrainingLoss {
+                before: 0.,
+                after: 0.,
+            });
+        };
         for s in crate::sample::samples(samples)? {
             let (i, sign) = cell(&s.board, s.white_to_move);
             let target = sign * s.search_cp.clamp(-limit, limit);
-            cells[i].push((f64::from(target) * s.units_per_pawn / 100.).round() as i16);
+            cells[i].push((f64::from(target) * s.units_per_pawn / 100.).round() as i32);
         }
         let before = crate::total_error(self, samples, limit)?;
         let mut candidate = self.clone();
         for (value, targets) in candidate.0.iter_mut().zip(&mut cells) {
             if targets.len() >= config.rook_minor.min_cell_samples {
-                let middle = targets.len() / 2;
-                *value = *targets.select_nth_unstable(middle).1;
+                *value = crate::sample::fit_endgame_score(
+                    targets,
+                    sample.units_per_pawn,
+                    sample.wdl_scale(),
+                );
             }
         }
         let after = crate::total_error(&candidate, samples, limit)?;
@@ -144,7 +153,7 @@ mod tests {
 
     #[cfg(feature = "training")]
     #[test]
-    fn fits_the_median_from_the_rooks_perspective() {
+    fn fits_wdl_from_the_rooks_perspective() {
         let mut table = RookMinor([0; SIZE]);
         let mut targets = [-5; 11];
         targets[0] = -300;
@@ -154,7 +163,7 @@ mod tests {
             .train(&samples, 300, &crate::TrainingConfig::test())
             .unwrap();
         assert!(loss.after < loss.before);
-        assert_eq!(table.eval(&board, true), 15);
-        assert_eq!(table.eval(&board, false), -15);
+        assert!(table.eval(&board, true) > 15);
+        assert_eq!(table.eval(&board, false), -table.eval(&board, true));
     }
 }

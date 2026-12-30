@@ -12,7 +12,7 @@
     <text x='30' y='107'>Vertical axis: Elo relative to Stockfish 19 (unrestricted). Horizontal axis: error on the same test sample, clipped at ±300 cp.</text><g transform='translate(30 130)'><rect width='520' height='294' rx='14' fill='white'/>
 <text x='24' y='32' class='title'>Clipped MAE (cp)</text>
     <text x='24' y='55' class='stats'>R² 0.193 [0.02, 0.34]</text>
-    <text x='494' y='55' text-anchor='end' class='stats'>Error 44.9 [36.9, 68.8] Elo</text>
+    <text x='494' y='55' text-anchor='end' class='stats'>Error 65.5 [52.0, 101.7] Elo</text>
 <path class='grid' d='M66 252.0h424 M66.0 76v176'/>
         <text x='55' y='257.0' text-anchor='end'>-500</text>
         <text x='66.0' y='275' text-anchor='middle'>43.5</text>
@@ -49,7 +49,7 @@
 <g transform='translate(570 130)'><rect width='520' height='294' rx='14' fill='white'/>
 <text x='24' y='32' class='title'>Clipped RMSE (cp)</text>
     <text x='24' y='55' class='stats'>R² 0.370 [0.11, 0.58]</text>
-    <text x='494' y='55' text-anchor='end' class='stats'>Error 27.6 [27.4, 53.1] Elo</text>
+    <text x='494' y='55' text-anchor='end' class='stats'>Error 54.2 [40.6, 92.9] Elo</text>
 <path class='grid' d='M66 252.0h424 M66.0 76v176'/>
         <text x='55' y='257.0' text-anchor='end'>-500</text>
         <text x='66.0' y='275' text-anchor='middle'>72.4</text>
@@ -86,7 +86,7 @@
 <g transform='translate(30 440)'><rect width='520' height='294' rx='14' fill='white'/>
 <text x='24' y='32' class='title'>Huber loss (cp)</text>
     <text x='24' y='55' class='stats'>R² 0.256 [0.06, 0.46]</text>
-    <text x='494' y='55' text-anchor='end' class='stats'>Error 38.9 [32.6, 61.3] Elo</text>
+    <text x='494' y='55' text-anchor='end' class='stats'>Error 61.4 [47.0, 97.3] Elo</text>
 <path class='grid' d='M66 252.0h424 M66.0 76v176'/>
         <text x='55' y='257.0' text-anchor='end'>-500</text>
         <text x='66.0' y='275' text-anchor='middle'>29.1</text>
@@ -123,7 +123,7 @@
 <g transform='translate(570 440)'><rect width='520' height='294' rx='14' fill='white'/>
 <text x='24' y='32' class='title'>Sigmoid MAE (%)</text>
     <text x='24' y='55' class='stats'>R² 0.097 [-0.05, 0.24]</text>
-    <text x='494' y='55' text-anchor='end' class='stats'>Error 55.2 [41.6, 80.9] Elo</text>
+    <text x='494' y='55' text-anchor='end' class='stats'>Error 77.2 [57.8, 111.5] Elo</text>
 <path class='grid' d='M66 252.0h424 M66.0 76v176'/>
         <text x='55' y='257.0' text-anchor='end'>-500</text>
         <text x='66.0' y='275' text-anchor='middle'>7.3</text>
@@ -160,7 +160,7 @@
 <g transform='translate(30 750)'><rect width='520' height='294' rx='14' fill='white'/>
 <text x='24' y='32' class='title'>WDL cross-entropy (nats)</text>
     <text x='24' y='55' class='stats'>R² 0.403 [0.14, 0.64]</text>
-    <text x='494' y='55' text-anchor='end' class='stats'>Error 25.4 [25.5, 51.6] Elo</text>
+    <text x='494' y='55' text-anchor='end' class='stats'>Error 53.3 [38.6, 92.1] Elo</text>
 <path class='grid' d='M66 252.0h424 M66.0 76v176'/>
         <text x='55' y='257.0' text-anchor='end'>-500</text>
         <text x='66.0' y='275' text-anchor='middle'>0.630</text>
@@ -197,7 +197,7 @@
 <g transform='translate(570 750)'><rect width='520' height='294' rx='14' fill='white'/>
 <text x='24' y='32' class='title'>Sign disagreement (%)</text>
     <text x='24' y='55' class='stats'>R² -0.022 [-0.16, 0.05]</text>
-    <text x='494' y='55' text-anchor='end' class='stats'>Error 59.6 [43.3, 94.5] Elo</text>
+    <text x='494' y='55' text-anchor='end' class='stats'>Error 80.3 [61.2, 122.7] Elo</text>
 <path class='grid' d='M66 252.0h424 M66.0 76v176'/>
         <text x='55' y='257.0' text-anchor='end'>-500</text>
         <text x='66.0' y='275' text-anchor='middle'>17.8</text>
@@ -234,7 +234,7 @@
 <g transform='translate(30 1060)'><rect width='520' height='294' rx='14' fill='white'/>
 <text x='24' y='32' class='title'>Pairwise ordering error (%)</text>
     <text x='24' y='55' class='stats'>R² 0.092 [-0.09, 0.17]</text>
-    <text x='494' y='55' text-anchor='end' class='stats'>Error 62.5 [44.4, 92.2] Elo</text>
+    <text x='494' y='55' text-anchor='end' class='stats'>Error 80.0 [60.8, 118.4] Elo</text>
 <path class='grid' d='M66 252.0h424 M66.0 76v176'/>
         <text x='55' y='257.0' text-anchor='end'>-500</text>
         <text x='66.0' y='275' text-anchor='middle'>9.5</text>
@@ -271,7 +271,7 @@
 <g transform='translate(570 1060)'><rect width='520' height='294' rx='14' fill='white'/>
 <text x='24' y='32' class='title'>Fixed blend (RMSE + 75 × WDL)</text>
     <text x='24' y='55' class='stats'>R² 0.409 [0.14, 0.63]</text>
-    <text x='494' y='55' text-anchor='end' class='stats'>Error 26.8 [25.8, 52.0] Elo</text>
+    <text x='494' y='55' text-anchor='end' class='stats'>Error 53.2 [38.6, 92.1] Elo</text>
 <path class='grid' d='M66 252.0h424 M66.0 76v176'/>
         <text x='55' y='257.0' text-anchor='end'>-500</text>
         <text x='66.0' y='275' text-anchor='middle'>119.6</text>
@@ -307,43 +307,43 @@
 </g>
 <g transform='translate(30 1370)'><rect width='1060' height='315' rx='14' fill='white'/>
     <text x='24' y='35' class='title'>Held-out prediction error</text>
-    <text x='1035' y='35' text-anchor='end'>Median baseline 43.2 [37.2, 64.5] Elo</text>
+    <text x='1035' y='35' text-anchor='end'>Median baseline 69.8 [55.2, 105.0] Elo</text>
     <text x='24' y='65' class='stats'>Lower is better</text>
     <text x='765' y='65' class='stats' text-anchor='end'>Error (Elo)</text>
-    <text x='1035' y='65' class='stats' text-anchor='end'>Difference from MAE (Elo)</text>
-<text x='24' y='90'>WDL cross-entropy</text>
-        <g transform='translate(0 85)'><path d='M341.12 0H436.30' stroke='#08796d' stroke-width='4'/><circle cx='340.59' cy='0' r='6' fill='#07586c'/></g>
-        <text x='765' y='90' text-anchor='end'>25.4 [25.5, 51.6]</text>
-        <text x='1035' y='90' text-anchor='end'>-19.5 [-32.1, +2.2]</text>
-<text x='24' y='119'>Fixed blend</text>
-        <g transform='translate(0 114)'><path d='M342.26 0H437.95' stroke='#98afc3' stroke-width='4'/><circle cx='345.71' cy='0' r='6' fill='#07586c'/></g>
-        <text x='765' y='119' text-anchor='end'>26.8 [25.8, 52.0]</text>
-        <text x='1035' y='119' text-anchor='end'>-18.1 [-31.4, +1.9]</text>
+    <text x='1035' y='65' class='stats' text-anchor='end'>Difference from WDL (Elo)</text>
+<text x='24' y='90'>Fixed blend</text>
+        <g transform='translate(0 85)'><path d='M356.60 0H506.79' stroke='#08796d' stroke-width='4'/><circle cx='397.61' cy='0' r='6' fill='#07586c'/></g>
+        <text x='765' y='90' text-anchor='end'>53.2 [38.6, 92.1]</text>
+        <text x='1035' y='90' text-anchor='end'>-0.0 [-3.0, +3.1]</text>
+<text x='24' y='119'>WDL cross-entropy</text>
+        <g transform='translate(0 114)'><path d='M356.58 0H506.95' stroke='#98afc3' stroke-width='4'/><circle cx='397.73' cy='0' r='6' fill='#07586c'/></g>
+        <text x='765' y='119' text-anchor='end'>53.3 [38.6, 92.1]</text>
+        <text x='1035' y='119' text-anchor='end'>reference</text>
 <text x='24' y='148'>Clipped RMSE</text>
-        <g transform='translate(0 143)'><path d='M347.85 0H441.77' stroke='#98afc3' stroke-width='4'/><circle cx='348.78' cy='0' r='6' fill='#07586c'/></g>
-        <text x='765' y='148' text-anchor='end'>27.6 [27.4, 53.1]</text>
-        <text x='1035' y='148' text-anchor='end'>-17.3 [-28.3, +1.7]</text>
+        <g transform='translate(0 143)'><path d='M361.98 0H509.03' stroke='#98afc3' stroke-width='4'/><circle cx='400.28' cy='0' r='6' fill='#07586c'/></g>
+        <text x='765' y='148' text-anchor='end'>54.2 [40.6, 92.9]</text>
+        <text x='1035' y='148' text-anchor='end'>+0.9 [-3.2, +6.8]</text>
 <text x='24' y='177'>Huber loss</text>
-        <g transform='translate(0 172)'><path d='M367.15 0H471.85' stroke='#98afc3' stroke-width='4'/><circle cx='390.06' cy='0' r='6' fill='#07586c'/></g>
-        <text x='765' y='177' text-anchor='end'>38.9 [32.6, 61.3]</text>
-        <text x='1035' y='177' text-anchor='end'>-6.0 [-15.4, +1.4]</text>
+        <g transform='translate(0 172)'><path d='M380.09 0H521.52' stroke='#98afc3' stroke-width='4'/><circle cx='420.60' cy='0' r='6' fill='#07586c'/></g>
+        <text x='765' y='177' text-anchor='end'>61.4 [47.0, 97.3]</text>
+        <text x='1035' y='177' text-anchor='end'>+8.1 [-2.6, +19.1]</text>
 <text x='24' y='206'>Clipped MAE</text>
-        <g transform='translate(0 201)'><path d='M382.59 0H499.26' stroke='#98afc3' stroke-width='4'/><circle cx='411.92' cy='0' r='6' fill='#07586c'/></g>
-        <text x='765' y='206' text-anchor='end'>44.9 [36.9, 68.8]</text>
-        <text x='1035' y='206' text-anchor='end'>reference</text>
+        <g transform='translate(0 201)'><path d='M394.12 0H533.75' stroke='#98afc3' stroke-width='4'/><circle cx='432.24' cy='0' r='6' fill='#07586c'/></g>
+        <text x='765' y='206' text-anchor='end'>65.5 [52.0, 101.7]</text>
+        <text x='1035' y='206' text-anchor='end'>+12.3 [-0.5, +28.7]</text>
 <text x='24' y='235'>Sigmoid MAE</text>
-        <g transform='translate(0 230)'><path d='M399.81 0H543.38' stroke='#98afc3' stroke-width='4'/><circle cx='449.56' cy='0' r='6' fill='#07586c'/></g>
-        <text x='765' y='235' text-anchor='end'>55.2 [41.6, 80.9]</text>
-        <text x='1035' y='235' text-anchor='end'>+10.3 [-2.6, +19.8]</text>
-<text x='24' y='264'>Sign disagreement</text>
-        <g transform='translate(0 259)'><path d='M405.97 0H593.00' stroke='#98afc3' stroke-width='4'/><circle cx='465.70' cy='0' r='6' fill='#07586c'/></g>
-        <text x='765' y='264' text-anchor='end'>59.6 [43.3, 94.5]</text>
-        <text x='1035' y='264' text-anchor='end'>+14.7 [-2.9, +37.9]</text>
-<text x='24' y='293'>Pairwise ordering error</text>
-        <g transform='translate(0 288)'><path d='M409.94 0H584.39' stroke='#98afc3' stroke-width='4'/><circle cx='476.06' cy='0' r='6' fill='#07586c'/></g>
-        <text x='765' y='293' text-anchor='end'>62.5 [44.4, 92.2]</text>
-        <text x='1035' y='293' text-anchor='end'>+17.6 [-0.6, +32.5]</text>
+        <g transform='translate(0 230)'><path d='M410.47 0H561.29' stroke='#98afc3' stroke-width='4'/><circle cx='465.02' cy='0' r='6' fill='#07586c'/></g>
+        <text x='765' y='235' text-anchor='end'>77.2 [57.8, 111.5]</text>
+        <text x='1035' y='235' text-anchor='end'>+23.9 [+3.1, +44.7]</text>
+<text x='24' y='264'>Pairwise ordering error</text>
+        <g transform='translate(0 259)'><path d='M418.98 0H580.86' stroke='#98afc3' stroke-width='4'/><circle cx='472.99' cy='0' r='6' fill='#07586c'/></g>
+        <text x='765' y='264' text-anchor='end'>80.0 [60.8, 118.4]</text>
+        <text x='1035' y='264' text-anchor='end'>+26.8 [+6.9, +48.0]</text>
+<text x='24' y='293'>Sign disagreement</text>
+        <g transform='translate(0 288)'><path d='M419.99 0H593.00' stroke='#98afc3' stroke-width='4'/><circle cx='473.83' cy='0' r='6' fill='#07586c'/></g>
+        <text x='765' y='293' text-anchor='end'>80.3 [61.2, 122.7]</text>
+        <text x='1035' y='293' text-anchor='end'>+27.1 [+7.8, +53.8]</text>
 </g><text x='30' y='1710'>Lines show Theil–Sen fits. Brackets show 95% intervals from 10,000 paired bootstraps over openings.</text>
-    <text x='30' y='1735'>R² uses all conditions. Error measures mean absolute Elo error on unseen noise types. One draw is added per condition.</text>
+    <text x='30' y='1735'>R² uses all conditions. Error measures Elo RMSE on unseen noise types. One draw is added per condition.</text>
     <text x='30' y='1760'>The fixed blend adds RMSE in cp to 75 times WDL cross-entropy in nats. Lower values mean smaller errors.</text>
     </svg>

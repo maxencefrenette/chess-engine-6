@@ -25,10 +25,10 @@ mod trees;
 pub use training::TrainingConfig;
 
 pub use bitboard::EvalBoard;
-#[cfg(feature = "scoring")]
-pub use sample::Sample;
 #[cfg(feature = "training")]
 pub use sample::total_error;
+#[cfg(feature = "scoring")]
+pub use sample::{Sample, wdl_cross_entropy, win_rate_params};
 #[cfg(feature = "frames")]
 pub use sample::{boards, samples};
 
@@ -53,10 +53,10 @@ pub extern "C" fn chess_init() -> &'static EvalState {
 }
 
 #[cfg(feature = "training")]
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[derive(Clone, Copy, Debug, PartialEq)]
 pub struct TrainingLoss {
-    pub before: u64,
-    pub after: u64,
+    pub before: f64,
+    pub after: f64,
 }
 
 pub trait Evaluator: Send + Sync {

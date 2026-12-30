@@ -17,7 +17,7 @@ struct Baseline {
     trace_blake3: Option<String>,
     limit_cp: i32,
     validation_positions: usize,
-    mae_cp: f64,
+    wdl_nats: f64,
     eval_ns: f64,
     provenance: Option<Provenance>, // Older baselines only stored metrics.
 }
@@ -64,9 +64,9 @@ impl Baseline {
                 && self.train_positions == old.train_positions
                 && self.limit_cp == old.limit_cp
                 && self.validation_positions == old.validation_positions,
-            "baseline uses a different validation sample, latency trace or MAE limit"
+            "baseline uses a different validation sample, latency trace or WDL limit"
         );
-        Ok((self.mae_cp - old.mae_cp, self.eval_ns - old.eval_ns))
+        Ok((self.wdl_nats - old.wdl_nats, self.eval_ns - old.eval_ns))
     }
 }
 
@@ -89,12 +89,12 @@ fn latency(state: &EvalState, positions: &[(EvalBoard, bool)], fast: bool) -> f6
 }
 
 // The same reduction combines positions, scan batches and evaluator totals.
-// Sum integers before dividing so uneven batches have the correct weight.
+// Sum losses before dividing so uneven batches have the correct weight.
 fn aggregate(data: DataFrame, keys: &[&str]) -> PolarsResult<DataFrame> {
     data.lazy()
         .group_by(keys.iter().map(|key| col(*key)).collect::<Vec<_>>())
         .agg([col("count").sum(), col("error").sum()])
-        .with_column((col("error").cast(DataType::Float64) / col("count")).alias("mae"))
+        .with_column((col("error") / col("count")).alias("wdl"))
         .collect()
 }
 
@@ -118,7 +118,7 @@ fn score(
     config.for_each_batch(targets, |batch| {
         let validation = batch.column("validation")?.bool()?;
         let ids = batch.column("evaluator")?.u32()?;
-        let errors = UInt64Chunked::from_iter_values(
+        let errors = Float64Chunked::from_iter_values(
             "error".into(),
             ids.no_null_iter()
                 .zip(validation.no_null_iter())
@@ -131,9 +131,7 @@ fn score(
                         }
                         boards.push((sample.board, sample.white_to_move));
                     }
-                    sample
-                        .residual(models[i], config.mae.limit_cp)
-                        .unsigned_abs()
+                    sample.cross_entropy(models[i], config.wdl.limit_cp)
                 }),
         );
         let mut data = batch.select(["validation", "evaluator"])?;
@@ -160,9 +158,9 @@ fn report(summary: &DataFrame, validation: bool) -> Result<Option<(usize, f64)>>
             .position(|v| v == validation)
     {
         let n = summary.column("count")?.u64()?.get(i).unwrap() as usize;
-        let mae = summary.column("mae")?.f64()?.get(i).unwrap();
-        println!("{label} ({n} positions): {mae:.3} cp");
-        Ok(Some((n, mae)))
+        let wdl = summary.column("wdl")?.f64()?.get(i).unwrap();
+        println!("{label} ({n} positions): {wdl:.7} nats");
+        Ok(Some((n, wdl)))
     } else {
         println!("{label} (0 positions): n/a");
         Ok(None)
@@ -186,7 +184,7 @@ fn breakdown_table(totals: DataFrame, n: usize) -> Result<DataFrame> {
         .lazy()
         .with_columns([
             (col("count").cast(DataType::Float64) * lit(100.0) / lit(n as f64)).alias("share"),
-            (col("error").cast(DataType::Float64) / lit(n as f64)).alias("contribution"),
+            (col("error") / lit(n as f64)).alias("contribution"),
         ])
         .sort(
             ["error", "name"],
@@ -204,11 +202,11 @@ fn report_breakdown(
     let names = rows.column("name")?.str()?;
     let width = names.no_null_iter().map(str::len).max().unwrap_or(0).max(9);
     println!(
-        "\nValidation by evaluator (contribution to selected MAE, latency measured separately)"
+        "\nValidation by evaluator (contribution to selected WDL, latency measured separately)"
     );
     println!(
         "{:<width$} {:>9} {:>8} {:>10} {:>9} {:>15}",
-        "Evaluator", "Positions", "Share", "MAE (cp)", "ns/eval", "Contribution cp"
+        "Evaluator", "Positions", "Share", "WDL (nats)", "ns/eval", "Contribution"
     );
     for (i, name) in names.no_null_iter().enumerate() {
         let id = rows.column("evaluator")?.u32()?.get(i).unwrap() as usize;
@@ -218,18 +216,18 @@ fn report_breakdown(
             .collect();
         let count = group.len();
         let share = rows.column("share")?.f64()?.get(i).unwrap();
-        let mae = rows.column("mae")?.f64()?.get(i).unwrap();
+        let wdl = rows.column("wdl")?.f64()?.get(i).unwrap();
         let contribution = rows.column("contribution")?.f64()?.get(i).unwrap();
         let ns = latency(state, &group, fast);
         println!(
-            "{name:<width$} {count:>9} {share:>7.3}% {mae:>10.3} {ns:>9.1} {contribution:>15.5}"
+            "{name:<width$} {count:>9} {share:>7.3}% {wdl:>10.7} {ns:>9.1} {contribution:>15.9}"
         );
     }
     Ok(())
 }
 
 #[derive(Parser)]
-#[command(about = "Measure evaluation MAE and latency")]
+#[command(about = "Measure WDL cross-entropy and evaluation latency")]
 struct Args {
     /// Training positions to sample before evaluator selection.
     #[arg(long)]
@@ -353,18 +351,18 @@ fn main() -> Result<()> {
     }
     let mut config = Config::sample(train_positions, test_positions)?;
     config.dataset.validation_only = fast;
-    let limit = config.mae.limit_cp;
+    let limit = config.wdl.limit_cp;
     let (totals, timing) = score(&config, &targets, &state, trace, breakdown)?;
     let summary = if totals.height() == 0 {
         DataFrame::empty()
     } else {
         aggregate(totals.clone(), &["validation"])?
     };
-    println!("MAE (±{limit} cp)");
+    println!("WDL cross-entropy (±{limit} cp)");
     if !fast {
         report(&summary, false)?;
     }
-    let Some((validation_positions, mae_cp)) = report(&summary, true)? else {
+    let Some((validation_positions, wdl_nats)) = report(&summary, true)? else {
         ensure!(!save && !full, "no validation positions to compare");
         println!("Evaluation latency: n/a");
         return Ok(());
@@ -377,7 +375,7 @@ fn main() -> Result<()> {
         test_positions: config.dataset.test_positions,
         trace_blake3,
         validation_positions,
-        mae_cp,
+        wdl_nats,
         provenance,
         eval_ns: measure(&state, timed, trace, fast),
     };
@@ -407,7 +405,7 @@ fn report_baseline(current: Baseline, save: bool) -> Result<()> {
             );
             return Ok(());
         };
-        let (cp, ns) = match current.changes(&old) {
+        let (nats, ns) = match current.changes(&old) {
             Ok(delta) => delta,
             Err(reason) => {
                 println!("Skipping Elo estimate: {reason}");
@@ -423,8 +421,8 @@ fn report_baseline(current: Baseline, save: bool) -> Result<()> {
                 p.weights_blake3
             );
         }
-        println!("Change vs baseline: {cp:+.3} cp, {ns:+.1} ns/eval");
-        Calibration::load()?.report(cp, ns)?;
+        println!("Change vs baseline: {nats:+.7} nats, {ns:+.1} ns/eval");
+        Calibration::load()?.report(nats, ns)?;
     }
     Ok(())
 }
@@ -454,10 +452,10 @@ mod tests {
     }
 
     #[test]
-    fn contributions_sum_to_selected_mae() {
+    fn contributions_sum_to_selected_wdl() {
         let totals = df!(
             "validation" => [true, true, true, false], "evaluator" => [0u32, 1, 1, 0],
-            "count" => [1u64,1,2,100], "error"=>[40u64,10,50,200]
+            "count" => [1u64,1,2,100], "error"=>[40.,10.,50.,200.]
         )
         .unwrap();
         let summary = aggregate(totals.clone(), &["validation"]).unwrap();
@@ -473,7 +471,7 @@ mod tests {
                 .collect::<Vec<_>>()
         };
         assert_eq!(values("share"), [75., 25.]);
-        assert_eq!(values("mae"), [20., 40.]);
+        assert_eq!(values("wdl"), [20., 40.]);
         assert_eq!(values("contribution"), [15., 10.]);
     }
 
@@ -486,14 +484,14 @@ mod tests {
             trace_blake3: None,
             limit_cp: 300,
             validation_positions: 42,
-            mae_cp: 54.,
+            wdl_nats: 0.75,
             eval_ns: 800.,
             provenance: None,
         };
         let mut new: Baseline = toml::from_str(&toml::to_string(&old).unwrap()).unwrap();
-        new.mae_cp -= 1.;
+        new.wdl_nats -= 0.125;
         new.eval_ns += 100.;
-        assert_eq!(new.changes(&old).unwrap(), (-1., 100.));
+        assert_eq!(new.changes(&old).unwrap(), (-0.125, 100.));
         new.test_positions = 1;
         assert!(new.changes(&old).is_err());
         new.test_positions = 0;

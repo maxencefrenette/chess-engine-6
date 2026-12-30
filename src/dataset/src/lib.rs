@@ -10,18 +10,6 @@ pub use targets::{Targets, Task};
 #[cfg(feature = "polars")]
 pub use parquet::Config;
 
-// Stockfish 19 UCIEngine::to_cp and win_rate_params in vendor/Stockfish/src/uci.cpp.
-pub fn win_rate_params(b: &EvalBoard) -> (f64, f64) {
-    let material = b.pawns.count_ones()
-        + 3 * (b.knights | b.bishops).count_ones()
-        + 5 * b.rooks.count_ones()
-        + 9 * b.queens.count_ones();
-    let m = f64::from(material.clamp(17, 78)) / 58.0;
-    let a = ((-142.72052667 * m + 372.35176398) * m - 340.71073572) * m + 415.23490212;
-    let b = ((5.93832785 * m + 15.61267078) * m - 30.57816876) * m + 69.63866711;
-    (a, b)
-}
-
 /// Raw evaluator inputs, before Stockfish unit conversion and clipping.
 #[derive(Clone, Copy)]
 pub struct Position {
@@ -36,7 +24,7 @@ impl Position {
             self.board,
             self.white_to_move,
             self.score.into(),
-            win_rate_params(&self.board).0,
+            chess_eval::win_rate_params(&self.board).0,
         )
     }
 

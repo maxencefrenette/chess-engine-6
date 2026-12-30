@@ -10,7 +10,7 @@ Every tenth sequence goes to the test split. All other sequences go to training.
 The converter assigns the split before partitioning and discards the sequence
 ID. Training and benchmarking use `dataset.train_positions` (9 million) and
 `dataset.test_positions` (1 million). Override them with `--train-positions`
-and `--test-positions`. Both tasks report the test score as validation MAE.
+and `--test-positions`. Both tasks report the test score as validation WDL cross-entropy.
 
 Both tasks accept evaluator paths relative to `weights/` without the `.bin`
 extension, or whole folders (`openings`, `middlegame`, `endgame`). With no
@@ -45,10 +45,10 @@ Capture replaces the local `data/search.trace` with evaluation calls from ten
 single-threaded Stockfish searches. Reuse that file across experiments. Timed
 searches can produce different traces on each capture. Replay measures the Rust
 entry point in recorded order and preserves repeated calls. Evaluator selections
-filter the trace. `--trace-only` skips Parquet. `--trace` keeps the usual MAE
+filter the trace. `--trace-only` skips Parquet. `--trace` keeps the usual WDL cross-entropy
 and uses replay for overall latency. Breakdown rows still time validation positions.
 Use `--trace --save-baseline` to replace the single local baseline with a trace run.
-Comparisons require the same trace, sample sizes and MAE limit.
+Comparisons require the same trace, sample sizes and clipping limit.
 Refresh an outdated baseline with `mise run benchmark -- --save-baseline`.
 
 ## Storage and sampling

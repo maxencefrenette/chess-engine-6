@@ -36,14 +36,86 @@ impl Sample {
         }
     }
 
-    pub fn residual(&self, evaluator: &(impl Evaluator + ?Sized), limit: i32) -> i64 {
-        self.residual_from_score(evaluator.eval(&self.board, self.white_to_move), limit)
+    pub fn clipped_scores(&self, score: i32, limit: i32) -> (i32, i32) {
+        (
+            self.search_cp.clamp(-limit, limit),
+            to_cp(score, self.units_per_pawn).clamp(-limit, limit),
+        )
     }
 
-    pub fn residual_from_score(&self, score: i32, limit: i32) -> i64 {
-        let cp = to_cp(score, self.units_per_pawn);
-        i64::from(self.search_cp.clamp(-limit, limit)) - i64::from(cp.clamp(-limit, limit))
+    pub fn wdl_scale(&self) -> f64 {
+        self.units_per_pawn / win_rate_params(&self.board).1
     }
+
+    pub fn cross_entropy(&self, evaluator: &(impl Evaluator + ?Sized), limit: i32) -> f64 {
+        let (target, prediction) =
+            self.clipped_scores(evaluator.eval(&self.board, self.white_to_move), limit);
+        wdl_cross_entropy(target, prediction, self.wdl_scale())
+    }
+}
+
+// Stockfish 19 UCIEngine::to_cp and win_rate_params in vendor/Stockfish/src/uci.cpp.
+pub fn win_rate_params(b: &EvalBoard) -> (f64, f64) {
+    let material = b.pawns.count_ones()
+        + 3 * (b.knights | b.bishops).count_ones()
+        + 5 * b.rooks.count_ones()
+        + 9 * b.queens.count_ones();
+    let m = f64::from(material.clamp(17, 78)) / 58.0;
+    let a = ((-142.72052667 * m + 372.35176398) * m - 340.71073572) * m + 415.23490212;
+    let b = ((5.93832785 * m + 15.61267078) * m - 30.57816876) * m + 69.63866711;
+    (a, b)
+}
+
+// Stockfish's unrounded WDL probabilities. Scale is the logistic slope per pawn.
+fn wdl(cp: f64, scale: f64) -> [f64; 3] {
+    let win = |v: f64| 1. / (1. + (scale * (1. - v / 100.)).exp());
+    let (w, l) = (win(cp), win(-cp));
+    [w, (1. - w - l).max(0.), l]
+}
+
+pub fn wdl_cross_entropy(target: i32, prediction: i32, scale: f64) -> f64 {
+    -wdl(target.into(), scale)
+        .into_iter()
+        .zip(wdl(prediction.into(), scale))
+        .map(|(p, q)| p * q.max(1e-15).ln())
+        .sum::<f64>()
+}
+
+// Derivative of cross-entropy with respect to the predicted score in pawns.
+#[cfg(feature = "training")]
+pub(crate) fn gradient(target: f64, prediction: f64, scale: f64) -> f64 {
+    wdl_gradient(wdl(target, scale), prediction, scale)
+}
+
+#[cfg(feature = "training")]
+fn wdl_gradient([pw, _, pl]: [f64; 3], prediction: f64, scale: f64) -> f64 {
+    let [w, _, l] = wdl(prediction, scale);
+    scale * ((w - pw) * (1. - pl) - (l - pl) * (1. - pw))
+}
+
+// Pawn-only and rook-vs-minor positions share the material floor of 17.
+// Fit one engine score to the bin's mean distribution. The derivative is
+// monotone, so bisection finds the minimum without rescanning the samples.
+#[cfg(feature = "training")]
+pub(crate) fn fit_endgame_score(targets: &[i32], units_per_pawn: f64, scale: f64) -> i16 {
+    let cp = |units: i32| f64::from(units) * 100. / units_per_pawn;
+    let mut mean = [0.; 3];
+    for &target in targets {
+        for (sum, p) in mean.iter_mut().zip(wdl(cp(target), scale)) {
+            *sum += p;
+        }
+    }
+    mean.iter_mut().for_each(|x| *x /= targets.len() as f64);
+    let (mut lo, mut hi) = (i32::from(i16::MIN), i32::from(i16::MAX));
+    while lo < hi {
+        let mid = lo + (hi - lo) / 2;
+        if wdl_gradient(mean, cp(mid) + 50. / units_per_pawn, scale) < 0. {
+            lo = mid + 1;
+        } else {
+            hi = mid;
+        }
+    }
+    lo as i16
 }
 
 pub(super) fn to_cp(score: i32, units_per_pawn: f64) -> i32 {
@@ -99,12 +171,12 @@ pub fn total_error(
     evaluator: &(impl Evaluator + ?Sized),
     data: &DataFrame,
     limit: i32,
-) -> anyhow::Result<u64> {
+) -> anyhow::Result<f64> {
     if data.height() == 0 {
-        return Ok(0);
+        return Ok(0.);
     }
     Ok(samples(data)?
-        .map(|s| s.residual(evaluator, limit).unsigned_abs())
+        .map(|s| s.cross_entropy(evaluator, limit))
         .sum())
 }
 
@@ -130,9 +202,20 @@ mod tests {
     }
 
     #[test]
-    fn clips_both_scores_before_subtracting() {
+    fn clips_both_scores_before_wdl_conversion() {
         let sample = Sample::test("4k3/8/8/8/8/8/8/4K3 w - - 0 1", 600);
-        assert_eq!(sample.residual(&Fixed(2000), 300), 0);
-        assert_eq!(sample.residual(&Fixed(-2000), 200), 400);
+        assert_eq!(sample.clipped_scores(2000, 300), (300, 300));
+        assert_eq!(sample.clipped_scores(-2000, 200), (200, -200));
+        assert!(sample.cross_entropy(&Fixed(2000), 300) < sample.cross_entropy(&Fixed(-2000), 300));
+    }
+
+    #[cfg(feature = "training")]
+    #[test]
+    fn gradient_matches_numerical_derivative() {
+        for (target, pred) in [(100, -25), (-40, 80), (300, 300)] {
+            let loss = |cp| wdl_cross_entropy(target, cp, 4.);
+            let numerical = (loss(pred + 1) - loss(pred - 1)) * 50.;
+            assert!((gradient(target.into(), pred.into(), 4.) - numerical).abs() < 0.001);
+        }
     }
 }

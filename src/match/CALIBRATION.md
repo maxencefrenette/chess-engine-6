@@ -9,7 +9,7 @@ mise run benchmark
 ```
 
 The first command creates or replaces `results/benchmark/baseline.toml` locally.
-Git ignores this directory. The comparison uses validation MAE and the median
+Git ignores this directory. The comparison uses validation WDL cross-entropy and the median
 time per evaluation across five single-threaded passes through the in-memory
 validation positions. Timing includes routing and excludes Parquet reads.
 Repeat close comparisons on an idle machine to check timing variation.
@@ -18,16 +18,19 @@ Full runs automatically compare against the saved baseline when it exists.
 Pass evaluator names to narrow the selection and skip the comparison. Elo estimates require the full selection because
 the slopes were fitted across all evaluators.
 
-Run `mise run match-estimate` to see the current Elo slopes for MAE and latency.
+Run `mise run match-estimate` to see the current Elo slopes for WDL cross-entropy and latency.
 To estimate a change in Elo, pass both differences from the same baseline, new minus old.
-For a 1 cp improvement in clipped validation MAE and a 100 ns slower evaluation, run
+For a 0.01 nat improvement in clipped validation WDL cross-entropy and a 100 ns slower evaluation, run
 
 ```sh
-mise run match-estimate -- -1 100
+mise run match-estimate -- -0.01 100
 ```
 
-The two slopes in `config/eval.toml` are fitted separately. Noise games
-give Elo per cp of validation MAE. Delay games give Elo per additional
+The two slopes in `config/eval.toml` are fitted separately. The robust fit in
+`mise run match-charts` gives −358.012052 Elo per nat of validation WDL
+cross-entropy. Both training and benchmarking use the same clipped scores
+and Stockfish 19 probabilities. The target distribution has its own entropy,
+so even matching the search score exactly can give a positive loss. Delay games give Elo per additional
 nanosecond per evaluation. The command reports each contribution and their
 sum. Positive Elo favors the change. Treat close calls as
 inconclusive. Real evaluation errors can behave differently from synthetic
@@ -66,14 +69,16 @@ more slices by including all their directories in the same command. Use the
 same binaries, time control, opponent setting and opening set for every level.
 
 Noise is a uniform offset in the requested ±range, fixed per position and
-side to move. The noise command measures the actual MAE change on the Parquet
+side to move. The noise command measures the actual WDL cross-entropy change on the Parquet
 validation split. The latency command times the busy wait including clock
 overhead. Both save measurements and PGNs under `results/match/`.
 
 The fit converts each level's mean score to Elo and subtracts the control's
 Elo. It fits each slope through zero, estimating standard errors by leaving
-out one opening at a time across all levels and both colors. Copy the two
-slopes into `config/eval.toml` after reviewing the results.
+out one opening at a time across all levels and both colors. Use the delay slope for
+`calibration.elo_per_eval_ns`. The uniform noise slope is a diagnostic.
+Use the multi-condition Theil–Sen slope from `mise run match-charts` for
+`calibration.elo_per_wdl_nat`.
 
 ## Which test metric predicts Elo?
 
@@ -119,10 +124,10 @@ noise across transpositions and couples the low and high levels.
 ### Reading the charts
 
 Both search and predicted scores are converted to centipawns and clipped
-to ±`mae.limit_cp` before computing any metric. Alongside MAE and RMSE we use
+to ±`wdl.limit_cp` before computing any metric. Alongside clipped MAE and RMSE we use
 
 - Huber loss divided by its 50 cp threshold, quadratic below 50 cp and linear above.
-- Mean absolute difference after applying the logistic function to cp / 100.
+- Sigmoid MAE after applying the logistic function to cp / 100.
 - Cross-entropy in nats between Stockfish 19's WDL distributions for the search
   and predicted scores, using its material-dependent model.
 - Fraction of predictions with the wrong sign, treating zero as a separate sign.
@@ -141,7 +146,7 @@ comparison is exploratory.
 
 **Held-out error** asks how well the model predicts an unseen kind of error.
 Fit on the control and six noise types, then predict both levels of the seventh.
-Repeat for each type and average the 14 absolute Elo errors. The baseline
+Repeat for each type and compute RMSE over the 14 Elo predictions. The baseline
 predicts the median Elo of the remaining conditions in each fold.
 
 **Fixed blend** adds clipped RMSE in cp to 75 times WDL cross-entropy in
@@ -149,11 +154,9 @@ nats. Lower is better. The coefficient approximates the ratio of the individual
 Elo slopes from the earlier 3190 pilot (641 / 8.48).
 We fixed the relative weight before completing the unrestricted matches.
 
-`match-metrics` reports the predictor with the lowest held-out error.
-On a matching test sample, if the predictor beats the median baseline,
-the command applies its slope to the metric change from the study control.
-This experimental Elo estimate ignores latency and leaves the benchmark
-calibration and training loss unchanged.
+`match-metrics` applies the configured WDL slope to the change from the
+study control when the test samples match. The benchmark also measures
+latency and compares against your saved local baseline.
 
 **95% intervals** use 10,000 bootstrap draws with seed 42. We sample opening
 pairs with replacement, keeping both colors together and applying the exact
@@ -169,7 +172,7 @@ To rebuild the data file from saved games, run `mise run match-charts --`
 followed by all 15 match directories. If some conditions played more games,
 set `PAIRS` to the common prefix length to compare the same opening pairs.
 The `extra` scores beyond this prefix are excluded from model fitting and
-bootstrapping. The command reports absolute Elo error on those additional
+bootstrapping. The command reports Elo RMSE on those additional
 openings separately for the conditions that played them.
 
 Import verifies the PGNs, paired openings, engine hashes from the manifests

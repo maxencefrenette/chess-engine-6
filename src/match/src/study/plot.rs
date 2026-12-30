@@ -37,13 +37,13 @@ fn extra_error(study: &Study, points: &[(f64, f64)], model: &Line) {
         .filter(|(t, _)| !t.extra.is_empty())
         .map(|(trial, &(x, _))| {
             let observed = super::rating(trial.extra.iter().sum(), trial.extra.len());
-            (observed - model.predict(x)).abs()
+            (observed - model.predict(x)).powi(2)
         })
         .collect();
     if !extra.is_empty() {
         println!(
-            "Extra opening MAE {:.1} Elo ({} conditions)",
-            extra.iter().sum::<f64>() / extra.len() as f64,
+            "Extra opening RMSE {:.1} Elo ({} conditions)",
+            (extra.iter().sum::<f64>() / extra.len() as f64).sqrt(),
             extra.len()
         );
     }
@@ -73,7 +73,7 @@ fn panel(svg: &mut String, study: &Study, i: usize, y: &Axis, stats: &Stats, dra
         line.slope, line.intercept
     );
     println!(
-        "{title}: R² {r2:.3} [{rl:.3}, {rh:.3}], held-out MAE {error:.1} [{el:.1}, {eh:.1}] Elo"
+        "{title}: R² {r2:.3} [{rl:.3}, {rh:.3}], held-out RMSE {error:.1} [{el:.1}, {eh:.1}] Elo"
     );
     extra_error(study, &points, &line);
     writeln!(svg,"<text x='24' y='32' class='title'>{title} ({unit})</text>
@@ -115,13 +115,13 @@ fn summary(svg: &mut String, stats: &Stats, draws: &Bootstrap) {
     let max = intervals.iter().map(|(_, hi)| *hi).fold(1., f64::max);
     let baseline = stats.baseline;
     let (lo, hi) = draws.interval(|s| s.baseline);
-    println!("Median-only held-out MAE {baseline:.1} [{lo:.1}, {hi:.1}] Elo");
+    println!("Median-only held-out RMSE {baseline:.1} [{lo:.1}, {hi:.1}] Elo");
     writeln!(svg,"<g transform='translate(30 1370)'><rect width='1060' height='315' rx='14' fill='white'/>
     <text x='24' y='35' class='title'>Held-out prediction error</text>
     <text x='1035' y='35' text-anchor='end'>Median baseline {baseline:.1} [{lo:.1}, {hi:.1}] Elo</text>
     <text x='24' y='65' class='stats'>Lower is better</text>
     <text x='765' y='65' class='stats' text-anchor='end'>Error (Elo)</text>
-    <text x='1035' y='65' class='stats' text-anchor='end'>Difference from MAE (Elo)</text>").unwrap();
+    <text x='1035' y='65' class='stats' text-anchor='end'>Difference from WDL (Elo)</text>").unwrap();
     for (j, i) in order.into_iter().enumerate() {
         let y = 90 + 29 * j;
         let name = metric(i).0;
@@ -130,14 +130,14 @@ fn summary(svg: &mut String, stats: &Stats, draws: &Bootstrap) {
         let (low, high) = intervals[i];
         let px = |v| 248. + 345. * v / max;
         let (a, b, c) = (px(low), px(high), px(error));
-        let delta = error - stats.error[0];
-        let (dl, dh) = draws.interval(|s| s.error[i] - s.error[0]);
-        let comparison = if i == 0 {
+        let delta = error - stats.error[super::WDL];
+        let (dl, dh) = draws.interval(|s| s.error[i] - s.error[super::WDL]);
+        let comparison = if i == super::WDL {
             "reference".into()
         } else {
             format!("{delta:+.1} [{dl:+.1}, {dh:+.1}]")
         };
-        println!("{name} minus clipped MAE: {comparison}");
+        println!("{name} minus WDL: {comparison}");
         writeln!(svg,"<text x='24' y='{y}'>{name}</text>
         <g transform='translate(0 {})'><path d='M{a:.2} 0H{b:.2}' stroke='{color}' stroke-width='4'/><circle cx='{c:.2}' cy='0' r='6' fill='#07586c'/></g>
         <text x='765' y='{y}' text-anchor='end'>{error:.1} [{low:.1}, {high:.1}]</text>
@@ -194,7 +194,7 @@ pub(super) fn render(study: &Study, clock: &str) -> String {
     }
     summary(&mut svg, &stats, &draws);
     svg.push_str("<text x='30' y='1710'>Lines show Theil–Sen fits. Brackets show 95% intervals from 10,000 paired bootstraps over openings.</text>
-    <text x='30' y='1735'>R² uses all conditions. Error measures mean absolute Elo error on unseen noise types. One draw is added per condition.</text>
+    <text x='30' y='1735'>R² uses all conditions. Error measures Elo RMSE on unseen noise types. One draw is added per condition.</text>
     <text x='30' y='1760'>The fixed blend adds RMSE in cp to 75 times WDL cross-entropy in nats. Lower values mean smaller errors.</text>
     </svg>\n");
     svg

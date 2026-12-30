@@ -15,7 +15,7 @@ impl Activity {
         config: &crate::training::ActivityConfig,
     ) -> Result<TrainingLoss> {
         let (data, before) = frame::prepare(self, samples, limit)?;
-        if before == 0 {
+        if data.height() == 0 {
             return Ok(TrainingLoss {
                 before,
                 after: before,
@@ -143,19 +143,16 @@ impl Network {
             out += *x * w;
         }
         let prediction = (out + row.base) * row.scale;
-        // Smooth absolute error near zero. A correctly saturated prediction
-        // needs no correction. Keep a small gradient for wrong saturations.
-        if row.target.abs() == limit && prediction * row.target >= limit * limit {
+        // Let wrong saturations recover through the clip boundary.
+        let delta = crate::sample::gradient(
+            row.target.into(),
+            prediction.clamp(-limit, limit).into(),
+            row.wdl_scale,
+        ) as f32
+            * (row.scale / 100.);
+        if delta == 0. {
             return;
         }
-        let error = prediction - row.target;
-        let slope = if prediction.abs() > limit * 1.2 {
-            0.22
-        } else {
-            1.0
-        };
-        let delta = slope * (row.scale / 100.) * error / (error * error + 100.).sqrt();
-
         let g = &mut grad.dense;
         g.offset += delta;
         for (j, value) in hidden.iter_mut().enumerate() {
@@ -291,7 +288,7 @@ mod tests {
     }
 
     #[test]
-    fn cold_start_fits_a_search_target_and_warm_start_preserves_zero_loss() {
+    fn cold_start_fits_a_search_target_and_warm_start_preserves_matching_scores() {
         let mut model = Activity::new(Profile::Attack);
         let fen = "rnbqkbnr/pppppppp/8/8/4P3/8/PPPP1PPP/RNBQKBNR b";
         let samples = crate::sample::test_frame(fen, &[50]);
@@ -309,13 +306,7 @@ mod tests {
         let loss = model
             .train(&samples, 300, &crate::TrainingConfig::test())
             .unwrap();
-        assert_eq!(
-            loss,
-            TrainingLoss {
-                before: 0,
-                after: 0
-            }
-        );
+        assert_eq!(loss.before, loss.after);
         assert_eq!(before, model.encode());
     }
 
@@ -332,9 +323,10 @@ mod tests {
             base: 0.,
             scale: 100.,
             target: 0.,
+            wdl_scale: 4.,
         };
         net.accumulate(&row, 300., &mut grad);
-        let expected = 200.0 / 10100.0f32.sqrt();
+        let expected = 2. * crate::sample::gradient(0., 100., 4.) as f32;
         assert!((grad.table[0][0] - expected).abs() < 1e-6);
         assert!((grad.table[1][WIDTH / 2] - expected * 0.5).abs() < 1e-6);
         assert_eq!(grad.table[2], [0.; WIDTH]);

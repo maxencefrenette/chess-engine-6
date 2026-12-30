@@ -7,7 +7,7 @@ pub(super) fn prepare(
     model: &Activity,
     samples: &polars_core::prelude::DataFrame,
     limit: i32,
-) -> Result<(DataFrame, u64)> {
+) -> Result<(DataFrame, f64)> {
     let samples = crate::sample::samples(samples)?;
     let n = samples.len();
     let mut target = Vec::with_capacity(n);
@@ -20,11 +20,15 @@ pub(super) fn prepare(
     );
     let mut mid = Vec::with_capacity(n);
     let mut base = Vec::with_capacity(n);
-    let mut before = 0;
+    let mut before = 0.;
+    let mut wdl_scale = Vec::with_capacity(n);
     for s in samples {
         let x = Features::extract(&s.board, s.white_to_move, model.profile);
-        before += s.residual_from_score(model.score(&x), limit).unsigned_abs();
-        target.push(s.search_cp.clamp(-limit, limit) as f32);
+        let (t, p) = s.clipped_scores(model.score(&x), limit);
+        let slope = s.wdl_scale();
+        before += crate::wdl_cross_entropy(t, p, slope);
+        wdl_scale.push(slope);
+        target.push(t as f32);
         scale.push(UNITS * 100.0 / s.units_per_pawn as f32);
         mid.push(x.sides[0].as_slice().len() as u32);
         base.push(x.material as f32 + x.capture as f32 * CAPTURE);
@@ -34,6 +38,7 @@ pub(super) fn prepare(
         "split" => mid,
         "base" => base,
         "target" => target,
+        "wdl_scale"=>wdl_scale,
         "scale" => scale,
     )?;
     frame.with_column(ids.finish().into_column())?;
@@ -45,6 +50,7 @@ pub(super) struct Row<'a> {
     pub base: f32,
     pub scale: f32,
     pub target: f32,
+    pub wdl_scale: f64,
 }
 
 pub(super) fn optimize(
@@ -63,6 +69,7 @@ pub(super) fn optimize(
     let base = data.column("base")?.f32()?.cont_slice()?;
     let scale = data.column("scale")?.f32()?.cont_slice()?;
     let target = data.column("target")?.f32()?.cont_slice()?;
+    let wdl_scale = data.column("wdl_scale")?.f64()?.cont_slice()?;
     let mut order: Vec<_> = (0..data.height()).collect();
     let batch_size =
         (order.len() / config.batches_per_epoch).clamp(config.min_batch, config.max_batch);
@@ -85,6 +92,7 @@ pub(super) fn optimize(
                     base: base[i],
                     scale: scale[i],
                     target: target[i],
+                    wdl_scale: wdl_scale[i],
                 };
                 net.accumulate(&row, limit as f32, &mut gradient);
             }

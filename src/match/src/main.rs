@@ -159,18 +159,23 @@ fn openings(pairs: usize, offset: usize) -> Result<Vec<String>> {
 fn estimate(changes: &[String]) -> Result<()> {
     let calibration = chess_calibration::Calibration::load()?;
     if changes.is_empty() {
-        println!("Validation MAE: {:+.2} Elo/cp", calibration.elo_per_mae_cp);
+        println!(
+            "Validation WDL cross-entropy: {:+.2} Elo/nat",
+            calibration.elo_per_wdl_nat
+        );
         println!(
             "Evaluation latency: {:+.2} Elo per 100 ns/eval",
             100. * calibration.elo_per_eval_ns
         );
         return Ok(());
     }
-    let [mae, ns] = changes else {
-        anyhow::bail!("expected changes in validation MAE (cp) and latency (ns/eval)");
+    let [wdl, ns] = changes else {
+        anyhow::bail!(
+            "expected changes in validation WDL cross-entropy (nats) and latency (ns/eval)"
+        );
     };
     calibration.report(
-        mae.parse().context("invalid MAE change")?,
+        wdl.parse().context("invalid WDL cross-entropy change")?,
         ns.parse().context("invalid latency change")?,
     )
 }
@@ -196,7 +201,7 @@ fn main() -> Result<()> {
         }
         [] => vec![None],
         _ => anyhow::bail!(
-            "usage: chess-match [history | metrics | study | charts [match directories ...] | noise [units ...] | latency [ns ...] | fit <match directories ...> | estimate [delta_mae_cp delta_ns]]"
+            "usage: chess-match [history | metrics | study | charts [match directories ...] | noise [units ...] | latency [ns ...] | fit <match directories ...> | estimate [delta_wdl_nats delta_ns]]"
         ),
     };
     play(experiments, args.first().map_or("match", String::as_str))

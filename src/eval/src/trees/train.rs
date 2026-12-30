@@ -70,7 +70,11 @@ fn split<const N: usize>(
 }
 
 impl<const N: usize, const TREES: usize> Ensemble<N, TREES> {
-    pub(crate) fn fit(rows: Vec<([i8; N], i32)>, config: &PawnConfig) -> Self {
+    pub(crate) fn fit(
+        rows: Vec<([i8; N], i32)>,
+        config: &PawnConfig,
+        calibrate: impl Fn(&[i32]) -> i16,
+    ) -> Self {
         let mut candidate = Self::default();
         let mut scores = vec![0; rows.len()];
         let mut indices = vec![0; rows.len()];
@@ -98,17 +102,15 @@ impl<const N: usize, const TREES: usize> Ensemble<N, TREES> {
                 *score += i32::from(tree.values[i]);
             }
         }
-        // Map each magnitude to the median target for clipped absolute error.
         // Sparse bins inherit the last estimate to keep the curve monotone.
         let mut bins = vec![Vec::new(); BINS];
         for ((_, y), score) in rows.into_iter().zip(scores) {
             bins[score_bin(score)].push(y * score.signum());
         }
         let mut last = 0;
-        for (v, bin) in candidate.curve.iter_mut().zip(bins.iter_mut()) {
-            let mid = bin.len() / 2;
+        for (v, bin) in candidate.curve.iter_mut().zip(&bins) {
             if bin.len() >= config.min_bin_samples {
-                last = last.max(*bin.select_nth_unstable(mid).1 as i16);
+                last = last.max(calibrate(bin));
             }
             *v = last;
         }
@@ -129,7 +131,9 @@ mod tests {
                 ([0, x], if x == 0 { -200 } else { 200 })
             })
             .collect();
-        let model = Model::fit(rows, &crate::TrainingConfig::test().pawns);
+        let model = Model::fit(rows, &crate::TrainingConfig::test().pawns, |bin| {
+            crate::sample::fit_endgame_score(bin, 300., 4.)
+        });
         let restored = Model::decode(b"TEST", &model.encode(b"TEST")).unwrap();
         assert_eq!(restored.score(&[0, 0]), -200);
         assert_eq!(restored.score(&[0, 1]), 200);
