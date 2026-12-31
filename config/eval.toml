@@ -35,6 +35,6 @@ elo_per_eval_ns = -0.04991285
 # Preferences for hill-climbing, not measured playing strength.
 [penalties]
 elo_per_weighted_mib = 1.0
-elo_per_training_minute = 2.0
+elo_per_training_minute = 0.1
 elo_per_million_positions = 0.0
 elo_per_uncompressed_gib = 0.5
