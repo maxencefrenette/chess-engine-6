@@ -73,7 +73,7 @@ pub(super) fn recorded_clock(conditions: &str) -> Result<String> {
     crate::canonical_clock(clock)
 }
 
-// Verify the raw games before either study uses them. Keep book order so
+// Verify the raw games before either experiment uses them. Keep book order so
 // offset + row identifies the same opening across different match slices.
 pub(super) fn read(dirs: &[String]) -> Result<(String, Vec<Batch>)> {
     let mut batches = Vec::new();
@@ -148,7 +148,9 @@ impl Latency {
                 Experiment::Latency(_) => {
                     run.measurement.extra_ns.context("missing measured delay")?
                 }
-                Experiment::Noise(..) => anyhow::bail!("use charts for the noise study"),
+                Experiment::ValidationMetric(..) => {
+                    anyhow::bail!("use charts for the validation metric experiment")
+                }
             };
             runs.push(Arm {
                 offset: run.offset,

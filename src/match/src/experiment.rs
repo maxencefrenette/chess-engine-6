@@ -30,7 +30,7 @@ pub struct TestSample {
 #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
 pub enum Experiment {
     Control,
-    Noise(&'static str, u32),
+    ValidationMetric(&'static str, u32),
     Latency(u32),
 }
 
@@ -47,7 +47,7 @@ pub const SWEEP: [(&str, [u32; 2]); 7] = [
 impl Experiment {
     pub fn kind(self) -> &'static str {
         match self {
-            Self::Noise(kind, _) => kind,
+            Self::ValidationMetric(kind, _) => kind,
             _ => "uniform",
         }
     }
@@ -70,15 +70,15 @@ impl Experiment {
         ensure!(delay_ns <= 100_000, "delay exceeds 100000 ns");
         Ok(match (noise, delay_ns) {
             (0, 0) => Self::Control,
-            (n, 0) => Self::Noise(kind, n),
+            (n, 0) => Self::ValidationMetric(kind, n),
             (0, n) => Self::Latency(n),
             _ => anyhow::bail!("vary only one input per match"),
         })
     }
 
     pub fn levels(command: &str, args: &[String]) -> Result<Vec<Self>> {
-        if command == "study" {
-            ensure!(args.is_empty(), "study uses fixed levels");
+        if command == "validation-metric" {
+            ensure!(args.is_empty(), "validation-metric uses fixed levels");
             let mut runs = vec![Self::Control];
             for (kind, levels) in SWEEP {
                 for level in levels {
@@ -87,7 +87,10 @@ impl Experiment {
             }
             return Ok(runs);
         }
-        ensure!(command == "latency", "expected latency or study");
+        ensure!(
+            command == "latency",
+            "expected latency or validation-metric"
+        );
         let levels = if args.is_empty() {
             vec![0, 800, 2000]
         } else {
@@ -104,7 +107,7 @@ impl Experiment {
     pub fn values(self) -> (u32, u32) {
         match self {
             Self::Control => (0, 0),
-            Self::Noise(_, n) => (n, 0),
+            Self::ValidationMetric(_, n) => (n, 0),
             Self::Latency(n) => (0, n),
         }
     }
@@ -115,7 +118,7 @@ mod tests {
     use super::Experiment::{self, *};
 
     #[test]
-    fn study_measurements_round_trip() {
+    fn validation_metric_measurements_round_trip() {
         let mut run = super::Run {
             kind: "rare".into(),
             noise: 500,

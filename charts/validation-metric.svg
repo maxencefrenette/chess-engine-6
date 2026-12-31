@@ -1,5 +1,5 @@
 <svg xmlns='http://www.w3.org/2000/svg' width='1120' height='1780' viewBox='0 0 1120 1780'>
-    <title>How well do test metrics predict Elo?</title>
+    <title>How well do validation metrics predict Elo?</title>
     <style>
     text {font-family:DejaVu Sans,sans-serif;font-size:14px;fill:#465970}
     .title {font-weight:bold;font-size:19px;fill:#12243b}
@@ -7,7 +7,7 @@
     .grid {stroke:#e2e8ef;stroke-width:1}
     </style>
     <rect width='1120' height='1780' fill='#f2f5f8'/>
-    <text x='30' y='45' class='title' style='font-size:30px'>How well do test metrics predict Elo?</text>
+    <text x='30' y='45' class='title' style='font-size:30px'>How well do validation metrics predict Elo?</text>
     <text x='30' y='78' style='font-size:17px'>1000000 test positions   ·   1350 games   ·   45 opening pairs per condition   ·   3+0.03</text>
     <text x='30' y='107'>Vertical axis: Elo relative to Stockfish 19 (unrestricted). Horizontal axis: error on the same test sample, clipped at ±300 cp.</text><g transform='translate(30 130)'><rect width='520' height='294' rx='14' fill='white'/>
 <text x='24' y='32' class='title'>Clipped MAE (cp)</text>

@@ -1,6 +1,6 @@
 //! Small multiples with a shared Elo axis. No plotting runtime needed to refresh them.
 use super::{
-    Line, MODELS, Study,
+    Line, MODELS, ValidationMetricExperiment,
     bootstrap::{Bootstrap, Stats},
     metric,
 };
@@ -29,8 +29,8 @@ impl Axis {
     }
 }
 
-fn extra_error(study: &Study, points: &[(f64, f64)], model: &Line) {
-    let extra: Vec<_> = study
+fn extra_error(experiment: &ValidationMetricExperiment, points: &[(f64, f64)], model: &Line) {
+    let extra: Vec<_> = experiment
         .trials
         .iter()
         .zip(points)
@@ -49,8 +49,15 @@ fn extra_error(study: &Study, points: &[(f64, f64)], model: &Line) {
     }
 }
 
-fn panel(svg: &mut String, study: &Study, i: usize, y: &Axis, stats: &Stats, draws: &Bootstrap) {
-    let points: Vec<_> = study
+fn panel(
+    svg: &mut String,
+    experiment: &ValidationMetricExperiment,
+    i: usize,
+    y: &Axis,
+    stats: &Stats,
+    draws: &Bootstrap,
+) {
+    let points: Vec<_> = experiment
         .trials
         .iter()
         .map(|t| (t.metric(i) * super::scale(i), t.rating()))
@@ -75,7 +82,7 @@ fn panel(svg: &mut String, study: &Study, i: usize, y: &Axis, stats: &Stats, dra
     println!(
         "{title}: R² {r2:.3} [{rl:.3}, {rh:.3}], held-out RMSE {error:.1} [{el:.1}, {eh:.1}] Elo"
     );
-    extra_error(study, &points, &line);
+    extra_error(experiment, &points, &line);
     writeln!(svg,"<text x='24' y='32' class='title'>{title} ({unit})</text>
     <text x='24' y='55' class='stats'>R² {r2:.3} [{rl:.2}, {rh:.2}]</text>
     <text x='494' y='55' text-anchor='end' class='stats'>Error {error:.1} [{el:.1}, {eh:.1}] Elo</text>").unwrap();
@@ -160,10 +167,10 @@ fn summary(svg: &mut String, stats: &Stats, draws: &Bootstrap) {
     svg.push_str("</g>");
 }
 
-pub(super) fn render(study: &Study, clock: &str) -> String {
-    let games = study.setup.pairs * 2 * study.trials.len();
+pub(super) fn render(experiment: &ValidationMetricExperiment, clock: &str) -> String {
+    let games = experiment.setup.pairs * 2 * experiment.trials.len();
     let mut svg=format!("<svg xmlns='http://www.w3.org/2000/svg' width='1120' height='1780' viewBox='0 0 1120 1780'>
-    <title>How well do test metrics predict Elo?</title>
+    <title>How well do validation metrics predict Elo?</title>
     <style>
     text {{font-family:DejaVu Sans,sans-serif;font-size:14px;fill:#465970}}
     .title {{font-weight:bold;font-size:19px;fill:#12243b}}
@@ -171,16 +178,20 @@ pub(super) fn render(study: &Study, clock: &str) -> String {
     .grid {{stroke:#e2e8ef;stroke-width:1}}
     </style>
     <rect width='1120' height='1780' fill='#f2f5f8'/>
-    <text x='30' y='45' class='title' style='font-size:30px'>How well do test metrics predict Elo?</text>
+    <text x='30' y='45' class='title' style='font-size:30px'>How well do validation metrics predict Elo?</text>
     <text x='30' y='78' style='font-size:17px'>{} test positions   ·   {games} games   ·   {} opening pairs per condition   ·   {}</text>
     <text x='30' y='107'>Vertical axis: Elo relative to Stockfish 19 (unrestricted). Horizontal axis: error on the same test sample, clipped at ±{} cp.</text>",
-    study.setup.sample.test_positions,study.setup.pairs,clock,study.setup.sample.limit_cp);
-    let mut y = Axis::range(study.trials.iter().map(|t| t.rating()));
+    experiment.setup.sample.test_positions,experiment.setup.pairs,clock,experiment.setup.sample.limit_cp);
+    let mut y = Axis::range(experiment.trials.iter().map(|t| t.rating()));
     y.low = (y.low / 100.).floor() * 100.;
     y.high = (y.high / 100.).ceil() * 100.;
-    let ratings = study.trials.iter().map(|t| t.rating()).collect::<Vec<_>>();
-    let stats = Stats::compute(&study.trials, &ratings);
-    let draws = Bootstrap::new(&study.trials);
+    let ratings = experiment
+        .trials
+        .iter()
+        .map(|t| t.rating())
+        .collect::<Vec<_>>();
+    let stats = Stats::compute(&experiment.trials, &ratings);
+    let draws = Bootstrap::new(&experiment.trials);
     for i in 0..MODELS {
         writeln!(
             svg,
@@ -189,7 +200,7 @@ pub(super) fn render(study: &Study, clock: &str) -> String {
             130 + 310 * (i / 2)
         )
         .unwrap();
-        panel(&mut svg, study, i, &y, &stats, &draws);
+        panel(&mut svg, experiment, i, &y, &stats, &draws);
         svg.push_str("</g>\n");
     }
     summary(&mut svg, &stats, &draws);

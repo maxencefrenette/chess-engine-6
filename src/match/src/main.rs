@@ -16,7 +16,7 @@ mod fit;
 mod measure;
 mod resources;
 mod results;
-mod study;
+mod validation_metric;
 
 const OPPONENT: &str = "SF19";
 const RESULTS: &str = "results/match";
@@ -30,7 +30,7 @@ struct Evals {
 #[derive(serde::Deserialize)]
 struct Experiments {
     latency: Clock,
-    noise: NoiseExperiment,
+    validation_metric: ValidationMetricConfig,
 }
 
 #[derive(serde::Deserialize)]
@@ -41,16 +41,16 @@ struct Clock {
 
 #[derive(serde::Deserialize)]
 #[serde(deny_unknown_fields)]
-struct NoiseExperiment {
+struct ValidationMetricConfig {
     time_control: String,
     opening_pairs: usize,
 }
 
 impl Evals {
     fn for_command(&self, command: &str) -> (&str, usize) {
-        let noise = &self.experiments.noise;
+        let metric = &self.experiments.validation_metric;
         match command {
-            "study" => (&noise.time_control, noise.opening_pairs),
+            "validation-metric" => (&metric.time_control, metric.opening_pairs),
             "latency" => (&self.experiments.latency.time_control, 100),
             _ => (&self.stockfish.time_control, 100),
         }
@@ -85,7 +85,7 @@ fn each_command_uses_its_configured_clock_even_for_control_games() {
     let config = r#"
         [stockfish]
         time_control = "1+0.01"
-        [experiments.noise]
+        [experiments.validation_metric]
         time_control = "2+0.02"
         opening_pairs = 45
         [experiments.latency]
@@ -94,7 +94,7 @@ fn each_command_uses_its_configured_clock_even_for_control_games() {
     let config: Evals = toml::from_str(config).unwrap();
     for (command, clock, pairs) in [
         ("match", "1+0.01", 100),
-        ("study", "2+0.02", 45),
+        ("validation-metric", "2+0.02", 45),
         ("latency", "3+0.03", 100),
     ] {
         assert_eq!(config.for_command(command), (clock, pairs));
@@ -164,9 +164,9 @@ fn main() -> Result<()> {
         [name] if name == "metrics" => return measure::report(),
         [name] if name == "history" => return results::history(),
         [name, changes @ ..] if name == "estimate" => return estimate(changes),
-        [name, dirs @ ..] if name == "charts" => return study::report(dirs),
+        [name, dirs @ ..] if name == "charts" => return validation_metric::report(dirs),
         [name, dirs @ ..] if name == "fit" => return fit::report(dirs, true),
-        [name, values @ ..] if matches!(name.as_str(), "latency" | "study") => {
+        [name, values @ ..] if matches!(name.as_str(), "latency" | "validation-metric") => {
             ensure!(
                 cfg!(feature = "calibration"),
                 "run mise run match-{name} or enable the calibration feature"
@@ -178,7 +178,7 @@ fn main() -> Result<()> {
         }
         [] => vec![None],
         _ => anyhow::bail!(
-            "usage: chess-match [history | metrics | study | charts [match directories ...] | latency [ns ...] | fit [latency directories ...] | estimate [delta_wdl_nats delta_ns]]"
+            "usage: chess-match [history | metrics | validation-metric | charts [match directories ...] | latency [ns ...] | fit [latency directories ...] | estimate [delta_wdl_nats delta_ns]]"
         ),
     };
     play(experiments, args.first().map_or("match", String::as_str))
@@ -205,8 +205,8 @@ fn settings(command: &str) -> Result<(String, usize, usize)> {
         .context("invalid PAIRS")?;
     ensure!(pairs > 0, "PAIRS must be positive");
     ensure!(
-        command != "study" || pairs >= 2,
-        "study needs at least two opening pairs"
+        command != "validation-metric" || pairs >= 2,
+        "validation-metric needs at least two opening pairs"
     );
     Ok((clock, pairs, offset))
 }
@@ -276,8 +276,8 @@ fn play(experiments: Vec<Option<Experiment>>, command: &str) -> Result<()> {
         println!("Verified {pairs} pairs in {}", dir.display());
         dirs.push(dir.display().to_string());
     }
-    if command == "study" {
-        study::report(&dirs)?;
+    if command == "validation-metric" {
+        validation_metric::report(&dirs)?;
     } else if compare {
         fit::report(&dirs, false)?;
     }

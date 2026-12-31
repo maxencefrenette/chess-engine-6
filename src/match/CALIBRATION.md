@@ -69,8 +69,8 @@ For a 0.01 nat improvement in clipped validation WDL cross-entropy and a 100 ns 
 mise run match-estimate -- -0.01 100
 ```
 
-The two slopes in `config/eval.toml` are fitted separately. The robust noise fit in
-`mise run match-charts` gives −358.012052 Elo per nat of validation WDL
+The two slopes in `config/eval.toml` are fitted separately. The validation metric experiment
+uses a robust fit and gives −358.012052 Elo per nat of validation WDL
 cross-entropy. Both training and benchmarking use the same clipped scores
 and Stockfish 19 probabilities. The target distribution has its own entropy,
 so even matching the search score exactly can give a positive loss. Delay games give Elo per additional
@@ -82,8 +82,8 @@ noise, and the latency cost depends on CPU and time control.
 ## Recalibrating
 
 ```sh
-mise run match-study       # control and 14 noise conditions
-mise run match-latency     # 0, 800, 2000 ns
+mise run match-validation-metric    # control and 14 noise conditions
+mise run match-latency              # 0, 800, 2000 ns
 ```
 
 Each command plays the same opening pairs at every level against full-strength
@@ -97,7 +97,7 @@ Set clocks in `config/eval.toml`.
 | Mise task | Time control |
 | --- | --- |
 | `match` | `stockfish.time_control` |
-| `match-study` | `experiments.noise.time_control` |
+| `match-validation-metric` | `experiments.validation_metric.time_control` |
 | `match-latency` | `experiments.latency.time_control` |
 
 All three default to `"3+0.03"` (seconds per game plus seconds per move).
@@ -149,22 +149,24 @@ Copy the slope in Elo/ns to `calibration.elo_per_eval_ns`. A negative slope
 means faster evaluation is worth Elo. The slope describes the tested range.
 Small speedups extrapolate just past its zero-delay endpoint.
 
-## Which test metric predicts Elo?
+## Validation metric experiment
 
-The saved study uses 45 paired openings per condition against unrestricted
+The experiment compares how well each validation metric predicts changes in Elo.
+
+The saved experiment uses 45 paired openings per condition against unrestricted
 Stockfish 19 (1,350 games). Another 55 paired openings for the first six
 conditions provide a separate check (660 games). The command defaults to
-a larger sweep. Use `PAIRS=45 mise run match-study` to repeat the main sample.
+a larger sweep. Use `PAIRS=45 mise run match-validation-metric` to repeat the main sample.
 
-![Seven test metrics and a fixed blend vs match Elo](../../charts/noise.svg)
+![Seven validation metrics and a fixed blend vs match Elo](../../charts/validation-metric.svg)
 
 ```sh
-mise run match-metrics    # score current weights on the test split, no games
-mise run match-charts     # redraw from charts/noise.toml, no weights or data needed
-mise run match-study      # measure all conditions, play the matches, replace both artifacts
+mise run match-metrics              # score current weights on the test split, no games
+mise run match-charts               # redraw from charts/validation-metric.toml, no weights or data needed
+mise run match-validation-metric    # measure all conditions, play the matches, replace both artifacts
 ```
 
-The study uses the same weights and Parquet test sample as the benchmark.
+The experiment uses the same weights and Parquet test sample as the benchmark.
 It evaluates each position once, then applies the same perturbations as the
 experimental engine. Search scores are the targets. The training split and
 game outcomes never enter the offline metrics.
@@ -172,7 +174,7 @@ game outcomes never enter the offline metrics.
 Each condition plays the same 100 openings in both colors by default, for
 3,000 games total. Set `PAIRS` and `PAIR_OFFSET` to change the book slice.
 All matches use unrestricted Stockfish 19. In `config/eval.toml`,
-`experiments.noise.opening_pairs` controls the default study size. The opening book and
+`experiments.validation_metric.opening_pairs` controls the default experiment size. The opening book and
 hash size follow the standard match. Timed games vary between runs.
 
 | Condition | Low | High | Effect |
@@ -223,7 +225,7 @@ Elo slopes from the earlier 3190 pilot (641 / 8.48).
 We fixed the relative weight before completing the unrestricted matches.
 
 `match-metrics` applies the configured WDL slope to the change from the
-study control when the test samples match. The benchmark also measures
+experiment control when the test samples match. The benchmark also measures
 latency and compares against your saved local baseline.
 
 **95% intervals** use 10,000 bootstrap draws with seed 42. We sample opening
@@ -245,5 +247,5 @@ openings separately for the conditions that played them.
 
 Import verifies the PGNs, paired openings, engine hashes from the manifests
 and test sample identity. The
-[chart data](../../charts/noise.toml) stores raw metric values (fractions
+[chart data](../../charts/validation-metric.toml) stores raw metric values (fractions
 for percentages) and paired scores in the same sorted opening order.

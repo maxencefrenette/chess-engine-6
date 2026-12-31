@@ -4,7 +4,7 @@ time_control = "3+0.03"
 [experiments.latency]
 time_control = "3+0.03"
 
-[experiments.noise]
+[experiments.validation_metric]
 time_control = "3+0.03"
 opening_pairs = 100
 
@@ -24,7 +24,7 @@ max_positions = 50_000_000
 # New minus baseline. Positive predicted Elo favors the change.
 # ΔElo ≈ elo_per_wdl_nat * Δtest_cross_entropy + elo_per_eval_ns * Δns_per_eval
 [calibration]
-# Theil–Sen fit from charts/noise.toml, unrestricted Stockfish 19, 3+0.03.
+# Theil–Sen fit from charts/validation-metric.toml, unrestricted Stockfish 19, 3+0.03.
 # 15 conditions × 45 opening pairs. Paired 95% interval [-554.234, -230.825].
 elo_per_wdl_nat = -358.012052
 

@@ -1,7 +1,7 @@
 use crate::{
     Experiment,
     experiment::{Measurement, TestSample},
-    study::WDL,
+    validation_metric::{self, WDL},
 };
 use anyhow::{Result, ensure};
 use chess_dataset::{Config, Targets};
@@ -82,7 +82,7 @@ pub fn inputs(trials: &[Option<Experiment>]) -> Result<BTreeMap<Experiment, Meas
             Experiment::Control => {
                 inputs.insert(trial, Measurement::default());
             }
-            Experiment::Noise(..) => {
+            Experiment::ValidationMetric(..) => {
                 metrics
                     .entry(Experiment::Control)
                     .or_insert_with(Metrics::default);
@@ -110,14 +110,14 @@ pub fn report() -> Result<()> {
     );
     let metrics = control.metrics.unwrap();
     for (i, value) in metrics.into_iter().enumerate() {
-        let (name, unit) = crate::study::METRICS[i];
-        println!("{name}: {:.6} {unit}", value * crate::study::scale(i));
+        let (name, unit) = validation_metric::METRICS[i];
+        println!("{name}: {:.6} {unit}", value * validation_metric::scale(i));
     }
     println!(
         "Fixed blend (RMSE + 75 × WDL cross-entropy): {:.6}",
-        crate::study::fixed_score(&metrics)
+        validation_metric::fixed_score(&metrics)
     );
-    crate::study::report_estimate(sample, metrics[WDL])
+    validation_metric::report_estimate(sample, metrics[WDL])
 }
 
 fn evaluate(

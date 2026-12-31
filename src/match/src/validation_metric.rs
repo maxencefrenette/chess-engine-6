@@ -12,8 +12,8 @@ use std::{collections::BTreeMap, fs};
 mod bootstrap;
 mod plot;
 
-const DATA: &str = "charts/noise.toml";
-const SVG: &str = "charts/noise.svg";
+const DATA: &str = "charts/validation-metric.toml";
+const SVG: &str = "charts/validation-metric.svg";
 pub(super) const WDL: usize = 4;
 pub(super) const METRICS: [(&str, &str); 7] = [
     ("Clipped MAE", "cp"),
@@ -68,7 +68,7 @@ struct Trial {
 }
 
 #[derive(Serialize, Deserialize)]
-struct Study {
+struct ValidationMetricExperiment {
     book: String,
     conditions: String,
     #[serde(flatten)]
@@ -84,7 +84,7 @@ fn label(id: Experiment) -> &'static str {
     }
 }
 
-impl Study {
+impl ValidationMetricExperiment {
     fn collect(dirs: &[String]) -> Result<Self> {
         let prefix = std::env::var("PAIRS")
             .ok()
@@ -92,11 +92,11 @@ impl Study {
             .transpose()
             .context("invalid PAIRS")?;
         let (conditions, batches) = fit::read(dirs)?;
-        let levels = Experiment::levels("study", &[])?;
+        let levels = Experiment::levels("validation-metric", &[])?;
         let mut groups: BTreeMap<_, _> = batches.into_iter().map(|b| (b.experiment, b)).collect();
         ensure!(
             groups.len() == dirs.len() && groups.len() == levels.len(),
-            "expected one match per study condition"
+            "expected one match per experiment condition"
         );
         let control = groups
             .get(&Experiment::Control)
@@ -137,12 +137,15 @@ impl Study {
             trials.push(Trial {
                 kind: label(id).into(),
                 level: run.noise,
-                metrics: run.measurement.metrics.context("missing test metrics")?,
+                metrics: run
+                    .measurement
+                    .metrics
+                    .context("missing validation metrics")?,
                 extra: extra.into_values().collect(),
                 scores: scores.into_values().collect(),
             });
         }
-        let setup = setup.context("empty study")?;
+        let setup = setup.context("empty validation metric experiment")?;
         Ok(Self {
             book: crate::BOOK.into(),
             conditions,
@@ -152,16 +155,16 @@ impl Study {
     }
 
     fn validate(&self) -> Result<()> {
-        let expected = Experiment::levels("study", &[])?;
+        let expected = Experiment::levels("validation-metric", &[])?;
         ensure!(
             self.trials.len() == expected.len(),
-            "expected the full study"
+            "expected the full validation metric experiment"
         );
         ensure!(
             self.setup.sample.test_positions > 0
                 && self.setup.sample.ranking_pairs > 0
                 && self.setup.pairs >= 2,
-            "empty study"
+            "empty validation metric experiment"
         );
         let extra = self
             .trials
@@ -291,13 +294,15 @@ pub fn report_estimate(sample: &TestSample, wdl_nats: f64) -> Result<()> {
     if !std::path::Path::new(DATA).is_file() {
         return Ok(());
     }
-    let study: Study = toml::from_str(&fs::read_to_string(DATA)?)?;
-    study.validate()?;
-    if study.setup.sample != *sample {
-        println!("Skipping the Elo estimate because the test sample differs from the study.");
+    let experiment: ValidationMetricExperiment = toml::from_str(&fs::read_to_string(DATA)?)?;
+    experiment.validate()?;
+    if experiment.setup.sample != *sample {
+        println!(
+            "Skipping the Elo estimate because the test sample differs from the validation metric experiment."
+        );
         return Ok(());
     }
-    let control = study
+    let control = experiment
         .trials
         .iter()
         .find(|t| t.kind == "control")
@@ -305,25 +310,25 @@ pub fn report_estimate(sample: &TestSample, wdl_nats: f64) -> Result<()> {
     let change = wdl_nats - control.metric(WDL);
     let (delta, _) = chess_calibration::Calibration::load()?.contributions(change, 0.);
     let delta = if delta.abs() < 0.005 { 0. } else { delta };
-    println!("WDL accuracy estimate: {delta:+.2} Elo vs study control");
+    println!("WDL accuracy estimate: {delta:+.2} Elo vs experiment control");
     Ok(())
 }
 
 pub fn report(dirs: &[String]) -> Result<()> {
-    let study: Study = if dirs.is_empty() {
+    let experiment: ValidationMetricExperiment = if dirs.is_empty() {
         toml::from_str(&fs::read_to_string(DATA)?)?
     } else {
-        Study::collect(dirs)?
+        ValidationMetricExperiment::collect(dirs)?
     };
-    study.validate()?;
-    let chart = plot::render(&study, &fit::recorded_clock(&study.conditions)?);
+    experiment.validate()?;
+    let chart = plot::render(&experiment, &fit::recorded_clock(&experiment.conditions)?);
     fs::create_dir_all("charts")?;
     if !dirs.is_empty() {
         let header = format!(
             "# Metrics in order: {}\n# Scores by opening (sorted FEN), averaged across both colors.\n",
             METRICS.map(|(name, _)| name).join(", ")
         );
-        fs::write(DATA, header + &toml::to_string(&study)?)?;
+        fs::write(DATA, header + &toml::to_string(&experiment)?)?;
     }
     fs::write(SVG, chart)?;
     println!("Saved {SVG}");
@@ -358,7 +363,7 @@ mod tests {
 
     #[test]
     fn both_levels_of_a_family_are_held_out() {
-        let trials = Experiment::levels("study", &[])
+        let trials = Experiment::levels("validation-metric", &[])
             .unwrap()
             .into_iter()
             .map(|id| {

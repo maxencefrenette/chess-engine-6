@@ -76,17 +76,17 @@ run = [
   "git submodule update --init --checkout -- vendor/books",
 ]
 
-[tasks.match-study]
-description = "Compare test metrics with Elo across seven noise types and regenerate charts"
+[tasks.match-validation-metric]
+description = "Compare validation metrics with Elo across seven noise types and regenerate charts"
 depends = ["build-experiment"]
-run = "cargo run --quiet --release --locked -p chess-match --features calibration -- study"
+run = "cargo run --quiet --release --locked -p chess-match --features calibration -- validation-metric"
 
 [tasks.match-metrics]
-description = "Measure all seven test metrics for the current weights without playing games"
+description = "Measure all seven validation metrics for the current weights without playing games"
 run = "cargo run --quiet --release --locked -p chess-match --features calibration -- metrics"
 
 [tasks.match-charts]
-description = "Render the saved noise study or import a complete sweep of match directories"
+description = "Render the saved validation metric experiment or import a complete sweep of match directories"
 run = "cargo run --quiet --release --locked -p chess-match -- charts"
 
 [tasks.match-latency]
