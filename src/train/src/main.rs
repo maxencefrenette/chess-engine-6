@@ -231,6 +231,7 @@ fn main() -> Result<()> {
     let args = Args::parse();
     let output = args.weights;
     let started = Instant::now();
+    let train_all = args.evaluators.is_empty();
     let Some(targets) = Targets::select(Task::Train, args.evaluators, args.list)? else {
         return Ok(());
     };
@@ -245,13 +246,16 @@ fn main() -> Result<()> {
     let limit = config.wdl.limit_cp;
     let settings = TrainingConfig::load(Path::new("config/train.toml"))?;
     if args.pretrain {
-        let stream = chess_dataset::binpack::training_windows(
-            &config.dataset.binpack,
-            args.start.unwrap_or_default(),
-            args.offset.unwrap_or_default(),
-            args.chunks.unwrap_or(352 * 12),
-        )?;
-        let counts = state.pretrain(|id| targets.matches(id), stream, limit, &settings)?;
+        let open_stream = || {
+            chess_dataset::binpack::training_windows(
+                &config.dataset.binpack,
+                args.start.unwrap_or_default(),
+                args.offset.unwrap_or_default(),
+                args.chunks.unwrap_or(352 * 12),
+            )
+        };
+        let selected = (!train_all).then_some(|id| targets.matches(id));
+        let counts = state.pretrain(selected, open_stream, limit, &settings)?;
         return save_seeds(&mut state, &history, &counts, &output, started);
     }
     let partitions = config.partitions(&targets)?;

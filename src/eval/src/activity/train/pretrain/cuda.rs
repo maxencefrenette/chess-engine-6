@@ -29,6 +29,11 @@ pub(super) struct Trainer {
 }
 
 impl Trainer {
+    pub fn bytes(profile: Profile) -> usize {
+        // Weights, both Adam moments, and the moving average.
+        4 * (profile.rows() * WIDTH + DENSE) * size_of::<f32>()
+    }
+
     pub fn new(gpu: &Gpu, net: &Network) -> Result<Self> {
         let mut weights = net.table.as_flattened().to_vec();
         weights.extend_from_slice(bytemuck::cast_slice(std::slice::from_ref(&net.dense)));
@@ -109,6 +114,14 @@ macro_rules! launch {
 }
 
 impl Gpu {
+    pub fn trainer_budget(&self) -> Result<usize> {
+        // Finish scratch allocations and release trainers from the last pass.
+        self.stream.synchronize()?;
+        let (free, _) = self.stream.context().mem_get_info()?;
+        // Leave space for feature uploads, cuBLAS workspace and allocator overhead.
+        Ok(free.saturating_sub((free / 10).max(256 << 20)))
+    }
+
     pub fn new(config: &TrainingConfig, limit: i32) -> Result<Self> {
         // Probe before cudarc's lazy symbol lookup, which panics on a missing library.
         anyhow::ensure!(

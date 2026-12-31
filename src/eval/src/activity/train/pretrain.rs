@@ -50,7 +50,7 @@ fn prepare(
     samples: Vec<Sample>,
     lookup: &[Option<usize>],
     profiles: &[Profile],
-    rng: &mut Random,
+    rngs: &mut [Random],
     batch: usize,
     limit: i32,
 ) -> (Vec<Data>, Vec<u64>) {
@@ -63,7 +63,7 @@ fn prepare(
             buckets[group].push(s);
         }
     }
-    for rows in &mut buckets {
+    for (rows, rng) in buckets.iter_mut().zip(rngs) {
         rng.shuffle(rows);
         let tail = rows.len() % batch;
         if tail < batch / 4 {
@@ -94,20 +94,35 @@ fn prepare(
 struct Group {
     profile: Profile,
     members: Vec<EvaluatorId>,
-    trainer: Trainer,
 }
 
 impl Group {
-    fn finish(self, state: &mut EvalState) -> Result<()> {
+    fn finish(&self, state: &mut EvalState, trainer: Trainer) -> Result<()> {
         let mut net = Network::zero(self.profile.rows());
-        self.trainer.finish(&mut net)?;
+        trainer.finish(&mut net)?;
         let bytes = net.quantize(self.profile)?.encode();
-        for id in self.members {
+        for &id in &self.members {
             let model = state.activity_mut(id).unwrap();
             *model = Activity::decode(model.profile, &bytes)?;
         }
         Ok(())
     }
+}
+
+fn batch_len(groups: &[Group], mut available: usize) -> Result<usize> {
+    for (i, g) in groups.iter().enumerate() {
+        let bytes = Trainer::bytes(g.profile);
+        if bytes > available {
+            anyhow::ensure!(
+                i > 0,
+                "insufficient GPU memory for {} (need {bytes} bytes, budget {available})",
+                g.members[0].name()
+            );
+            return Ok(i);
+        }
+        available -= bytes;
+    }
+    Ok(groups.len())
 }
 
 fn full(profile: Profile) -> Profile {
@@ -137,12 +152,7 @@ impl EvalState {
         }
     }
 
-    fn groups(
-        &mut self,
-        ids: &[EvaluatorId],
-        config: &TrainingConfig,
-        gpu: &Gpu,
-    ) -> Result<Vec<Group>> {
+    fn groups(&mut self, ids: &[EvaluatorId], config: &TrainingConfig) -> Vec<Group> {
         let mut groups: Vec<Group> = Vec::new();
         let mut keys = Vec::new();
         let cfg = &config.pretraining;
@@ -167,31 +177,34 @@ impl EvalState {
                 groups[i].members.push(id);
                 continue;
             }
-            let model = self.activity_mut(id).unwrap();
-            let net = Network::from_model(model);
             keys.push(key);
             groups.push(Group {
                 profile,
                 members: vec![id],
-                trainer: Trainer::new(gpu, &net)?,
             });
         }
-        Ok(groups)
+        groups
     }
 
     /// Train in file order with one shuffle per group per stream window.
+    /// A full run (no selection) reopens the same stream for each GPU-sized
+    /// batch. Explicitly selected groups always train together.
     /// Return actual training-split counts indexed by evaluator.
-    pub fn pretrain(
+    pub fn pretrain<I>(
         &mut self,
-        selected: impl Fn(EvaluatorId) -> bool,
-        stream: impl ExactSizeIterator<Item = Result<Vec<Sample>>> + Send,
+        selected: Option<impl Fn(EvaluatorId) -> bool>,
+        open_stream: impl Fn() -> Result<I>,
         limit: i32,
         config: &TrainingConfig,
-    ) -> Result<Vec<u64>> {
-        let cfg = &config.pretraining;
-        let mut rng = Random(config.activity.seed);
+    ) -> Result<Vec<u64>>
+    where
+        I: ExactSizeIterator<Item = Result<Vec<Sample>>> + Send,
+    {
         let ids: Vec<_> = EvaluatorId::trainable()
-            .filter(|&id| selected(id) && self.activity_mut(id).is_some())
+            .filter(|&id| {
+                selected.as_ref().is_none_or(|matches| matches(id))
+                    && self.activity_mut(id).is_some()
+            })
             .collect();
         let mut counts = vec![0u64; EvaluatorId::all().count()];
         anyhow::ensure!(!ids.is_empty(), "select at least one activity evaluator");
@@ -200,25 +213,69 @@ impl EvalState {
                 .all(|&id| !self.activity_mut(id).unwrap().table.is_empty()),
             "pretraining requires a seed"
         );
+        let groups = self.groups(&ids, config);
+        let mut gpu = Gpu::new(config, limit)?;
+        let mut remaining = groups.as_slice();
+        while !remaining.is_empty() {
+            let n = if selected.is_none() {
+                batch_len(remaining, gpu.trainer_budget()?)?
+            } else {
+                remaining.len()
+            };
+            let (batch, rest) = remaining.split_at(n);
+            eprintln!(
+                "Training groups {}–{} of {}",
+                groups.len() - remaining.len() + 1,
+                groups.len() - rest.len(),
+                groups.len()
+            );
+            self.train_groups(batch, &mut gpu, open_stream()?, limit, config, &mut counts)?;
+            remaining = rest;
+        }
+        Ok(counts)
+    }
+
+    fn train_groups(
+        &mut self,
+        groups: &[Group],
+        gpu: &mut Gpu,
+        stream: impl ExactSizeIterator<Item = Result<Vec<Sample>>> + Send,
+        limit: i32,
+        config: &TrainingConfig,
+        counts: &mut [u64],
+    ) -> Result<()> {
         let windows = stream.len();
         anyhow::ensure!(windows > 0, "empty pretraining stream");
-        let mut gpu = Gpu::new(config, limit)?;
-        let mut groups = self.groups(&ids, config, &gpu)?;
+        let cfg = &config.pretraining;
+        let mut trainers = groups
+            .iter()
+            .map(|g| {
+                let model = self.activity_mut(g.members[0]).unwrap();
+                Trainer::new(gpu, &Network::from_model(model))
+            })
+            .collect::<Result<Vec<_>>>()?;
+        // Each group's shuffle must be independent of how many groups fit.
+        let seed = config.activity.seed;
+        let mut rngs: Vec<_> = groups
+            .iter()
+            .map(|g| Random(seed.wrapping_add(g.members[0].index() as u64)))
+            .collect();
         let mut lookup = vec![None; counts.len()];
         for (index, group) in groups.iter().enumerate() {
             for id in &group.members {
                 lookup[id.index()] = Some(index);
             }
         }
-        eprintln!("Training {} groups for {} windows", groups.len(), windows);
+
         let profiles: Vec<_> = groups.iter().map(|g| g.profile).collect();
         let start = Instant::now();
+        let mut fitted = 0u64;
         std::thread::scope(|scope| -> Result<()> {
             let (tx, rx) = std::sync::mpsc::sync_channel(0);
             scope.spawn(move || {
                 for window in stream {
                     let data = window.map(|rows| {
-                        prepare(rows, &lookup, &profiles, &mut rng, cfg.batch_size, limit)
+                        prepare(rows, &lookup, &profiles, &mut rngs, cfg.batch_size, limit)
                     });
                     if tx.send(data).is_err() {
                         break;
@@ -229,26 +286,27 @@ impl EvalState {
                 let (data, positions) = window?;
                 for (total, n) in counts.iter_mut().zip(positions) {
                     *total += n;
+                    fitted += n;
                 }
                 let progress = (step + 1) as f32 / windows as f32;
                 let lr = cfg.resume_rate * (0.025 + 1.75 * (1. - progress)).min(1.);
-                for (g, rows) in groups.iter_mut().zip(&data) {
-                    gpu.train(&mut g.trainer, rows, lr)?;
+                for (trainer, rows) in trainers.iter_mut().zip(&data) {
+                    gpu.train(trainer, rows, lr)?;
                 }
                 gpu.stream.synchronize()?;
                 eprintln!(
                     "Window {}/{windows}, {} positions, {:.1}s",
                     step + 1,
-                    counts.iter().sum::<u64>(),
+                    fitted,
                     start.elapsed().as_secs_f64()
                 );
             }
             Ok(())
         })?;
-        for group in groups {
-            group.finish(self)?;
+        for (group, trainer) in groups.iter().zip(trainers) {
+            group.finish(self, trainer)?;
         }
-        Ok(counts)
+        Ok(())
     }
 }
 
@@ -266,4 +324,25 @@ fn pooled_routes_have_compatible_feature_layouts() {
         let first = layouts.next().unwrap();
         assert!(layouts.all(|size| size == first), "{group:?}");
     }
+}
+
+#[test]
+fn batches_use_actual_group_sizes_and_keep_shared_models_together() {
+    let ids: Vec<_> = EvaluatorId::trainable().take(3).collect();
+    let groups = [
+        Group {
+            profile: Profile::Opening,
+            members: ids[..2].to_vec(),
+        },
+        Group {
+            profile: Profile::Attack,
+            members: ids[2..].to_vec(),
+        },
+    ];
+    let first = Trainer::bytes(Profile::Opening);
+    let both = first + Trainer::bytes(Profile::Attack);
+    assert!(batch_len(&groups, first - 1).is_err());
+    assert_eq!(batch_len(&groups, first).unwrap(), 1);
+    assert_eq!(batch_len(&groups, both - 1).unwrap(), 1);
+    assert_eq!(batch_len(&groups, both).unwrap(), 2);
 }
