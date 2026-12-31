@@ -1,6 +1,7 @@
 //! Every condition is a recipe relative to the same current model.
-use crate::{datasets::Candidate, generate::frame};
+use crate::datasets::Candidate;
 use anyhow::{Context, Result, ensure};
+use chess_dataset::parquet::frame;
 use chess_eval::{
     Artifact, EvalState, EvaluatorId, TrainingConfig, TrainingStep, experiment::Ablation,
 };

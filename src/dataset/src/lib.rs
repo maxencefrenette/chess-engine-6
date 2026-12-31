@@ -1,5 +1,3 @@
-#[cfg(feature = "binpack")]
-pub mod binpack;
 use chess_eval::{EvalBoard, Sample};
 
 #[cfg(feature = "polars")]
@@ -45,7 +43,7 @@ impl Position {
 
 // Both readers can reject unrelated material before building samples.
 // An empty selection or any unrestricted route needs every material class.
-#[cfg(any(feature = "binpack", feature = "polars"))]
+#[cfg(feature = "polars")]
 fn selected_material(ids: &[chess_eval::EvaluatorId]) -> Vec<u32> {
     let mut keys = Vec::new();
     for id in ids {

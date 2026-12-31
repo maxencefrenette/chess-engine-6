@@ -1,13 +1,8 @@
-use crate::{
-    games::Engines,
-    generate::{self, key},
-    sources,
-    tree::Tree,
-};
+use crate::{games::Engines, generate, sources, tree::Tree};
 use anyhow::{Context, Result, ensure};
+use chess_dataset::parquet::{key, read};
 use chess_dataset::{Config, Targets};
 use chess_eval::Sample;
-use polars::prelude::*;
 use serde::{Deserialize, Serialize};
 use std::{
     collections::{BTreeMap, HashSet},
@@ -106,7 +101,7 @@ impl Candidate {
         offset: usize,
         high_work: &mut Vec<Sample>,
     ) -> Result<Self> {
-        let data = parquet(&dir.join("positions.parquet"))?;
+        let data = read(&dir.join("positions.parquet"))?;
         let ids = data.column("opening")?.u64()?.no_null_iter();
         let nodes = data.column("nodes")?.u64()?.no_null_iter();
         let mut train = Vec::new();
@@ -168,18 +163,12 @@ impl Candidate {
     }
 }
 
-fn parquet(path: &Path) -> Result<DataFrame> {
-    let mut data = ParquetReader::new(fs::File::open(path)?).finish()?;
-    data.rechunk_mut();
-    Ok(data)
-}
-
 fn tree_sets(path: &Path) -> Result<Vec<Candidate>> {
     let mut search = Candidate::read("tree", Default::default());
     let mut native = Candidate::read("static", Default::default());
     let mut quiet = Candidate::read("quiet-tree", Default::default());
     for split in ["train", "test"] {
-        let data = parquet(&path.join(format!("{split}.parquet")))?;
+        let data = read(&path.join(format!("{split}.parquet")))?;
         let statics = data.column("static_cp")?.i32()?.no_null_iter();
         for (s, score) in chess_eval::samples(&data)?.zip(statics) {
             let other = Sample {

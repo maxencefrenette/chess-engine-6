@@ -476,9 +476,8 @@ dependencies = [
  "anyhow",
  "chess-eval",
  "polars",
- "rayon",
  "serde",
- "sfbinpack",
+ "tempfile",
  "toml",
 ]
 

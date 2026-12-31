@@ -69,8 +69,8 @@ fn fit(
 #[derive(Parser)]
 #[command(about = "Fit evaluator weights without overwriting existing files")]
 struct Args {
-    /// Train activity models on the GPU using the binpack.
-    #[arg(long, requires = "source", conflicts_with_all = ["train_positions", "test_positions"])]
+    /// Train activity models on the GPU using the full Parquet training split unless capped.
+    #[arg(long, requires = "source", conflicts_with = "test_positions")]
     pretrain: bool,
     /// Initialize from scratch even if weights/ contains a trained model.
     #[arg(long, group = "source", conflicts_with_all = ["init_from", "distill"])]
@@ -85,15 +85,9 @@ struct Args {
         conflicts_with_all = ["distill", "pretrain", "init_from", "train_positions", "test_positions"]
     )]
     repack: bool,
-    /// Read N consecutive binpack chunks (default: 352 windows of 12).
+    /// Skip N training positions before evaluator selection.
     #[arg(long, requires = "pretrain")]
-    chunks: Option<usize>,
-    /// Resume at this chunk using the matching sequence offset.
-    #[arg(long, requires_all = ["pretrain", "offset"])]
     start: Option<usize>,
-    /// Number of sequences before the resumed chunk, including held-out games.
-    #[arg(long, requires = "start")]
-    offset: Option<usize>,
     /// Output directory for new files. Pretraining defaults to build/pretrained.
     #[arg(
         long,
@@ -294,16 +288,19 @@ fn pretrain(
     args: &Args,
 ) -> Result<Vec<Pretraining>> {
     let start = args.start.unwrap_or_default();
-    let offset = args.offset.unwrap_or_default();
-    let chunks = args.chunks.unwrap_or(352 * 12);
-    let path = &config.dataset.binpack;
-    let open_stream = |batch: &[EvaluatorId]| {
-        chess_dataset::binpack::training_windows(path, start, offset, chunks, batch)
-    };
-
+    let stream = config
+        .dataset
+        .training_stream(start, args.train_positions)?;
+    let path = &config.dataset.parquet;
+    let count = stream.count;
+    let window = chess_dataset::parquet::TrainingStream::WINDOW;
+    eprintln!(
+        "Parquet training positions {start}..{} before evaluator selection",
+        start + count
+    );
     let mut results = state.pretrain(
         selected,
-        open_stream,
+        |batch| stream.windows(batch),
         config.wdl.limit_cp,
         settings,
         args.cold,
@@ -312,8 +309,8 @@ fn pretrain(
     for step in results.iter_mut().filter_map(|r| r.step.as_mut()) {
         step.data.selection.extend(toml::toml! {
             start = (start)
-            offset = (offset)
-            chunks = (chunks)
+            train_positions = (count)
+            window_positions = (window)
             split = "train"
         });
     }

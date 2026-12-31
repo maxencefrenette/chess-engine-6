@@ -29,7 +29,7 @@ whether a later run used the same examples.
 
 ## Training the 32-channel models from scratch
 
-Train the pawn endings and two rook endings in one pass over the binpack
+Train the pawn endings and two rook endings in one pass over the Parquet training split
 in `config/eval.toml`. The 18 exact pawn balances and the fallback share
 three pretraining groups. The first covers two or three pawns, the second
 covers selected balances with four to six pawns, and the third covers
@@ -38,12 +38,18 @@ readouts independently on the default Parquet training split.
 
 The GPU uses `pretraining.cold` for `--cold` and `pretraining.warm` for
 `--from` in `config/train.toml`.
-The offset counts every sequence before chunk 5280 in this binpack,
-including held-out games. Each run reports the offset for the next chunk.
+By default GPU training reads the entire training split. Use `--start N`
+to skip N positions and `--train-positions M` to take M positions after that.
+Both counts apply before evaluator selection. The reader divides each range
+proportionally among piece counts and skips unrelated files. For example,
+after a run with `--start 0 --train-positions 100000000`, the next range starts
+at `--start 100000000`. Each invocation starts its own optimizer schedule.
+The training stream mixes piece counts in windows of about four million
+positions before routing and shuffling within each group.
 
 ```sh
 mise run pretrain --cold --weights results/races \
-    --start 5280 --offset 58020181 --chunks 6336 endgame/pawns KRPvKR KRPvKRP
+    endgame/pawns KRPvKR KRPvKRP
 mise run train --distill --from results/races --weights results/compact-races \
     endgame/pawns KRPvKR KRPvKRP
 ```

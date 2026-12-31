@@ -5,12 +5,10 @@ edition.workspace = true
 publish = false
 
 [features]
-binpack = ["dep:sfbinpack", "dep:rayon"]
-polars = ["dep:polars", "chess-eval/frames"]
+polars = ["dep:polars", "dep:tempfile", "chess-eval/frames"]
 
 [dependencies]
-rayon = { version = "1", optional = true }
-sfbinpack = { version = "0.6.5", optional = true }
+tempfile = { version = "3", optional = true }
 polars = { optional = true, version = "0.55.2", default-features = false, features = ["lazy", "parquet", "dtype-i16", "async", "partition_by"] }
 anyhow = "1"
 chess-eval = { path = "../eval", features = ["scoring"] }

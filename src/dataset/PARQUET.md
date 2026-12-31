@@ -8,7 +8,8 @@ The input stays in place.
 
 Every tenth sequence goes to the test split. All other sequences go to training.
 The converter assigns the split before partitioning and discards the sequence
-ID. Training and benchmarking use `dataset.train_positions` (9 million) and
+ID. [GPU pretraining](../eval/TRAINING.md) streams the full training split by default.
+CPU fine-tuning and benchmarking use `dataset.train_positions` (9 million) and
 `dataset.test_positions` (1 million). Override them with `--train-positions`
 and `--test-positions`. Both tasks report the test score as validation WDL cross-entropy.
 

@@ -1,7 +1,8 @@
+mod binpack;
 mod shard;
 
 use anyhow::{Context, Result, ensure};
-use chess_dataset::binpack::{Shard, chunks, validation};
+use binpack::{Shard, chunks, validation};
 use polars::prelude::{ParquetWriter, df};
 use rayon::prelude::*;
 use std::{

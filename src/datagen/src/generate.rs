@@ -1,6 +1,7 @@
 use crate::games::{Engines, PEER, weights_hash};
 use anyhow::{Context, Result, ensure};
 use chess_benchmark::search;
+use chess_dataset::parquet::{frame, key, save};
 use chess_eval::{EvalBoard, Sample, win_rate_params};
 use polars::prelude::*;
 use serde::{Deserialize, Serialize};
@@ -129,46 +130,6 @@ impl Profile {
         ))?;
         Ok(data)
     }
-}
-
-pub fn save(path: &Path, data: &mut DataFrame) -> Result<()> {
-    let mut out = tempfile::NamedTempFile::new_in(path.parent().unwrap())?;
-    ParquetWriter::new(&mut out).finish(data)?;
-    out.persist(path)?;
-    Ok(())
-}
-
-pub fn key(s: &Sample) -> ([u64; 4], bool) {
-    let b = s.board;
-    (
-        [
-            b.white,
-            b.pawns | b.bishops | b.queens,
-            b.knights | b.bishops | b.kings,
-            b.rooks | b.queens | b.kings,
-        ],
-        s.white_to_move,
-    )
-}
-
-pub fn frame(rows: impl ExactSizeIterator<Item = Sample>) -> Result<DataFrame> {
-    let mut masks = std::array::from_fn::<_, 4, _>(|_| Vec::with_capacity(rows.len()));
-    let mut turn = Vec::with_capacity(rows.len());
-    let mut score = Vec::with_capacity(rows.len());
-    let mut units = Vec::with_capacity(rows.len());
-    for s in rows {
-        let (bits, white) = key(&s);
-        for (dest, mask) in masks.iter_mut().zip(bits) {
-            dest.push(mask);
-        }
-        turn.push(white);
-        score.push(s.search_cp);
-        units.push(s.units_per_pawn);
-    }
-    let [white, low, mid, high] = masks;
-    Ok(
-        df!("white"=>white, "low"=>low, "mid"=>mid, "high"=>high, "white_to_move"=>turn, "search_cp"=>score, "units_per_pawn"=>units)?,
-    )
 }
 
 // Fastchess records pawn scores from the searching player's point of view.

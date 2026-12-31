@@ -1,13 +1,14 @@
 //! Versioned external samples, with validation and fine-tuning drawn from
 //! separate regions of each file. No need to fetch multi-GiB shards.
-use crate::{games::digest, generate::key};
+use crate::games::digest;
 use anyhow::{Context, Result, ensure};
+use chess_dataset::parquet::key;
 use chess_eval::{EvalBoard, Sample, win_rate_params};
 use polars::prelude::*;
 use shakmaty::{CastlingMode, Chess, Position, fen::Fen};
 use std::{
     collections::HashSet,
-    fs::{self, File},
+    fs,
     io::{BufRead, BufReader},
     path::{Path, PathBuf},
     process::{Command, Stdio},
@@ -87,18 +88,11 @@ fn lichess(analysis: bool) -> Result<DataFrame> {
             )?,
         )
     };
-    let metadata = ParquetReader::new(File::open(footer)?)
-        .get_metadata()?
-        .clone();
     let mut fields = vec!["fen".into(), "cp".into()];
     if analysis {
         fields.push("knodes".into());
     }
-    let mut reader = ParquetReader::new(File::open(prefix)?)
-        .with_slice(Some((0, 2 * GROUP)))
-        .with_columns(Some(fields));
-    reader.set_metadata(metadata);
-    Ok(reader.finish()?)
+    chess_dataset::parquet::read_prefix(&prefix, &footer, fields, 2 * GROUP)
 }
 
 fn t91() -> Result<DataFrame> {

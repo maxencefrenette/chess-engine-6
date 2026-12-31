@@ -1,5 +1,5 @@
 //! ACT4 quantization-aware pretraining. Overlap feature extraction for the
-//! next binpack window with the current window's CUDA updates.
+//! next Parquet window with the current window's CUDA updates.
 mod cuda;
 use super::*;
 use crate::{EvalState, EvaluatorId, Sample, TrainingConfig, TrainingData, TrainingStep};

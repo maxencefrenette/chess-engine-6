@@ -1,7 +1,7 @@
 use crate::{
     datasets::{self, Candidate, Settings},
     games::{Engines, digest, weights_hash},
-    generate, models, report,
+    models, report,
 };
 use anyhow::{Result, ensure};
 use chess_eval::{EvalState, Sample};
@@ -256,7 +256,10 @@ impl Study {
         fs::create_dir(&sets)?;
         for s in &data {
             let path = sets.join(format!("{}.parquet", s.name));
-            generate::save(&path, &mut generate::frame(s.test.iter().copied())?)?;
+            chess_dataset::parquet::save(
+                &path,
+                &mut chess_dataset::parquet::frame(s.test.iter().copied())?,
+            )?;
             sources.push(Source {
                 name: s.name.to_owned(),
                 hash: digest(&path)?,

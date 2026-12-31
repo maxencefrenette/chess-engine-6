@@ -11,6 +11,10 @@ pub enum Task {
 pub struct Targets(Vec<EvaluatorId>);
 
 impl Targets {
+    pub(super) fn from_batch(ids: &[EvaluatorId]) -> Self {
+        Self(ids.to_vec())
+    }
+
     pub fn exact(ids: Vec<EvaluatorId>) -> Self {
         assert!(!ids.is_empty());
         Self(ids)
@@ -86,15 +90,22 @@ impl Targets {
         self.0.is_empty() || self.0.contains(&id)
     }
 
-    pub(super) fn includes_count(&self, count: u32) -> bool {
-        self.0.is_empty()
-            || self.0.iter().any(|id| {
+    /// None skips the file entirely. An unrestricted route only disables
+    /// material filtering for the piece counts it can actually handle.
+    pub(super) fn partition_filter(&self, pieces: u32) -> Option<Expr> {
+        let routes = self
+            .0
+            .iter()
+            .copied()
+            .filter(|id| {
                 let (lo, hi) = id.piece_range();
-                (lo..=hi).contains(&count)
+                (lo..=hi).contains(&pieces)
             })
+            .collect::<Vec<_>>();
+        (self.0.is_empty() || !routes.is_empty()).then(|| Self(routes).material_predicate())
     }
 
-    pub(super) fn material_predicate(&self) -> Expr {
+    fn material_predicate(&self) -> Expr {
         super::selected_material(&self.0)
             .iter()
             .map(|&key| col("material").eq(lit(i64::from(key))))
@@ -211,8 +222,8 @@ mod tests {
     #[test]
     fn mixed_selection_keeps_disjoint_piece_ranges() {
         let targets = Targets(vec![Queenless(KRPPvKRP), General(OpeningEqualPawns)]);
-        assert!(targets.includes_count(7));
-        assert!(!targets.includes_count(15));
-        assert!(targets.includes_count(32));
+        assert!(targets.partition_filter(7).is_some());
+        assert!(targets.partition_filter(15).is_none());
+        assert!(targets.partition_filter(32).is_some());
     }
 }

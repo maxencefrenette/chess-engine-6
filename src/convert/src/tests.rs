@@ -15,6 +15,10 @@ use sfbinpack::{
 };
 
 fn fixture() -> Result<Vec<u8>> {
+    Ok(sequence(-123)?.repeat(14))
+}
+
+fn sequence(score: i16) -> Result<Vec<u8>> {
     let mv = |a, b| {
         Move::new(
             Square::from_string(a).unwrap(),
@@ -26,14 +30,14 @@ fn fixture() -> Result<Vec<u8>> {
     let first = TrainingDataEntry {
         pos: Position::from_fen("7k/8/8/8/8/P1n5/1B6/K7 w - - 0 1").unwrap(),
         mv: mv("b2", "c3"),
-        score: -123,
+        score,
         ply: 0,
         result: 0,
     };
     let reply = TrainingDataEntry {
         pos: first.pos.after_move(first.mv),
         mv: mv("h8", "g8"),
-        score: 456,
+        score: -score,
         ply: 1,
         result: 0,
     };
@@ -43,14 +47,13 @@ fn fixture() -> Result<Vec<u8>> {
         writer.write_entry(&first)?;
         writer.write_entry(&reply)?;
     }
-    Ok(bytes.repeat(14))
+    Ok(bytes)
 }
 
 fn config(root: &Path, train_positions: usize, test_positions: usize) -> Scan {
     Scan {
         dataset: Dataset {
             parquet: root.into(),
-            binpack: Default::default(),
             train_positions,
             test_positions,
             validation_only: false,
@@ -212,57 +215,48 @@ fn full_board_round_trips_through_six_planes() -> Result<()> {
 }
 
 #[test]
-fn streaming_excludes_complete_validation_games_across_windows() -> Result<()> {
-    use chess_dataset::binpack::training_windows;
+fn gpu_windows_resume_without_reading_other_partitions_or_test_rows() -> Result<()> {
     let tmp = tempfile::tempdir()?;
     let input = tmp.path().join("test.binpack");
-    fs::write(&input, fixture()?.repeat(2))?;
-    let sizes = training_windows(&input, 0, 0, 28, &[])?
-        .map(|w| w.map(|rows| rows.len()))
-        .collect::<Result<Vec<_>>>()?;
-    // 28 two-ply games. Games 10 and 20 belong to validation.
-    assert_eq!(sizes, [22, 22, 8]);
-    // Only the first position in each fixture has five pieces.
-    let batch = [Targets::source("KBPvKN")?];
-    let sizes = training_windows(&input, 0, 0, 28, &batch)?
-        .map(|w| w.map(|rows| rows.len()))
-        .collect::<Result<Vec<_>>>()?;
-    assert_eq!(sizes, [11, 11, 4]);
-    // The four-piece position has a bishop, the five-piece position
-    // has both minors. Each class is wanted at the other piece count.
-    let wrong_counts = [
-        chess_eval::EvaluatorId::MinorDuel,
-        Targets::source("KBPvKP")?,
-    ];
-    assert!(
-        training_windows(&input, 0, 0, 28, &wrong_counts)?
-            .next()
-            .unwrap()?
-            .is_empty()
-    );
-    let rooks = [Targets::source("KRPvKR")?];
-    assert!(
-        training_windows(&input, 0, 0, 28, &rooks)?
-            .next()
-            .unwrap()?
-            .is_empty()
-    );
+    let output = tmp.path().join("out");
+    let mut data = Vec::new();
+    for i in 1..=30 {
+        data.extend(sequence(i)?);
+    }
+    fs::write(&input, data)?;
+    convert(&input, &output, usize::MAX)?;
+    fs::remove_file(input)?;
+    for n in [4, 5] {
+        fs::remove_file(output.join(format!("piece_count={n}/test.parquet")))?;
+    }
+    let dataset = config(&output, 1, 1).dataset;
+    let read = |start, count, ids: &[chess_eval::EvaluatorId]| -> Result<Vec<_>> {
+        let stream = dataset.training_stream(start, count)?;
+        let mut rows = Vec::new();
+        for window in stream.windows(ids)? {
+            rows.extend(window?.into_iter().map(|s| (s.white_to_move, s.search_cp)));
+        }
+        Ok(rows)
+    };
+    let all = read(0, None, &[])?;
+    assert_eq!(all.len(), 54);
+    let mut resumed = read(0, Some(17), &[])?;
+    resumed.extend(read(17, None, &[])?);
+    resumed.sort();
+    let mut expected = all.clone();
+    expected.sort();
+    assert_eq!(resumed, expected);
+    assert!(dataset.training_stream(0, Some(55)).is_err());
+    assert!(dataset.training_stream(54, None).is_err());
+    assert!(dataset.training_stream(1, Some(0)).is_err());
+    fs::remove_dir_all(output.join("piece_count=4"))?;
+    let selected = read(0, None, &[Targets::source("KBPvKN")?])?;
     assert_eq!(
-        training_windows(&input, 0, 0, 10, &[])?
-            .next()
-            .unwrap()?
-            .len(),
-        18
+        selected,
+        all.into_iter()
+            .filter(|(white, _)| *white)
+            .collect::<Vec<_>>()
     );
-    assert!(training_windows(&input, 0, 0, 29, &[]).is_err());
-    assert!(training_windows(&input, 12, 0, 8, &[]).is_err());
-    // Resume immediately before game 13. Game 20 must still be excluded.
-    assert_eq!(
-        training_windows(&input, 12, 12, 8, &[])?
-            .next()
-            .unwrap()?
-            .len(),
-        14
-    );
+    assert!(read(0, None, &[Targets::source("KBPvKP")?])?.is_empty());
     Ok(())
 }

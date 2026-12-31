@@ -1,13 +1,19 @@
-//! Lazy scans over the Hive partitions produced by chess-convert.
+//! Polars readers for the piece-count partitions produced by chess-convert.
+mod standalone;
+mod training;
+
 use super::{Position, Targets};
 use anyhow::{Context, Result, ensure};
-use chess_eval::EvaluatorId;
+use chess_eval::{EvaluatorId, Sample};
 use polars::prelude::*;
 use serde::Deserialize;
 use std::{
     fs,
     path::{Path, PathBuf},
 };
+
+pub use standalone::{frame, key, read, read_prefix, save};
+pub use training::TrainingStream;
 
 #[derive(Deserialize)]
 pub struct Config {
@@ -23,7 +29,6 @@ pub struct WdlConfig {
 #[derive(Deserialize)]
 pub struct Dataset {
     pub parquet: PathBuf,
-    pub binpack: PathBuf,
     pub train_positions: usize,
     pub test_positions: usize,
     #[serde(skip)]
@@ -127,8 +132,7 @@ pub fn evenly_spaced(rows: usize, count: usize) -> impl ExactSizeIterator<Item =
 
 /// A standalone validation sample from datagen already has centipawn targets.
 pub fn validation_file(path: &Path, targets: &Targets, count: Option<usize>) -> Result<DataFrame> {
-    let file = fs::File::open(path).with_context(|| format!("reading {}", path.display()))?;
-    let mut data = ParquetReader::new(file).finish()?;
+    let mut data = read(path).with_context(|| format!("reading {}", path.display()))?;
     if let Some(count) = count {
         ensure!(
             (1..=data.height()).contains(&count),
@@ -167,14 +171,18 @@ pub struct Partition {
 }
 
 impl Dataset {
-    fn scan(&self, targets: &Targets) -> Result<Option<LazyFrame>> {
+    fn files(&self) -> Result<DataFrame> {
         let file = fs::File::open(self.parquet.join("_files")).with_context(|| {
             format!(
                 "incomplete dataset in {}, run mise run convert",
                 self.parquet.display()
             )
         })?;
-        let files = ParquetReader::new(file).finish()?;
+        Ok(ParquetReader::new(file).finish()?)
+    }
+
+    fn scan(&self, targets: &Targets) -> Result<Option<LazyFrame>> {
+        let files = self.files()?;
         let mut scans = Vec::new();
         for (split, count) in [
             ("train", self.train_positions),
@@ -204,9 +212,12 @@ impl Dataset {
                 let end = (seen as u128 * count as u128 / total as u128) as usize;
                 let take = end - assigned;
                 assigned = end;
-                if take == 0 || !targets.includes_count(pieces as u32) {
+                if take == 0 {
                     continue;
                 }
+                let Some(filter) = targets.partition_filter(pieces as u32) else {
+                    continue;
+                };
                 let path = self
                     .parquet
                     .join(format!("piece_count={pieces}/{split}.parquet"));
@@ -218,7 +229,7 @@ impl Dataset {
                 args.hive_options.try_parse_dates = false;
                 let scan = LazyFrame::scan_parquet(PlRefPath::try_from_pathbuf(path)?, args)?
                     .slice(0, take.try_into()?)
-                    .filter(targets.material_predicate())
+                    .filter(filter)
                     .select(
                         ["score", "white_to_move"]
                             .into_iter()
@@ -242,6 +253,11 @@ const BITBOARDS: [&str; 6] = ["w_low", "w_mid", "w_high", "b_low", "b_mid", "b_h
 // Each color has three planes. Swap the king and knight codes back to
 // the in-memory convention after combining the colors.
 fn pack(mut frame: DataFrame) -> Result<DataFrame> {
+    frame.rechunk_mut();
+    ensure!(
+        frame.columns().iter().all(|c| c.null_count() == 0),
+        "null position data"
+    );
     let n = frame.height();
     let mut white = Vec::with_capacity(n);
     let mut low = Vec::with_capacity(n);
@@ -274,13 +290,7 @@ fn batches(query: LazyFrame, mut visit: impl FnMut(DataFrame) -> Result<()>) -> 
         std::num::NonZeroUsize::new(262_144),
         false,
     )? {
-        let mut frame = batch?;
-        frame.rechunk_mut();
-        ensure!(
-            frame.columns().iter().all(|c| c.null_count() == 0),
-            "null position data"
-        );
-        visit(pack(frame)?)?;
+        visit(pack(batch?)?)?;
     }
     Ok(())
 }
