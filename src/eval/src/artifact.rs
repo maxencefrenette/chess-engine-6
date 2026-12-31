@@ -7,7 +7,7 @@ use std::{fs, path::Path};
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 pub struct TrainingMetadata {
     pub warm: bool,
-    /// Rows attributed to the route. Pooled training also records group_positions.
+    /// Per-step route contribution in TOML, cumulative fitted rows in the summary.
     pub positions: u64,
     pub elapsed_ns: u64,
 }
@@ -51,6 +51,9 @@ pub struct TrainingData {
     pub source: String,
     /// Ordered inputs and labels, shared across the group for pooled fits.
     pub samples_blake3: String,
+    /// Every member receives the same network trained on the entire group.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub group_positions: Option<u64>,
     #[serde(flatten)]
     pub selection: toml::Table,
 }
@@ -73,10 +76,12 @@ impl Artifact {
         Ok(artifact)
     }
 
-    /// Benchmark charges cumulative time but counts only the latest fit's rows.
+    /// Sum fitted rows since tracking began. Imports retain their historical time
+    /// but only contain a last-fit row count, so they start at zero tracked rows.
     pub fn training(&self) -> Result<TrainingMetadata> {
         let mut latest = None;
         let mut elapsed = 0u64;
+        let mut positions = 0u64;
         for (i, step) in self.history.iter().enumerate() {
             ensure!(
                 step.parent_hash.is_some() == (i != 0),
@@ -95,6 +100,14 @@ impl Artifact {
                     ensure!(!data.source.is_empty(), "missing training source");
                     blake3::Hash::from_hex(&data.samples_blake3)
                         .context("invalid sample fingerprint")?;
+                    let fitted = data.group_positions.unwrap_or(training.positions);
+                    ensure!(
+                        fitted >= training.positions,
+                        "group smaller than route contribution"
+                    );
+                    positions = positions
+                        .checked_add(fitted)
+                        .context("cumulative training positions overflow")?;
                     training
                 }
                 Action::Repack | Action::Ablation { .. } => continue,
@@ -104,7 +117,8 @@ impl Artifact {
                 .context("cumulative training time overflow")?;
             latest = Some(TrainingMetadata {
                 elapsed_ns: elapsed,
-                ..*training
+                positions,
+                warm: training.warm,
             });
         }
         latest.context("missing training history")
@@ -134,6 +148,7 @@ impl TrainingData {
         Ok(Self {
             source: source.into(),
             samples_blake3: hash.finalize().to_hex().to_string(),
+            group_positions: None,
             selection: toml::Table::new(),
         })
     }
@@ -241,6 +256,44 @@ mod tests {
     }
 
     #[test]
+    fn imported_counts_are_excluded_and_repeat_fits_accumulate() {
+        let mut parent = Artifact::append(
+            None,
+            KRvKB,
+            Action::Imported {
+                training: TrainingMetadata {
+                    warm: true,
+                    positions: 921,
+                    elapsed_ns: 50,
+                },
+            },
+        );
+        assert_eq!(parent.training().unwrap().positions, 0);
+        for n in 1..=2 {
+            parent.hash = blake3::hash(b"seed").to_string();
+            parent = Artifact::fit(Some(parent), KRvKB, step(&[10, 20]), 2, 7);
+            let total = parent.training().unwrap();
+            assert_eq!(total.positions, 2 * n);
+            assert_eq!(total.elapsed_ns, 50 + 7 * n);
+        }
+    }
+
+    #[test]
+    fn each_pooled_checkpoint_counts_the_rows_that_trained_its_network() {
+        for contribution in [0, 1, 2] {
+            let mut pooled = step(&[10, 20]);
+            pooled.data.group_positions = Some(2);
+            let mut model = Artifact::fit(None, KRvKB, pooled, contribution, 1);
+            model.hash = blake3::hash(b"pooled").to_string();
+            let saved = toml::to_string(&model).unwrap();
+            let model: Artifact = toml::from_str(&saved).unwrap();
+            assert_eq!(model.training().unwrap().positions, 2);
+            let tuned = Artifact::fit(Some(model), KRvKB, step(&[30]), 1, 1);
+            assert_eq!(tuned.training().unwrap().positions, 3);
+        }
+    }
+
+    #[test]
     fn inherited_steps_preserve_data_and_costs_through_toml() {
         let mut parent = Artifact::fit(None, KRvKB, step(&[20, 30]), 2, 17);
         parent.hash = blake3::hash(b"old").to_string();
@@ -275,7 +328,7 @@ mod tests {
             read.training().unwrap(),
             TrainingMetadata {
                 warm: true,
-                positions: 1,
+                positions: 3,
                 elapsed_ns: 29
             }
         );

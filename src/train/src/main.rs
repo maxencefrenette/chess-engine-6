@@ -225,25 +225,43 @@ fn save_seeds(
     for (checkpoint, prior, id) in checkpoints {
         let result = &mut results[id.index()];
         let n = result.positions;
+        let fitted = result
+            .step
+            .as_ref()
+            .and_then(|step| step.data.group_positions)
+            .unwrap_or(n);
         let artifact = match result.step.take() {
             Some(step) => Artifact::fit(prior, id, step, n, budget.allocate(n.into())),
             None => prior.context("missing pass-through weights")?.repack(id),
         };
-        total += Duration::from_nanos(checkpoint.publish(artifact)?.elapsed_ns);
+        let metadata = checkpoint.publish(artifact)?;
+        total += Duration::from_nanos(metadata.elapsed_ns);
+        println!(
+            "{}: {fitted} fitted positions, {} tracked total",
+            id.name(),
+            metadata.positions
+        );
     }
     report_time(elapsed, positions, total);
     Ok(())
 }
 
-fn report_fit(id: EvaluatorId, n: usize, loss: TrainingLoss, warm: bool, distilled: bool) {
+fn report_fit(
+    id: EvaluatorId,
+    n: usize,
+    loss: TrainingLoss,
+    meta: chess_eval::TrainingMetadata,
+    distilled: bool,
+) {
     println!(
-        "{} ({n} positions): {:.7} -> {:.7} nats  {}",
+        "{} ({n} positions, {} tracked total): {:.7} -> {:.7} nats  {}",
         id.name(),
+        meta.positions,
         loss.before / n as f64,
         loss.after / n as f64,
         if distilled {
             "distilled"
-        } else if !warm {
+        } else if !meta.warm {
             "initialized"
         } else if loss.after < loss.before {
             "saved"
@@ -405,7 +423,7 @@ fn main() -> Result<()> {
             .with_context(|| format!("saving {}", id.name()))?;
         total += Duration::from_nanos(metadata.elapsed_ns);
         training.add(n, loss);
-        report_fit(id, n, loss, metadata.warm, args.distill);
+        report_fit(id, n, loss, metadata, args.distill);
     }
     println!("WDL cross-entropy (±{limit} cp)");
     training.report("Training");

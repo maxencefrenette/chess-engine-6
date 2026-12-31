@@ -24,6 +24,15 @@ and a BLAKE3 fingerprint of the ordered boards, turns, targets and score
 scales. For a pooled GPU fit the fingerprint covers the entire group's
 stream after shuffling and dropping short batches. `group_positions` counts
 those rows, while `training.positions` counts this evaluator's contribution.
+The benchmark sums fitted positions across each file’s `fit` steps.
+Imported history contributes zero tracked positions because its lifetime count
+is unknown. Warm starts inherit tracked positions. Repeated fits count again,
+while repacks and ablations add none. Independent fits count `training.positions`.
+Each file that receives a pooled network counts the full `group_positions`
+because all those samples trained its weights. Other networks in the same GPU
+batch receive no charge for those rows. The `elo_per_million_positions`
+penalty in `config/eval.toml` applies to the change in this sum.
+
 Keep the source data to reproduce a fit. The fingerprint lets you check
 whether a later run used the same examples.
 

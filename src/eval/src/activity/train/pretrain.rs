@@ -332,7 +332,8 @@ impl EvalState {
                 let data = TrainingData {
                     source: source.into(),
                     samples_blake3: hash.finalize().to_hex().to_string(),
-                    selection: toml::toml! { group = (members) group_positions = (positions) },
+                    group_positions: Some(positions),
+                    selection: toml::toml! { group = (members) },
                 };
                 for id in &group.members {
                     results[id.index()].step = Some(TrainingStep {

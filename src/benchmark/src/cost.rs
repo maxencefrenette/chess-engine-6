@@ -5,7 +5,7 @@ use serde::{Deserialize, Serialize};
 #[derive(Default, Serialize, Deserialize)]
 pub struct Training {
     elapsed_ns: u64,
-    positions: u64,
+    tracked_positions: u64,
     warm: usize,
     cold: usize,
 }
@@ -13,7 +13,7 @@ pub struct Training {
 impl Training {
     pub fn add(&mut self, meta: TrainingMetadata) {
         self.elapsed_ns += meta.elapsed_ns;
-        self.positions += meta.positions;
+        self.tracked_positions += meta.positions;
         self.warm += usize::from(meta.warm);
         self.cold += usize::from(!meta.warm);
     }
@@ -56,9 +56,9 @@ impl Costs {
         );
         if let Some(run) = &self.training {
             println!(
-                "Cumulative training time: {:.3} s, {} positions in latest fits ({})",
+                "Cumulative training time: {:.3} s, {} tracked fitted positions (latest fits: {})",
                 run.elapsed_ns as f64 / 1e9,
-                run.positions,
+                run.tracked_positions,
                 run.start()
             );
         }
@@ -159,8 +159,7 @@ impl Penalties {
             (
                 "Million fitted positions",
                 self.elo_per_million_positions,
-                runs.filter(|(a, b)| a.start() == b.start())
-                    .map(|(a, b)| (a.positions as f64 - b.positions as f64) / 1e6),
+                runs.map(|(a, b)| (a.tracked_positions as f64 - b.tracked_positions as f64) / 1e6),
             ),
         ]
     }
@@ -182,12 +181,12 @@ mod tests {
         }
         let total = training.nonempty().unwrap();
         assert_eq!(total.start(), "mixed");
-        assert_eq!((total.positions, total.elapsed_ns), (84, 34));
+        assert_eq!((total.tracked_positions, total.elapsed_ns), (84, 34));
         assert!(Training::default().nonempty().is_none());
     }
 
     #[test]
-    fn compare_cumulative_time_across_start_types() {
+    fn compare_cumulative_time_and_positions_across_start_types() {
         let rates = Penalties {
             elo_per_weighted_mib: 2.,
             elo_per_training_minute: 3.,
@@ -199,7 +198,7 @@ mod tests {
             uncompressed_bytes: (n as u64) << 29,
             training: Some(Training {
                 elapsed_ns: 30_000_000_000 * n as u64,
-                positions: 1_000_000 * n as u64,
+                tracked_positions: 1_000_000 * n as u64,
                 warm: n,
                 ..Training::default()
             }),
@@ -215,7 +214,7 @@ mod tests {
         let selected = rates.changes(&new, &old, 0.25).map(|(_, _, delta)| delta);
         assert_eq!(selected, [Some(-0.25), Some(0.5), Some(0.5), Some(1.)]);
         new.training.as_mut().unwrap().cold = 1;
-        assert_eq!(&changes(&new)[2..], &[Some(1.5), None]);
+        assert_eq!(&changes(&new)[2..], &[Some(1.5), Some(4.)]);
         new.training = None;
         assert_eq!(&changes(&new)[2..], &[None, None]);
     }
