@@ -1,4 +1,8 @@
-/build/
+/build/stockfish-src/
+/build/chess_eval.h
+/build/stockfish-rust
+/build/stockfish-capture
+/build/stockfish-experiment
 /target/
 /results/
 /data/
