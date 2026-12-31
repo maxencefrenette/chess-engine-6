@@ -1,6 +1,7 @@
 //! Mini-batch training uses floating-point weights. Only accept the rounded
 //! candidate after evaluating the same integer path used in search.
 mod frame;
+mod pretrain;
 
 use super::*;
 use crate::{TrainingLoss, total_error};
@@ -52,6 +53,7 @@ struct Dense {
     base: [f32; 2],
 }
 
+#[derive(Clone)]
 struct Network {
     table: Vec<[f32; WIDTH]>,
     dense: Dense,
@@ -300,7 +302,7 @@ impl Random {
         (2.0 * self.next() as f32 / u32::MAX as f32 - 1.0) * radius
     }
 
-    fn shuffle(&mut self, ids: &mut [usize]) {
+    fn shuffle<T>(&mut self, ids: &mut [T]) {
         for n in (2..=ids.len()).rev() {
             let index = (u64::from(self.next()) * n as u64) >> 32;
             ids.swap(n - 1, index as usize);

@@ -9,7 +9,7 @@ clap = { version = "4", features = ["derive"] }
 anyhow = "1"
 rayon = "1"
 chess-eval = { path = "../eval", features = ["training"] }
-chess-dataset = { path = "../dataset", features = ["polars"] }
+chess-dataset = { path = "../dataset", features = ["polars","binpack"] }
 
 [lints]
 workspace = true

@@ -1,3 +1,5 @@
+#[cfg(feature = "binpack")]
+pub mod binpack;
 use chess_eval::{EvalBoard, Sample};
 
 #[cfg(feature = "polars")]

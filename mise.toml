@@ -120,3 +120,8 @@ run = 'RUSTFLAGS="-C target-cpu=native" cargo run --quiet --release --locked -p 
 [tasks.convert]
 description = "Convert a binpack to Parquet [input.binpack [output-directory]]"
 run = "cargo run --quiet --release --locked -p chess-convert --"
+
+[tasks.pretrain]
+tools = { "conda:cuda-toolkit" = "13.2.2" }
+description = "Stream binpack pretraining on the GPU --from DIR [--chunks N] [--weights DIR] [evaluators...]"
+run = 'LD_LIBRARY_PATH="$(mise where conda:cuda-toolkit@13.2.2)/lib:${LD_LIBRARY_PATH:-}" RUSTFLAGS="-C target-cpu=native" cargo run --quiet --release --locked -p chess-train -- --pretrain'

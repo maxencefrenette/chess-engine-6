@@ -50,6 +50,7 @@ fn config(root: &Path, train_positions: usize, test_positions: usize) -> Scan {
     Scan {
         dataset: Dataset {
             parquet: root.into(),
+            binpack: Default::default(),
             train_positions,
             test_positions,
             validation_only: false,
@@ -190,5 +191,30 @@ fn full_board_round_trips_through_all_twelve_bitboards() -> Result<()> {
         Ok(())
     })?;
     assert_eq!(seen, 1);
+    Ok(())
+}
+
+#[test]
+fn streaming_excludes_complete_validation_games_across_windows() -> Result<()> {
+    use chess_dataset::binpack::training_windows;
+    let tmp = tempfile::tempdir()?;
+    let input = tmp.path().join("test.binpack");
+    fs::write(&input, fixture()?.repeat(2))?;
+    let sizes = training_windows(&input, 0, 0, 28)?
+        .map(|w| w.map(|rows| rows.len()))
+        .collect::<Result<Vec<_>>>()?;
+    // 28 two-ply games. Games 10 and 20 belong to validation.
+    assert_eq!(sizes, [22, 22, 8]);
+    assert_eq!(
+        training_windows(&input, 0, 0, 10)?.next().unwrap()?.len(),
+        18
+    );
+    assert!(training_windows(&input, 0, 0, 29).is_err());
+    assert!(training_windows(&input, 12, 0, 8).is_err());
+    // Resume immediately before game 13. Game 20 must still be excluded.
+    assert_eq!(
+        training_windows(&input, 12, 12, 8)?.next().unwrap()?.len(),
+        14
+    );
     Ok(())
 }

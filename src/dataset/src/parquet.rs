@@ -20,6 +20,7 @@ pub struct WdlConfig {
 #[derive(Deserialize)]
 pub struct Dataset {
     pub parquet: PathBuf,
+    pub binpack: PathBuf,
     pub train_positions: usize,
     pub test_positions: usize,
     #[serde(skip)]

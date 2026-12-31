@@ -7,8 +7,18 @@ use std::{fs, path::Path};
 #[serde(deny_unknown_fields)]
 pub struct TrainingConfig {
     pub(crate) activity: ActivityConfig,
+    pub(crate) pretraining: PretrainingConfig,
     pub(crate) trees: TreeConfig,
     pub(crate) rook_minor: RookMinorConfig,
+}
+
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+pub(crate) struct PretrainingConfig {
+    pub batch_size: usize,
+    pub resume_rate: f32,
+    pub epsilon: f32,
+    pub groups: Vec<Vec<String>>,
 }
 
 #[derive(Deserialize)]
@@ -59,6 +69,18 @@ impl TrainingConfig {
     }
 
     fn validate(&self) -> Result<()> {
+        let p = &self.pretraining;
+        ensure!(
+            (1..=16384).contains(&p.batch_size),
+            "invalid pretraining batch size or epochs"
+        );
+        let mut names = std::collections::HashSet::new();
+        for group in &p.groups {
+            ensure!(
+                group.len() > 1 && group.iter().all(|name| names.insert(name)),
+                "invalid or duplicate pretraining group member"
+            );
+        }
         let a = &self.activity;
         ensure!(
             a.min_batch > 0
@@ -76,6 +98,8 @@ impl TrainingConfig {
             "warm decay must be between 0 and 1"
         );
         for rate in [
+            f64::from(p.resume_rate),
+            f64::from(p.epsilon),
             f64::from(a.cold_rate),
             f64::from(a.warm_rate),
             f64::from(a.warm_dense_multiplier),

@@ -1,35 +1,15 @@
 mod shard;
 
 use anyhow::{Context, Result, ensure};
+use chess_dataset::binpack::{Shard, index};
 use parquet::file::reader::{FileReader, SerializedFileReader};
 use polars::prelude::{ParquetWriter, df};
 use rayon::prelude::*;
-use shard::Shard;
 use std::{
     fs::{self, File},
     io::{Read, Seek, SeekFrom},
     path::{Path, PathBuf},
 };
-
-// A binpack chunk always starts a new sequence. Index the chunk boundaries
-// once so workers can decode independent byte ranges without splitting games.
-fn index(file: &mut File) -> Result<Vec<u64>> {
-    let len = file.metadata()?.len();
-    let mut ends = vec![0];
-    let mut end = 0;
-    ensure!(len > 0, "empty binpack");
-    while end < len {
-        let mut header = [0; 8];
-        file.read_exact(&mut header)?;
-        ensure!(&header[..4] == b"BINP", "invalid binpack at byte {end}");
-        let size = u32::from_le_bytes(header[4..].try_into()?);
-        end += 8 + u64::from(size);
-        ensure!(size > 0 && end <= len, "invalid chunk ending at byte {end}");
-        file.seek(SeekFrom::Start(end))?;
-        ends.push(end);
-    }
-    Ok(ends)
-}
 
 fn convert(input: &Path, output: &Path, limit: usize) -> Result<()> {
     let mut file = File::open(input)?;
@@ -67,7 +47,7 @@ fn convert(input: &Path, output: &Path, limit: usize) -> Result<()> {
                     file.seek(SeekFrom::Start(pair[0]))?;
                     let mut bytes = vec![0; (pair[1] - pair[0]) as usize];
                     file.read_exact(&mut bytes)?;
-                    Shard::decode(bytes)
+                    Shard::decode(&bytes)
                 })
                 .collect::<Result<Vec<_>>>()?;
             let (n, count, done) = shard::write(parts, sequences, tmp.path(), limit - rows)?;

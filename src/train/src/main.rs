@@ -4,7 +4,10 @@ use chess_eval::TrainingMetadata;
 use chess_eval::{EvalState, Evaluator, EvaluatorId, TrainingConfig, TrainingLoss, total_error};
 use clap::Parser;
 use rayon::prelude::*;
-use std::{path::Path, time::Instant};
+use std::{
+    path::Path,
+    time::{Duration, Instant},
+};
 
 #[derive(Default)]
 struct Totals {
@@ -61,10 +64,27 @@ fn fit(
 #[derive(Parser)]
 #[command(about = "Fit evaluator weights without overwriting existing files")]
 struct Args {
-    /// Output directory for new files.
-    #[arg(long, default_value = "weights", value_name = "DIR")]
+    /// Continue activity training from --from on the GPU using the binpack.
+    #[arg(long, requires = "from", conflicts_with_all = ["train_positions", "test_positions"])]
+    pretrain: bool,
+    /// Read N consecutive binpack chunks (default: 352 windows of 12).
+    #[arg(long, requires = "pretrain")]
+    chunks: Option<usize>,
+    /// Resume at this chunk using the matching sequence offset.
+    #[arg(long, requires_all = ["pretrain", "offset"])]
+    start: Option<usize>,
+    /// Number of sequences before the resumed chunk, including held-out games.
+    #[arg(long, requires = "start")]
+    offset: Option<usize>,
+    /// Output directory for new files. Pretraining defaults to build/pretrained.
+    #[arg(
+        long,
+        default_value = "weights",
+        default_value_if("pretrain", "true", "build/pretrained"),
+        value_name = "DIR"
+    )]
     weights: std::path::PathBuf,
-    /// Require starting weights from this directory. Defaults to weights/ when available.
+    /// Require weights from this directory. Only fine-tuning auto-loads weights/.
     #[arg(long, value_name = "DIR")]
     from: Option<std::path::PathBuf>,
     /// Initialize selected targets from one compatible evaluator in the source directory.
@@ -88,14 +108,19 @@ fn initialize(
     output: &Path,
     source: Option<&Path>,
     init_from: Option<&str>,
-) -> Result<(EvalState, Vec<EvaluatorId>)> {
+    pretrain: bool,
+) -> Result<(EvalState, Vec<Option<TrainingMetadata>>)> {
     // Check the entire selection before scanning Parquet. The final save also
     // refuses existing files in case two runs race for the same destination.
-    let mut state = EvalState::empty();
+    let mut state = if pretrain {
+        EvalState::for_pretraining()
+    } else {
+        EvalState::empty()
+    };
     let seed = init_from.map(Targets::source).transpose()?;
     let dir = source.unwrap_or(Path::new("weights"));
     let mut inputs = Vec::new();
-    let mut cold = Vec::new();
+    let mut history = vec![None; EvaluatorId::all().count()];
     for (id, model) in state.instances().filter(|(id, _)| targets.matches(*id)) {
         let path = id.weight_path(output);
         ensure!(
@@ -106,17 +131,21 @@ fn initialize(
         let input = seed.unwrap_or(id).weight_path(dir);
         if seed.is_some() || source.is_some() || input.try_exists()? || input.is_symlink() {
             inputs.push((id, model, input));
-        } else {
-            cold.push(id);
         }
     }
-    inputs.into_par_iter().try_for_each(|(id, model, input)| {
-        model
-            .load(&input)
-            .map(|_| ())
-            .with_context(|| format!("initializing {}", id.name()))
-    })?;
-    Ok((state, cold))
+    let loaded = inputs
+        .into_par_iter()
+        .map(|(id, model, input)| {
+            model
+                .load(&input)
+                .map(|meta| (id, meta))
+                .with_context(|| format!("initializing {}", id.name()))
+        })
+        .collect::<Result<Vec<_>>>()?;
+    for (id, meta) in loaded {
+        history[id.index()] = Some(meta);
+    }
+    Ok((state, history))
 }
 
 fn score_fixed(
@@ -145,24 +174,86 @@ fn score_fixed(
     Ok((training, validation))
 }
 
+fn save_seeds(
+    state: &mut EvalState,
+    history: &[Option<TrainingMetadata>],
+    counts: &[u64],
+    output: &Path,
+    started: Instant,
+) -> Result<()> {
+    let checkpoints = state
+        .instances()
+        .filter_map(|(id, model)| history[id.index()].map(|prior| (id, model, prior)))
+        .collect::<Vec<_>>()
+        .into_par_iter()
+        .map(|(id, model, prior)| {
+            let checkpoint = model.prepare(&id.weight_path(output))?;
+            Ok((checkpoint, prior, counts[id.index()]))
+        })
+        .collect::<Result<Vec<_>>>()?;
+    let elapsed = started.elapsed();
+    let positions = counts.iter().sum::<u64>();
+    ensure!(
+        positions > 0,
+        "no full training batches for selected evaluators"
+    );
+    let mut budget = Budget {
+        wall_ns: elapsed.as_nanos() as u64,
+        work_ns: positions.into(),
+    };
+    let mut total = Duration::ZERO;
+    for (checkpoint, prior, n) in checkpoints {
+        // Specialists outside the GPU recipe pass through unchanged.
+        let metadata = if n == 0 {
+            prior
+        } else {
+            TrainingMetadata::after_step(Some(prior), n, budget.allocate(n.into()))?
+        };
+        total += Duration::from_nanos(metadata.elapsed_ns);
+        checkpoint.publish(metadata)?;
+    }
+    report_time(elapsed, positions, total);
+    Ok(())
+}
+
+fn report_time(elapsed: Duration, positions: u64, total: Duration) {
+    println!(
+        "Training run: {:.3} s, {positions} fitted positions",
+        elapsed.as_secs_f64()
+    );
+    println!(
+        "Cumulative training time for saved weights: {:.3} s",
+        total.as_secs_f64()
+    );
+}
+
 fn main() -> Result<()> {
-    let Args {
-        weights: output,
-        from: source,
-        init_from,
-        train_positions,
-        test_positions,
-        list,
-        evaluators,
-    } = Args::parse();
+    let args = Args::parse();
+    let output = args.weights;
     let started = Instant::now();
-    let Some(targets) = Targets::select(Task::Train, evaluators, list)? else {
+    let Some(targets) = Targets::select(Task::Train, args.evaluators, args.list)? else {
         return Ok(());
     };
-    let (mut state, cold) = initialize(&targets, &output, source.as_deref(), init_from.as_deref())?;
-    let config = Config::sample(train_positions, test_positions)?;
+    let (mut state, history) = initialize(
+        &targets,
+        &output,
+        args.from.as_deref(),
+        args.init_from.as_deref(),
+        args.pretrain,
+    )?;
+    let config = Config::sample(args.train_positions, args.test_positions)?;
     let limit = config.wdl.limit_cp;
     let settings = TrainingConfig::load(Path::new("config/train.toml"))?;
+    if args.pretrain {
+        let stream = chess_dataset::binpack::training_windows(
+            &config.dataset.binpack,
+            args.start.unwrap_or_default(),
+            args.offset.unwrap_or_default(),
+            args.chunks.unwrap_or(352 * 12),
+        )?;
+        let counts = state.pretrain(|id| targets.matches(id), stream, limit, &settings)?;
+        return save_seeds(&mut state, &history, &counts, &output, started);
+    }
     let partitions = config.partitions(&targets)?;
     let (mut training, mut validation) = score_fixed(&state, &partitions, limit)?;
     let results = state
@@ -198,6 +289,7 @@ fn main() -> Result<()> {
             .sum(),
     };
     let mut positions = 0;
+    let mut total = Duration::ZERO;
     for (group, loss, valid, checkpoint, work) in results {
         let id = group.evaluator;
         validation.add(group.validation.height(), valid);
@@ -206,21 +298,19 @@ fn main() -> Result<()> {
             continue;
         };
         let name = id.name();
-        positions += n;
-        let initialize = cold.contains(&id);
+        let previous = history[id.index()];
+        positions += n as u64;
+        let metadata = TrainingMetadata::after_step(previous, n as u64, budget.allocate(work))?;
+        total += Duration::from_nanos(metadata.elapsed_ns);
         checkpoint
-            .publish(TrainingMetadata {
-                positions: n as u64,
-                warm: !initialize,
-                elapsed_ns: budget.allocate(work),
-            })
+            .publish(metadata)
             .with_context(|| format!("saving {name}"))?;
         training.add(n, loss);
         println!(
             "{name} ({n} positions): {:.7} -> {:.7} nats  {}",
             loss.before / n as f64,
             loss.after / n as f64,
-            if initialize {
+            if previous.is_none() {
                 "initialized"
             } else if loss.after < loss.before {
                 "saved"
@@ -232,10 +322,7 @@ fn main() -> Result<()> {
     println!("WDL cross-entropy (±{limit} cp)");
     training.report("Training");
     validation.report("Validation");
-    println!(
-        "Training run: {:.3} s, {positions} fitted positions",
-        elapsed.as_secs_f64()
-    );
+    report_time(elapsed, positions, total);
     Ok(())
 }
 
@@ -280,4 +367,13 @@ fn directory_flags_require_unique_values() {
     let args = Args::try_parse_from(["train", "endgame", "--weights", "results/run-1"]).unwrap();
     assert_eq!(args.evaluators, ["endgame"]);
     assert_eq!(args.weights, Path::new("results/run-1"));
+}
+
+#[test]
+fn pretraining_does_not_target_engine_weights_by_default() {
+    assert!(Args::try_parse_from(["train", "--pretrain"]).is_err());
+    let args = Args::try_parse_from(["train", "--pretrain", "--from", "seed"]).unwrap();
+    assert_eq!(args.weights, Path::new("build/pretrained"));
+    let args = Args::try_parse_from(["train"]).unwrap();
+    assert_eq!(args.weights, Path::new("weights"));
 }

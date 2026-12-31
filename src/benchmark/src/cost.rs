@@ -56,7 +56,7 @@ impl Costs {
         );
         if let Some(run) = &self.training {
             println!(
-                "Training cost: {:.3} s, {} fitted positions ({})",
+                "Cumulative training time: {:.3} s, {} positions in latest fits ({})",
                 run.elapsed_ns as f64 / 1e9,
                 run.positions,
                 run.start()
@@ -136,11 +136,7 @@ impl Penalties {
         old: &Costs,
         share: f64,
     ) -> [(&'static str, f64, Option<f64>); 4] {
-        let runs = new
-            .training
-            .as_ref()
-            .zip(old.training.as_ref())
-            .filter(|(a, b)| a.start() == b.start());
+        let runs = new.training.as_ref().zip(old.training.as_ref());
         [
             (
                 "Weighted MiB",
@@ -163,7 +159,8 @@ impl Penalties {
             (
                 "Million fitted positions",
                 self.elo_per_million_positions,
-                runs.map(|(a, b)| (a.positions as f64 - b.positions as f64) / 1e6),
+                runs.filter(|(a, b)| a.start() == b.start())
+                    .map(|(a, b)| (a.positions as f64 - b.positions as f64) / 1e6),
             ),
         ]
     }
@@ -190,7 +187,7 @@ mod tests {
     }
 
     #[test]
-    fn only_compare_matching_training_runs() {
+    fn compare_cumulative_time_across_start_types() {
         let rates = Penalties {
             elo_per_weighted_mib: 2.,
             elo_per_training_minute: 3.,
@@ -218,7 +215,7 @@ mod tests {
         let selected = rates.changes(&new, &old, 0.25).map(|(_, _, delta)| delta);
         assert_eq!(selected, [Some(-0.25), Some(0.5), Some(0.5), Some(1.)]);
         new.training.as_mut().unwrap().cold = 1;
-        assert_eq!(&changes(&new)[2..], &[None, None]);
+        assert_eq!(&changes(&new)[2..], &[Some(1.5), None]);
         new.training = None;
         assert_eq!(&changes(&new)[2..], &[None, None]);
     }

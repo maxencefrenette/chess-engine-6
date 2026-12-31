@@ -1,0 +1,176 @@
+// ACT4 uses a 64-channel feature table and a 16-unit hidden layer.
+constexpr int W = 64, H = 16;
+static constexpr int dense = 2 * W + 2 * W * H + 2 * H + 3;
+// Matches Rust Item. Feature offsets are relative to one training group.
+struct Item {
+    unsigned int offset;
+    unsigned char us, them;
+    signed char mat, cap;
+    float target, slope, scale;
+};
+static_assert(sizeof(Item) == 20);
+__device__ inline float clip(float x) { return fmaxf(0.f, fminf(1.f, x)); }
+__device__ inline float logistic(float x) { return 1.f / (1.f + __expf(-x)); }
+extern "C" __global__ void project(const unsigned short *idx, const Item *data,
+                                   const float *weights, float *sums, float *inputs, int count,
+                                   int rows) {
+    int t = blockIdx.x * blockDim.x + threadIdx.x;
+    int i = t / W, x = t % W, y = x ^ (W / 2);
+    if (i >= count)
+        return;
+    Item r = data[i];
+    const unsigned short *u = idx + r.offset;
+    float a = 0, b = 0;
+#pragma unroll 4
+    for (int j = 0; j < r.us; j++)
+        a += weights[(int)u[j] * W + x];
+    u += r.us;
+#pragma unroll 4
+    for (int j = 0; j < r.them; j++)
+        b += weights[(int)u[j] * W + y];
+    const float *bias = weights + rows * W;
+    const float *cross = bias + W;
+    int ax = i * W * 2 + x, by = i * W * 2 + W + y;
+    sums[ax] = a;
+    sums[by] = b;
+    inputs[ax] =
+        floorf(128.f * clip(a + fmaxf(-31.9921875f, fminf(31.9921875f, b)) * cross[x] + bias[x]) +
+               .5f) /
+        128.f;
+    inputs[by] =
+        floorf(128.f * clip(b + fmaxf(-31.9921875f, fminf(31.9921875f, a)) * cross[y] + bias[y]) +
+               .5f) /
+        128.f;
+}
+extern "C" __global__ void loss(const Item *data, const float *weights, const float *hidden,
+                                float *readout_grad, float *dh, int count, int rows, float limit,
+                                float *scores) {
+    int i = blockIdx.x * blockDim.x + threadIdx.x;
+    if (i >= count)
+        return;
+    Item r = data[i];
+    const float *hb = weights + (rows + 2) * W + 2 * W * H;
+    const float *o = hb + H;
+    const float *base = o + H;
+    float val = base[0] + base[1] * r.mat + base[2] * r.cap;
+    float act[H];
+#pragma unroll
+    for (int j = 0; j < H; j++) {
+        act[j] = fmaxf(0.f, hidden[i * H + j] + hb[j]);
+        val += act[j] * o[j];
+    }
+    float z = roundf(val * 300.f) * (r.scale / 300.f);
+    float zc = fminf(limit, fmaxf(-limit, z));
+    float q = r.target * .01f;
+    float w = logistic(r.slope * (zc - 1.f)), l = logistic(r.slope * (-zc - 1.f)),
+          tw = logistic(r.slope * (q - 1.f)), tl = logistic(r.slope * (-q - 1.f));
+    float d = r.slope * ((w - tw) * (1.f - tl) - (l - tl) * (1.f - tw));
+    if (scores)
+        scores[i] = val;
+    d *= r.scale;
+#pragma unroll
+    for (int j = 0; j < H; j++) {
+        dh[i * H + j] = (act[j] > 0.f) ? d * o[j] : 0.f;
+        readout_grad[i * (H + 3) + j] = d * act[j];
+    }
+    readout_grad[i * (H + 3) + H] = d;
+    readout_grad[i * (H + 3) + H + 1] = d * r.mat;
+    readout_grad[i * (H + 3) + H + 2] = d * r.cap;
+}
+extern "C" __global__ void backward(const unsigned short *idx, const Item *data,
+                                    const float *weights, const float *sums, const float *inputs,
+                                    const float *input_grad, float *g, float *proj_grad, int count,
+                                    int rows) {
+    int t = blockIdx.x * blockDim.x + threadIdx.x;
+    int i = t / W, x = t % W, y = x ^ (W / 2);
+    if (i >= count)
+        return;
+    Item r = data[i];
+    const unsigned short *u = idx + r.offset;
+    const float *cross = weights + (rows + 1) * W;
+    int ax = i * W * 2 + x, by = i * W * 2 + W + y;
+    int bx = i * W * 2 + W + x, ay = i * W * 2 + y;
+    float da = (inputs[ax] > 0 && inputs[ax] < 1) ? input_grad[ax] : 0;
+    float db = (inputs[by] > 0 && inputs[by] < 1) ? input_grad[by] : 0;
+    float dc = (inputs[bx] > 0 && inputs[bx] < 1) ? input_grad[bx] : 0;
+    proj_grad[ax] = da + dc;
+    proj_grad[bx] = da * sums[by] + dc * sums[ay];
+    float dx = da + db * cross[y], dy = db + da * cross[x];
+#pragma unroll 4
+    for (int j = 0; j < r.us; j++)
+        atomicAdd(g + (int)u[j] * W + x, dx);
+    u += r.us;
+#pragma unroll 4
+    for (int j = 0; j < r.them; j++)
+        atomicAdd(g + (int)u[j] * W + y, dy);
+}
+
+// Each block reduces one column of the bias, cross or output gradients.
+extern "C" __global__ void reduce(const float *proj, const float *dh, const float *head, float *g,
+                                  int n, int rows) {
+    int col = blockIdx.x;
+    int stride = 2 * W;
+    const float *src = proj;
+    int dst = rows * W + col;
+    if (col >= 2 * W) {
+        dst += 2 * W * H;
+        col -= 2 * W;
+        src = dh;
+        stride = H;
+        if (col >= H) {
+            col -= H;
+            src = head;
+            stride = H + 3;
+        }
+    }
+    __shared__ float partial[128];
+    int t = threadIdx.x;
+    float sum = 0;
+    for (int i = t; i < n; i += 128)
+        sum += src[i * stride + col];
+    partial[t] = sum;
+    __syncthreads();
+    for (int step = 64; step; step /= 2) {
+        if (t < step)
+            partial[t] += partial[t + step];
+        __syncthreads();
+    }
+    if (t == 0)
+        g[dst] = partial[0];
+}
+
+// Clamp the floating point table itself. Only round the inference copy.
+__device__ inline void quantize(float &w, float &out, int i, int table) {
+    if (i < table) {
+        w = fmaxf(-1.f, fminf(127.f / 128.f, w));
+        out = rintf(w * 128.f) / 128.f;
+    } else if (i < table + 2 * W + 2 * W * H) {
+        float scale = i < table + W ? 128.f : 4096.f;
+        out = fmaxf(-32768.f, fminf(32767.f, rintf(w * scale))) / scale;
+    } else
+        out = w;
+}
+
+extern "C" __global__ void bound(float *w, float *out, int table) {
+    int i = blockIdx.x * blockDim.x + threadIdx.x;
+    if (i < table + dense)
+        quantize(w[i], out[i], i, table);
+}
+
+extern "C" __global__ void update(float *w, float *out, float *grad, float *m, float *v, int table,
+                                  float alpha, float eps, float inv_batch) {
+    int i = blockIdx.x * blockDim.x + threadIdx.x;
+    if (i >= table + dense)
+        return;
+    float d = grad[i] * inv_batch;
+    grad[i] = 0;
+    float s = m[i] = m[i] * .9f + .1f * d;
+    float q = v[i] = v[i] * .995f + (1.f - .995f) * d * d;
+    w[i] -= alpha * s / (__fsqrt_rn(q) + (i < table ? eps : 1e-8f));
+    quantize(w[i], out[i], i, table);
+}
+extern "C" __global__ void average(float *avg, const float *w, int n) {
+    int i = blockIdx.x * blockDim.x + threadIdx.x;
+    if (i < n)
+        avg[i] = .9f * avg[i] + .1f * w[i];
+}

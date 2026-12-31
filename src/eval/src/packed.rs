@@ -7,10 +7,23 @@ pub(crate) const HEADER: usize = 24;
 pub struct TrainingMetadata {
     pub warm: bool,
     pub positions: u64,
+    /// Wall time attributed to this file across all training steps.
     pub elapsed_ns: u64,
 }
 
 impl TrainingMetadata {
+    #[cfg(feature = "training")]
+    pub fn after_step(previous: Option<Self>, positions: u64, elapsed_ns: u64) -> Result<Self> {
+        let prior = previous.map_or(0, |m| m.elapsed_ns);
+        Ok(Self {
+            warm: previous.is_some(),
+            positions,
+            elapsed_ns: prior.checked_add(elapsed_ns).ok_or_else(|| {
+                Error::new(ErrorKind::InvalidData, "cumulative training time overflow")
+            })?,
+        })
+    }
+
     #[cfg(feature = "training")]
     pub(crate) fn encode(self) -> [u8; HEADER] {
         let mut header = [0; HEADER];
@@ -53,4 +66,16 @@ pub fn unpack(bytes: &[u8]) -> Result<(TrainingMetadata, Vec<u8>)> {
     let metadata = TrainingMetadata::read(bytes)?;
     // At most 65,536 rows of 64 bytes plus the bitmap and dense layer.
     Ok((metadata, zstd::bulk::decompress(&bytes[HEADER..], 5 << 20)?))
+}
+
+#[cfg(feature = "training")]
+#[test]
+fn warm_steps_inherit_elapsed_time_only() {
+    let cold = TrainingMetadata::after_step(None, 100, 17).unwrap();
+    assert!(!cold.warm);
+    let warm = TrainingMetadata::after_step(Some(cold), 50, 12).unwrap();
+    let next = TrainingMetadata::after_step(Some(warm), 20, 4).unwrap();
+    assert!(next.warm);
+    assert_eq!((next.elapsed_ns, next.positions), (33, 20));
+    assert!(TrainingMetadata::after_step(Some(next), 1, u64::MAX).is_err());
 }

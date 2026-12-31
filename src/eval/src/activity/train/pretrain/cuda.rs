@@ -1,0 +1,315 @@
+//! One stream and shared scratch buffers. Only Adam and EMA state persist per group.
+use super::*;
+use cudarc::{
+    cublas::{
+        CudaBlas, Gemm, GemmConfig,
+        sys::cublasOperation_t as Op,
+        sys::cublasOperation_t::{CUBLAS_OP_N as N, CUBLAS_OP_T as T},
+    },
+    driver::{CudaContext, CudaFunction, CudaSlice, CudaStream, LaunchConfig, PushKernelArg},
+    nvrtc::{CompileOptions, compile_ptx_with_opts},
+};
+use std::sync::Arc;
+
+const DENSE: usize = size_of::<Dense>() / 4;
+const _: () = assert!(
+    WIDTH == 64 && HIDDEN == 16 && DENSE == 2211 && INPUT_SCALE == 128 && WEIGHT_SCALE == 4096
+);
+type Buffer = CudaSlice<f32>;
+
+// SAFETY: Item is repr(C), has no padding or pointers and matches kernels.cu.
+unsafe impl cudarc::driver::DeviceRepr for Item {}
+
+pub(super) struct Trainer {
+    weights: Buffer,
+    first: Buffer,
+    second: Buffer,
+    average: Buffer,
+    step: i32,
+}
+
+impl Trainer {
+    pub fn new(gpu: &Gpu, net: &Network) -> Result<Self> {
+        let mut weights = net.table.as_flattened().to_vec();
+        weights.extend_from_slice(bytemuck::cast_slice(std::slice::from_ref(&net.dense)));
+        let stream = &gpu.stream;
+        Ok(Self {
+            first: stream.alloc_zeros(weights.len())?,
+            second: stream.alloc_zeros(weights.len())?,
+            weights: stream.clone_htod(&weights)?,
+            average: stream.clone_htod(&weights)?,
+            step: 0,
+        })
+    }
+
+    pub fn finish(self, net: &mut Network) -> Result<()> {
+        let values = self.average.stream().clone_dtoh(&self.average)?;
+        anyhow::ensure!(
+            values.iter().all(|v| v.is_finite()),
+            "non-finite pretrained weights"
+        );
+        let (table, dense) = values.split_at(net.table.len() * WIDTH);
+        net.table.as_flattened_mut().copy_from_slice(table);
+        net.dense = bytemuck::pod_read_unaligned(bytemuck::cast_slice(dense));
+        Ok(())
+    }
+}
+
+pub(super) struct Gpu {
+    pub stream: Arc<CudaStream>,
+    blas: CudaBlas,
+    bound: CudaFunction,
+    project: CudaFunction,
+    loss: CudaFunction,
+    backward: CudaFunction,
+    reduce: CudaFunction,
+    update: CudaFunction,
+    average: CudaFunction,
+    rounded: Buffer,
+    gradient: Buffer,
+    sums: Buffer,
+    inputs: Buffer,
+    hidden: Buffer,
+    dh: Buffer,
+    readout: Buffer,
+    dx: Buffer,
+    projection: Buffer,
+    scores: Buffer,
+    batch: usize,
+    limit: f32,
+    epsilon: f32,
+}
+
+// cuBLAS uses column-major leading dimensions before transposition.
+fn product(m: i32, n: i32, k: i32, transa: Op, transb: Op) -> GemmConfig<f32> {
+    GemmConfig {
+        m,
+        n,
+        k,
+        transa,
+        transb,
+        lda: if transa == N { m } else { k },
+        ldb: if transb == N { k } else { n },
+        ldc: m,
+        alpha: 1.,
+        beta: 0.,
+    }
+}
+
+macro_rules! launch {
+    ($gpu:ident, $name:ident, $count:expr, $($arg:expr),+) => {{
+        let cfg = LaunchConfig {
+            block_dim: (128, 1, 1),
+            grid_dim: (($count as u32).div_ceil(128), 1, 1),
+            shared_mem_bytes: 0,
+        };
+        // SAFETY: arguments mirror kernels.cu and use the same stream as cuBLAS.
+        unsafe { $gpu.stream.launch_builder(&$gpu.$name)$(.arg($arg))+.launch(cfg) }?;
+    }}
+}
+
+impl Gpu {
+    pub fn new(config: &TrainingConfig, limit: i32) -> Result<Self> {
+        // Probe before cudarc's lazy symbol lookup, which panics on a missing library.
+        anyhow::ensure!(
+            unsafe {
+                cudarc::driver::sys::is_culib_present()
+                    && cudarc::nvrtc::sys::is_culib_present()
+                    && cudarc::cublas::sys::is_culib_present()
+            },
+            "CUDA driver, NVRTC and cuBLAS required. Use mise run pretrain"
+        );
+        let ctx = CudaContext::new(0)?;
+        let stream = ctx.default_stream();
+        let ptx = compile_ptx_with_opts(
+            include_str!("kernels.cu"),
+            CompileOptions {
+                options: vec!["--use_fast_math".into()],
+                ..Default::default()
+            },
+        )?;
+        let module = ctx.load_module(ptx)?;
+        let batch = config.pretraining.batch_size;
+        let scratch = |width| stream.alloc_zeros(batch * width);
+        let len = Profile::Attack.rows() * WIDTH + DENSE;
+        Ok(Self {
+            bound: module.load_function("bound")?,
+            project: module.load_function("project")?,
+            loss: module.load_function("loss")?,
+            backward: module.load_function("backward")?,
+            reduce: module.load_function("reduce")?,
+            update: module.load_function("update")?,
+            average: module.load_function("average")?,
+            rounded: stream.alloc_zeros(len)?,
+            gradient: stream.alloc_zeros(len)?,
+            sums: scratch(2 * WIDTH)?,
+            inputs: scratch(2 * WIDTH)?,
+            hidden: scratch(HIDDEN)?,
+            dh: scratch(HIDDEN)?,
+            readout: scratch(HIDDEN + 3)?,
+            dx: scratch(2 * WIDTH)?,
+            projection: scratch(2 * WIDTH)?,
+            scores: scratch(1)?,
+            blas: CudaBlas::new(stream.clone())?,
+            stream,
+            batch,
+            epsilon: config.pretraining.epsilon,
+            limit: limit as f32 / 100.,
+        })
+    }
+
+    fn step(&mut self, t: &mut Trainer, n: i32, lr: f32) -> Result<()> {
+        let len = t.weights.len() as i32;
+        let table = len - DENSE as i32;
+        t.step += 1;
+        let alpha = lr * (1. - 0.995f32.powi(t.step)).sqrt() / (1. - 0.9f32.powi(t.step));
+        let inv = 1. / n as f32;
+        launch!(
+            self,
+            update,
+            len,
+            &mut t.weights,
+            &mut self.rounded,
+            &mut self.gradient,
+            &mut t.first,
+            &mut t.second,
+            &table,
+            &alpha,
+            &self.epsilon,
+            &inv
+        );
+        Ok(())
+    }
+
+    pub fn train(&mut self, t: &mut Trainer, data: &Data, lr: f32) -> Result<()> {
+        if !data.items.is_empty() {
+            self.batches(t, data, lr)?;
+        }
+        // EMA advances once per window, even for groups with no full batch.
+        let len = t.weights.len() as i32;
+        launch!(self, average, len, &mut t.average, &t.weights, &len);
+        Ok(())
+    }
+
+    fn batches(&mut self, t: &mut Trainer, data: &Data, lr: f32) -> Result<()> {
+        let ids = self.stream.clone_htod(&data.ids)?;
+        let items = self.stream.clone_htod(&data.items)?;
+        let len = t.weights.len() as i32;
+        let table = len - DENSE as i32;
+        let rows = table / WIDTH as i32;
+        assert!(t.weights.len() <= self.rounded.len());
+        // SAFETY: signatures mirror kernels.cu. The table matches the profile
+        // used to extract ids. Scratch space covers the largest group and batch.
+        launch!(self, bound, len, &mut t.weights, &mut self.rounded, &table);
+        let start = table as usize + 2 * WIDTH;
+        let range = start..start + 2 * WIDTH * HIDDEN;
+        for i in (0..items.len()).step_by(self.batch) {
+            let end = (i + self.batch).min(items.len());
+            let data = items.slice(i..end);
+            let n = (end - i) as i32;
+            let w = 2 * WIDTH as i32;
+            let h = HIDDEN as i32;
+            let channels = n * WIDTH as i32;
+            launch!(
+                self,
+                project,
+                channels,
+                &ids,
+                &data,
+                &self.rounded,
+                &mut self.sums,
+                &mut self.inputs,
+                &n,
+                &rows
+            );
+            // Row-major X[n,w], A[w,h], Y[n,h]. cuBLAS sees their transposes.
+            let a = self.rounded.slice(range.clone());
+            let forward = product(h, n, w, N, N);
+            unsafe { self.blas.gemm(forward, &a, &self.inputs, &mut self.hidden) }?;
+            launch!(
+                self,
+                loss,
+                n,
+                &data,
+                &self.rounded,
+                &self.hidden,
+                &mut self.readout,
+                &mut self.dh,
+                &n,
+                &rows,
+                &self.limit,
+                &mut self.scores
+            );
+            let input = product(w, n, h, T, N);
+            unsafe { self.blas.gemm(input, &a, &self.dh, &mut self.dx) }?;
+            launch!(
+                self,
+                backward,
+                channels,
+                &ids,
+                &data,
+                &self.rounded,
+                &self.sums,
+                &self.inputs,
+                &self.dx,
+                &mut self.gradient,
+                &mut self.projection,
+                &n,
+                &rows
+            );
+            let weights = product(h, w, n, N, T);
+            unsafe {
+                self.blas.gemm(
+                    weights,
+                    &self.dh,
+                    &self.inputs,
+                    &mut self.gradient.slice_mut(range.clone()),
+                )
+            }?;
+            let reductions = w + 2 * h + 3;
+            launch!(
+                self,
+                reduce,
+                128 * reductions,
+                &self.projection,
+                &self.dh,
+                &self.readout,
+                &mut self.gradient,
+                &n,
+                &rows
+            );
+            self.step(t, n, lr)?;
+        }
+        Ok(())
+    }
+}
+
+#[test]
+#[ignore = "requires NVIDIA GPU, NVRTC and cuBLAS"]
+fn cuda_projection_agrees_with_integer_evaluation() -> Result<()> {
+    let profile = Profile::Opening;
+    let mut network = Network::zero(profile.rows());
+    network.initialize(&mut Random(233));
+    let model = network.quantize(profile)?;
+    let mut gpu = Gpu::new(&TrainingConfig::test(), 300)?;
+    let mut trainer = Trainer::new(&gpu, &Network::from_model(&model))?;
+    let mut data = Data::default();
+    let mut expected = Vec::new();
+    for fen in [
+        "rnbqkbnr/pppppppp/8/8/8/8/PPPPPPPP/RNBQKBNR",
+        "4k3/ppp5/3r4/5p2/4P3/8/PPP5/4K3",
+    ] {
+        let board = crate::bitboard::board(fen);
+        for white in [true, false] {
+            let s = Sample::from_units(board, white, 0, 300.);
+            data.push(&mut Features::default(), &s, profile, 300);
+            expected.push(model.eval(&board, white));
+        }
+    }
+    gpu.train(&mut trainer, &data, 0.000057)?;
+    let scores = gpu.stream.clone_dtoh(&gpu.scores)?;
+    for (value, score) in scores.into_iter().zip(expected) {
+        assert_eq!((value * UNITS).round() as i32, score);
+    }
+    Ok(())
+}
