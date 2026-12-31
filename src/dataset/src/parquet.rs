@@ -197,28 +197,26 @@ impl Dataset {
             // filtering, so selecting a model never changes its training examples.
             let mut seen = 0;
             let mut assigned = 0;
-            for group in files.partition_by_stable(["piece_count"], true)? {
-                seen += group.column("rows")?.i64()?.sum().unwrap() as usize;
+            let counts = files.column("piece_count")?.i64()?.no_null_iter();
+            let rows = files.column("rows")?.i64()?.no_null_iter();
+            for (pieces, rows) in counts.zip(rows) {
+                seen += rows as usize;
                 let end = (seen as u128 * count as u128 / total as u128) as usize;
                 let take = end - assigned;
                 assigned = end;
-                let pieces = group.column("piece_count")?.i64()?.get(0).unwrap() as u32;
-                if take == 0 || !targets.includes_count(pieces) {
+                if take == 0 || !targets.includes_count(pieces as u32) {
                     continue;
                 }
-                let paths = group
-                    .column("path")?
-                    .str()?
-                    .no_null_iter()
-                    .map(|path| PlRefPath::try_from_pathbuf(self.parquet.join(path)))
-                    .collect::<PolarsResult<Vec<_>>>()?;
+                let path = self
+                    .parquet
+                    .join(format!("piece_count={pieces}/{split}.parquet"));
                 let mut args = ScanArgsParquet {
                     glob: false,
                     schema: Some(schema().into()),
                     ..Default::default()
                 };
                 args.hive_options.try_parse_dates = false;
-                let scan = LazyFrame::scan_parquet_files(paths.into_iter().collect(), args)?
+                let scan = LazyFrame::scan_parquet(PlRefPath::try_from_pathbuf(path)?, args)?
                     .slice(0, take.try_into()?)
                     .filter(targets.material_predicate())
                     .select(
@@ -239,12 +237,10 @@ impl Dataset {
     }
 }
 
-const BITBOARDS: [&str; 12] = [
-    "wp", "wn", "wb", "wr", "wq", "wk", "bp", "bn", "bb", "br", "bq", "bk",
-];
+const BITBOARDS: [&str; 6] = ["w_low", "w_mid", "w_high", "b_low", "b_mid", "b_high"];
 
-// Per-color boards compress well on disk. Keep just a color mask and three
-// piece-type bit planes in memory while partitioning and training.
+// Each color has three planes. Swap the king and knight codes back to
+// the in-memory convention after combining the colors.
 fn pack(mut frame: DataFrame) -> Result<DataFrame> {
     let n = frame.height();
     let mut white = Vec::with_capacity(n);
@@ -252,20 +248,15 @@ fn pack(mut frame: DataFrame) -> Result<DataFrame> {
     let mut mid = Vec::with_capacity(n);
     let mut high = Vec::with_capacity(n);
     let bits = |name| frame.column(name)?.u64()?.cont_slice();
-    let [wp, wn, wb, wr, wq, wk, bp, bn, bb, br, bq, bk] = BITBOARDS
-        .map(bits)
-        .into_iter()
-        .collect::<PolarsResult<Vec<_>>>()?
-        .try_into()
-        .unwrap();
+    let [wl, wm, wh, bl, bm, bh] = BITBOARDS.map(bits);
+    let (wl, wm, wh, bl, bm, bh) = (wl?, wm?, wh?, bl?, bm?, bh?);
     for i in 0..n {
-        white.push(wp[i] | wn[i] | wb[i] | wr[i] | wq[i] | wk[i]);
-        let b = wb[i] | bb[i];
-        let q = wq[i] | bq[i];
-        let k = wk[i] | bk[i];
-        low.push(wp[i] | bp[i] | b | q);
-        mid.push(wn[i] | bn[i] | b | k);
-        high.push(wr[i] | br[i] | q | k);
+        white.push(wl[i] | wm[i] | wh[i]);
+        let a = wl[i] | bl[i];
+        let b = wm[i] | bm[i];
+        low.push(a);
+        mid.push(b);
+        high.push((wh[i] | bh[i]) ^ (b & !a));
     }
     for name in BITBOARDS {
         frame.drop_in_place(name)?;

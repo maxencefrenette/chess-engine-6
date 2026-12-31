@@ -104,6 +104,27 @@ fn capture_crosses_partitions_without_changing_split() -> Result<()> {
 }
 
 #[test]
+fn targeted_scan_skips_unrelated_piece_counts() -> Result<()> {
+    let tmp = tempfile::tempdir()?;
+    let input = tmp.path().join("test.binpack");
+    let output = tmp.path().join("out");
+    fs::write(&input, fixture()?)?;
+    convert(&input, &output, usize::MAX)?;
+    fs::remove_dir_all(output.join("piece_count=4"))?;
+
+    let targets = Targets::exact(vec![Targets::source("KBPvKN")?]);
+    let mut rows = [0; 2];
+    config(&output, 26, 2).for_each_batch(&targets, |data| {
+        for test in data.column("validation")?.bool()?.no_null_iter() {
+            rows[test as usize] += 1;
+        }
+        Ok(())
+    })?;
+    assert_eq!(rows, [13, 1]);
+    Ok(())
+}
+
+#[test]
 fn limit_and_sampling_keep_the_requested_splits() -> Result<()> {
     let tmp = tempfile::tempdir()?;
     let input = tmp.path().join("test.binpack");
@@ -120,34 +141,30 @@ fn limit_and_sampling_keep_the_requested_splits() -> Result<()> {
 }
 
 #[test]
-fn resume_checks_source_and_completeness() -> Result<()> {
+fn conversion_publishes_complete_files_and_protects_existing_data() -> Result<()> {
     let tmp = tempfile::tempdir()?;
     let input = tmp.path().join("test.binpack");
     let output = tmp.path().join("out");
-    let mut bytes = fixture()?;
+    let mut bytes = fixture()?.repeat(3);
     fs::write(&input, &bytes)?;
     convert(&input, &output, usize::MAX)?;
-    let mut config = config(&output, 26, 2);
-    fs::remove_file(output.join("_files"))?;
-    assert!(counts(&config).is_err());
-    convert(&input, &output, usize::MAX)?;
-    assert_eq!(counts(&config)?, [26, 2]);
-    let another = tmp.path().join("other.binpack");
-    fs::write(&another, &bytes)?;
-    assert!(convert(&another, &output, usize::MAX).is_err());
-    fs::remove_dir_all(output.join("block=00000/split=train/piece_count=5"))?;
+    let mut config = config(&output, 76, 8);
+    assert_eq!(counts(&config)?, [76, 8]);
     assert!(convert(&input, &output, usize::MAX).is_err());
+    fs::remove_file(output.join("piece_count=5/train.parquet"))?;
     assert!(counts(&config).is_err());
     config.dataset.validation_only = true;
-    assert_eq!(counts(&config)?, [0, 2]);
+    assert_eq!(counts(&config)?, [0, 8]);
+    let another = tmp.path().join("other.binpack");
     bytes.pop();
     fs::write(&another, &bytes)?;
     assert!(convert(&another, &tmp.path().join("bad"), usize::MAX).is_err());
+    assert!(!tmp.path().join("bad").exists());
     Ok(())
 }
 
 #[test]
-fn full_board_round_trips_through_all_twelve_bitboards() -> Result<()> {
+fn full_board_round_trips_through_six_planes() -> Result<()> {
     let tmp = tempfile::tempdir()?;
     let input = tmp.path().join("test.binpack");
     let output = tmp.path().join("out");

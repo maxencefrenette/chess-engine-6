@@ -20,16 +20,40 @@ pub fn index(file: &mut File) -> Result<Vec<u64>> {
     let mut end = 0;
     ensure!(len > 0, "empty binpack");
     while end < len {
-        let mut header = [0; 8];
-        file.read_exact(&mut header)?;
-        ensure!(&header[..4] == b"BINP", "invalid binpack at byte {end}");
-        let size = u32::from_le_bytes(header[4..].try_into()?);
-        end += 8 + u64::from(size);
-        ensure!(size > 0 && end <= len, "invalid chunk ending at byte {end}");
+        end = chunk_header(file, end, len)?.1;
         file.seek(SeekFrom::Start(end))?;
         ends.push(end);
     }
     Ok(ends)
+}
+
+fn chunk_header(file: &mut File, start: u64, len: u64) -> Result<([u8; 8], u64)> {
+    let mut header = [0; 8];
+    file.read_exact(&mut header)?;
+    ensure!(&header[..4] == b"BINP", "invalid binpack at byte {start}");
+    let size = u32::from_le_bytes(header[4..].try_into()?);
+    let end = start + 8 + u64::from(size);
+    ensure!(size > 0 && end <= len, "invalid chunk ending at byte {end}");
+    Ok((header, end))
+}
+
+/// Read consecutive chunks without indexing the unused tail of a capped input.
+pub fn chunks(mut file: File) -> Result<impl Iterator<Item = Result<Vec<u8>>>> {
+    let len = file.metadata()?.len();
+    let mut start = 0;
+    Ok(std::iter::from_fn(move || {
+        if start == len {
+            return None;
+        }
+        Some((|| {
+            let (header, end) = chunk_header(&mut file, start, len)?;
+            let mut bytes = vec![0; (end - start) as usize];
+            bytes[..8].copy_from_slice(&header);
+            file.read_exact(&mut bytes[8..])?;
+            start = end;
+            Ok(bytes)
+        })())
+    }))
 }
 
 #[derive(Clone, Copy)]

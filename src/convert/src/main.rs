@@ -1,161 +1,104 @@
 mod shard;
 
 use anyhow::{Context, Result, ensure};
-use chess_dataset::binpack::{Shard, index};
-use parquet::file::reader::{FileReader, SerializedFileReader};
+use chess_dataset::binpack::{Shard, chunks, validation};
 use polars::prelude::{ParquetWriter, df};
 use rayon::prelude::*;
 use std::{
     fs::{self, File},
-    io::{Read, Seek, SeekFrom},
     path::{Path, PathBuf},
 };
 
 fn convert(input: &Path, output: &Path, limit: usize) -> Result<()> {
-    let mut file = File::open(input)?;
-    let meta = file.metadata()?;
-    let source = format!(
-        "v2 {limit} {:?} {} {:?}",
-        input.canonicalize()?,
-        meta.len(),
-        meta.modified()?
-    );
-    let ends = index(&mut file)?;
-    fs::create_dir_all(output)?;
     ensure!(
-        fs::read_dir(output)?.next().is_none() || output.join("block=00000").is_dir(),
-        "choose an empty directory or resume a previous conversion"
+        !output.exists() || fs::read_dir(output)?.next().is_none(),
+        "choose an empty output directory"
     );
-    let mut files = Manifest::default();
+    let parent = output
+        .parent()
+        .filter(|p| !p.as_os_str().is_empty())
+        .unwrap_or(Path::new("."));
+    fs::create_dir_all(parent)?;
+    let tmp = tempfile::tempdir_in(parent)?;
+    let mut chunks = chunks(File::open(input)?)?;
+    let mut writers = (0..=32)
+        .flat_map(|pieces| ["train", "test"].map(move |split| shard::Partition::new(pieces, split)))
+        .collect::<Vec<_>>();
     let mut sequences = 0;
     let mut rows = 0;
-    let mut start = 0;
     let t = std::time::Instant::now();
-    for block in 0.. {
-        let end = (start + 128).min(ends.len() - 1);
-        let path = output.join(format!("block={block:05}"));
-        let stamp = format!("{source} {} {} {sequences}", ends[start], ends[end]);
-        let existing = path.try_exists()?;
-        let (n, count, done) = if existing {
-            resume(&path, &stamp)?
-        } else {
-            let tmp = tempfile::tempdir_in(output)?;
-            let parts = ends[start..=end]
-                .par_windows(2)
-                .map(|pair| {
-                    let mut file = File::open(input)?;
-                    file.seek(SeekFrom::Start(pair[0]))?;
-                    let mut bytes = vec![0; (pair[1] - pair[0]) as usize];
-                    file.read_exact(&mut bytes)?;
-                    Shard::decode(&bytes)
-                })
-                .collect::<Result<Vec<_>>>()?;
-            let (n, count, done) = shard::write(parts, sequences, tmp.path(), limit - rows)?;
-            if count == 0 {
-                break;
-            }
-            fs::write(
-                tmp.path().join("_source"),
-                format!("{stamp}\n{n}\n{count}\n{done}\n"),
-            )?;
-            fs::rename(tmp.path(), &path)?;
-            (n, count, done)
-        };
-        files.add_block(output, &path, count)?;
-        sequences += n;
-        rows += count;
-        start = end;
-        if !existing || done || end == ends.len() - 1 {
-            eprintln!(
-                "{end}/{} chunks, {sequences} sequences, {rows} positions in {:.1}s",
-                ends.len() - 1,
-                t.elapsed().as_secs_f64()
-            );
-        }
-        if done || end == ends.len() - 1 {
+    let mut done = false;
+    while !done {
+        let bytes = chunks.by_ref().take(24).collect::<Result<Vec<_>>>()?;
+        if bytes.is_empty() {
             break;
         }
-    }
-    ensure!(rows > 0, "no complete sequences fit in the position limit");
-    files.publish(output)
-}
-
-// Verify row counts before publishing the file list. The reader uses the
-// counts to sample proportionally without opening unrelated files.
-#[derive(Default)]
-struct Manifest {
-    splits: Vec<&'static str>,
-    pieces: Vec<i64>,
-    paths: Vec<String>,
-    rows: Vec<i64>,
-}
-
-impl Manifest {
-    fn add_block(&mut self, root: &Path, block: &Path, expected: usize) -> Result<()> {
-        let mut total = 0;
-        for split in ["train", "test"] {
-            let dir = block.join(format!("split={split}"));
-            if !dir.try_exists()? {
-                continue;
+        let shards = bytes
+            .par_iter()
+            .map(|b| Shard::decode(b))
+            .collect::<Result<Vec<_>>>()?;
+        let mut numbered = Vec::new();
+        for mut shard in shards {
+            let left = limit - rows;
+            if shard.rows.len() > left {
+                // Exclude the whole sequence containing the first omitted row.
+                let excluded = shard.rows[left].sequence;
+                shard
+                    .rows
+                    .truncate(shard.rows.partition_point(|r| r.sequence < excluded));
+                shard.sequences = excluded - 1;
+                done = true;
             }
-            for entry in fs::read_dir(dir)? {
-                let entry = entry?;
-                let pieces = entry
-                    .file_name()
-                    .to_str()
-                    .and_then(|s| s.strip_prefix("piece_count="))
-                    .context("invalid partition")?
-                    .parse()?;
-                let path = entry.path().join("positions.parquet");
-                let file = SerializedFileReader::new(File::open(&path)?)?;
-                let n = file.metadata().file_metadata().num_rows();
-                total += n;
-                self.splits.push(split);
-                self.pieces.push(pieces);
-                self.paths.push(
-                    path.strip_prefix(root)?
-                        .to_str()
-                        .context("invalid partition path")?
-                        .to_owned(),
-                );
-                self.rows.push(n);
+            rows += shard.rows.len();
+            let start = sequences;
+            sequences += shard.sequences;
+            numbered.push((start, shard));
+            if done || rows == limit {
+                done = true;
+                break;
             }
         }
-        ensure!(
-            total == expected as i64,
-            "incomplete block {}",
-            block.display()
+        // Preserve input order across chunks even when workers finish out of order.
+        let groups = numbered
+            .into_par_iter()
+            .map(|(start, shard)| {
+                let mut groups = vec![Vec::new(); 66];
+                for r in shard.rows {
+                    let b = r.position.board;
+                    let n = (b.white | b.black).count_ones() as usize;
+                    groups[2 * n + validation(start + r.sequence) as usize].push(r.position);
+                }
+                groups
+            })
+            .collect::<Vec<_>>();
+        writers.par_iter_mut().enumerate().try_for_each(|(i, w)| {
+            w.append(tmp.path(), groups.iter().flat_map(|g| g[i].iter().copied()))
+        })?;
+        eprintln!(
+            "{sequences} sequences, {rows} positions in {:.1}s",
+            t.elapsed().as_secs_f64()
         );
-        Ok(())
     }
-
-    fn publish(self, root: &Path) -> Result<()> {
-        let mut files = df!(
-            "split" => self.splits,
-            "piece_count" => self.pieces,
-            "path" => self.paths,
-            "rows" => self.rows,
-        )?
-        .sort(["split", "piece_count", "path"], Default::default())?;
-        let mut tmp = tempfile::NamedTempFile::new_in(root)?;
-        ParquetWriter::new(tmp.as_file_mut()).finish(&mut files)?;
-        tmp.persist(root.join("_files"))?;
-        Ok(())
+    ensure!(rows > 0, "no complete sequences fit in the position limit");
+    let mut splits = Vec::new();
+    let mut pieces = Vec::new();
+    let mut counts = Vec::new();
+    for w in writers {
+        let (split, n, count) = w.finish()?;
+        if count > 0 {
+            splits.push(split);
+            pieces.push(n as i64);
+            counts.push(count);
+        }
     }
-}
-
-fn resume(path: &Path, stamp: &str) -> Result<(usize, usize, bool)> {
-    let info = fs::read_to_string(path.join("_source"))?;
-    let mut lines = info.lines();
     ensure!(
-        lines.next() == Some(stamp),
-        "{} belongs to another conversion",
-        path.display()
+        counts.iter().sum::<i64>() == rows as i64,
+        "incomplete dataset"
     );
-    let n = lines.next().context("missing sequence count")?.parse()?;
-    let count = lines.next().context("missing row count")?.parse()?;
-    let done = lines.next().context("missing completion flag")?.parse()?;
-    Ok((n, count, done))
+    let mut files = df!("split"=>splits,"piece_count"=>pieces,"rows"=>counts)?;
+    ParquetWriter::new(File::create(tmp.path().join("_files"))?).finish(&mut files)?;
+    fs::rename(tmp.path(), output)?;
+    Ok(())
 }
 
 #[derive(serde::Deserialize)]

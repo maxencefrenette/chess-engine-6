@@ -54,20 +54,18 @@ Refresh an outdated baseline with `mise run benchmark -- --save-baseline`.
 
 ## Storage and sampling
 
-Each block covers 128 consecutive binpack chunks, except the last. For example,
-`block=00000/split=train/piece_count=9/positions.parquet` holds nine-piece
-training positions from the first block. Positions retain input order within
-each partition. Row groups contain 65,536 rows, with a shorter final group
-when needed. Adding evaluators requires no data rewrite.
+The only partition key is piece count. For example, `piece_count=9/train.parquet`
+and `piece_count=9/test.parquet` hold all nine-piece positions in their original
+order within each split. Row groups contain 65,536 rows, with a shorter final
+group when needed. Adding evaluators requires no data rewrite.
 
-The converter publishes each block atomically. Rerun the same command to
-resume after an interruption. It checks the input path, length, modification
-time, cap, byte range, sequence offset and Parquet footer row counts.
-The final `_files` Parquet table lists the split, piece count, relative path
-and row count of each file.
+The converter streams chunks into a temporary directory alongside the output.
+It publishes the directory after checking the total row count. Choose an empty
+destination and restart the conversion if interrupted. The `_files` Parquet
+table lists each split, piece count and row count.
 
 Within each split, the reader allocates the sample proportionally to the number
-of rows at each piece count. It takes the first rows in block order at each
+of rows at each piece count. It takes the first rows in input order at each
 count. Polars scans only relevant counts and filters by material when possible.
 The router selects exact matches. A targeted run sees the same positions for
 its evaluators as a full run. Requested counts must fit the stored splits.
@@ -78,9 +76,11 @@ Increasing the sample size changes the sample and can change the trained weights
 | `material` | Queen, rook, bishop and knight counts per side in four hex digits. The larger key comes first. BvN is `0x0010_0001`. |
 | `score` | Signed 16-bit Stockfish units from the side to move, before conversion to cp or clipping. |
 | `white_to_move` | Boolean. |
-| `wp`, `wn`, `wb`, `wr`, `wq`, `wk`, `bp`, `bn`, `bb`, `br`, `bq`, `bk` | Unsigned 64-bit bitboards by color and piece. Bit 0 is a1. |
+| `w_low`, `w_mid`, `w_high`, `b_low`, `b_mid`, `b_high` | Three unsigned 64-bit bit planes per color. Bit 0 is a1. |
 
-A typical move changes just one bitboard. Files use Zstd level 1, delta
+For each color, a square's three bits encode empty (0), pawn (1), king (2),
+bishop (3), rook (4), queen (5) or knight (6). A quiet pawn, king or rook move
+changes just one plane. Files use Zstd level 1, delta
 packing for scores and dictionary encoding for material. Training batches
 store a white mask and three bit planes per board. Keep the binpack for
 sequence boundaries, moves, castling rights, en passant and game results.
