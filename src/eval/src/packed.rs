@@ -51,6 +51,6 @@ pub fn uncompressed_weight_bytes(bytes: &[u8]) -> Result<u64> {
 
 pub fn unpack(bytes: &[u8]) -> Result<(TrainingMetadata, Vec<u8>)> {
     let metadata = TrainingMetadata::read(bytes)?;
-    // At most 65536 rows of 128 bytes plus the dense layer.
-    Ok((metadata, zstd::bulk::decompress(&bytes[HEADER..], 9 << 20)?))
+    // At most 65,536 rows of 64 bytes plus the bitmap and dense layer.
+    Ok((metadata, zstd::bulk::decompress(&bytes[HEADER..], 5 << 20)?))
 }

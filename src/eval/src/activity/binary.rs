@@ -1,7 +1,7 @@
 //! Little-endian quantized tables followed by the floating-point readout.
 //! Change the version when changing feature order, scales or activations.
 use super::layout::{ALL, CHECKPOINT_LINKS, CONTACTS, KING_PIECE_SQUARE, LINK_COUNTS, LINKS};
-use super::{Activity, HIDDEN, Profile, Row, Rows, WIDTH};
+use super::{Activity, FeatureRow, HIDDEN, Profile, Row, Rows, WIDTH};
 use anyhow::{Result, ensure};
 
 impl Profile {
@@ -40,7 +40,7 @@ impl Profile {
     // same permutation applies, regardless of the preceding omitted blocks.
     fn slots(self) -> impl Iterator<Item = (usize, usize)> {
         self.row_ids().enumerate().map(move |(slot, id)| {
-            if self.has_contacts() && (CONTACTS.start..CONTACTS.end).contains(&id) {
+            if self.has_links() && (CONTACTS.start..CONTACTS.end).contains(&id) {
                 let link = (id - CONTACTS.start) % LINKS;
                 (id, slot + usize::from(CHECKPOINT_LINKS[link]) - link)
             } else {
@@ -51,18 +51,19 @@ impl Profile {
 
     // Both sides have equal non-pawn material. Cache its contribution for
     // each possible pair of pawn counts, keeping the original rows for training.
-    fn cache_duels(self, table: &mut [Row]) {
+    fn cache_duels(self, table: &[FeatureRow]) -> Box<[Row]> {
         use super::layout::*;
         let Some(pieces) = self.cached_pieces() else {
-            return;
+            return Box::default();
         };
+        let mut cache = Vec::with_capacity(81);
         for us in 0..=8 {
             for them in 0..=8 {
                 let gap = us as i32 - them as i32;
                 let mut sum = Row([0; WIDTH]);
                 let mut add = |i: usize| {
                     for (x, w) in sum.0.iter_mut().zip(table[i].0) {
-                        *x = x.saturating_add(w);
+                        *x += i16::from(w);
                     }
                 };
                 for index in material_rows(us, them, pieces, pieces, gap) {
@@ -75,18 +76,30 @@ impl Profile {
                 if self == Self::Minors {
                     add(SAFE_ROOK_MOVES.row(0));
                 }
-                table[self.rows() + us * 9 + them] = sum;
+                cache.push(sum);
             }
         }
+        cache.into_boxed_slice()
     }
 
     fn header(self) -> [u8; 8] {
         let kind = match self {
-            Self::Minors | Self::TwoEach | Self::ThreeEach | Self::Queenless => b'E',
+            Self::Opening => b'O',
+            Self::Minors => b'M',
+            Self::TwoEach | Self::ThreeEach | Self::Queenless => b'E',
             Self::Rooks => b'R',
             _ => b'A',
         };
-        [b'A', b'C', b'T', b'3', kind, WIDTH as u8, HIDDEN as u8, 2]
+        [
+            b'A',
+            b'C',
+            b'T',
+            b'4',
+            kind,
+            WIDTH as u8,
+            HIDDEN as u8,
+            super::INPUT_SCALE as u8,
+        ]
     }
 }
 
@@ -100,29 +113,28 @@ impl Activity {
         ensure!(bytes.len() >= 8 + bitmap_len, "truncated activity bitmap");
         let (bitmap, data) = bytes[8..].split_at(bitmap_len);
         let count: usize = bitmap.iter().map(|v| v.count_ones() as usize).sum();
-        let words = WIDTH * (count + 2 + HIDDEN * 2);
-        let size = 2 * words + 4 * (2 * HIDDEN + 3);
+        let row_bytes = count * size_of::<FeatureRow>();
+        let fixed_bytes = row_bytes + (2 + 2 * HIDDEN) * size_of::<Row>();
+        let size = fixed_bytes + 4 * (2 * HIDDEN + 3);
         ensure!(data.len() == size, "incorrect activity weights length");
-        let (fixed, floats) = data.split_at(2 * words);
-        let (rows, fixed) = fixed.split_at(count * size_of::<Row>());
-        let mut rows = rows.chunks_exact(size_of::<Row>());
-        let mut table = Rows::zeroed(profile.table_len())?;
+        let (fixed, floats) = data.split_at(fixed_bytes);
+        let (rows, fixed) = fixed.split_at(row_bytes);
+        let mut rows = rows.chunks_exact(size_of::<FeatureRow>());
+        let mut table = Rows::zeroed(profile.rows())?;
         let mut slots = profile.slots().peekable();
         for i in 0..profile.full_rows() {
             let present = bitmap[i / 8] & (1 << (i % 8)) != 0;
             let row = present.then(|| rows.next().unwrap());
             let slot = slots.next_if(|&(id, _)| id == i);
             if let (Some(bytes), Some((_, index))) = (row, slot) {
-                table[index] = Row(bytemuck::pod_read_unaligned::<Row>(bytes)
-                    .0
-                    .map(i16::from_le));
+                table[index] = bytemuck::pod_read_unaligned(bytes);
             }
         }
         ensure!(
             rows.len() == 0 && slots.next().is_none(),
             "invalid activity layout"
         );
-        profile.cache_duels(&mut table);
+        let material = profile.cache_duels(&table);
         let mut fixed = fixed
             .as_chunks::<2>()
             .0
@@ -147,6 +159,7 @@ impl Activity {
         Ok(Self {
             profile,
             table,
+            material,
             bias,
             cross,
             hidden,
@@ -167,10 +180,7 @@ impl Activity {
                 continue;
             }
             bytes[8 + id / 8] |= 1 << (id % 8);
-            #[cfg(target_endian = "little")]
             bytes.extend_from_slice(bytemuck::bytes_of(row));
-            #[cfg(target_endian = "big")]
-            bytes.extend(row.0.into_iter().flat_map(i16::to_le_bytes));
         }
         for row in [&self.bias, &self.cross] {
             bytes.extend(row.0.into_iter().flat_map(i16::to_le_bytes));
@@ -215,13 +225,13 @@ mod tests {
         let mut bytes = Activity::new(Profile::Attack).encode();
         bytes[8 + id / 8] |= 1 << (id % 8);
         let start = 8 + Profile::Attack.full_rows().div_ceil(8);
-        bytes.splice(start..start, [1; size_of::<Row>()]);
+        bytes.splice(start..start, [1; size_of::<FeatureRow>()]);
 
         // A queen-and-rook model has no knight or bishop rows.
         let model = Activity::decode(Profile::QueenRook, &bytes).unwrap();
         let link = LINK_INDEX[3][Square::A1 as usize][Square::A2 as usize];
         let slot = CONTACTS.row(usize::from(link) - LINK_COUNTS[1] - LINK_COUNTS[2]);
-        assert_eq!(model.table[slot].0, [0x0101; WIDTH]);
+        assert_eq!(model.table[slot].0, [1; WIDTH]);
         assert_eq!(model.encode(), bytes);
     }
 
@@ -229,12 +239,12 @@ mod tests {
     fn each_profile_maps_checkpoint_rows_to_distinct_slots() {
         use Profile::*;
         for profile in [
-            Attack, NoQueen, Queens, QueenRook, QueenMinor, RookBishop, RookKnight, Queenless,
-            Minors, TwoEach, ThreeEach, Rooks,
+            Opening, Attack, NoQueen, Queens, QueenRook, QueenMinor, RookBishop, RookKnight,
+            Queenless, Minors, TwoEach, ThreeEach, Rooks,
         ] {
             let mut used = vec![false; profile.rows()];
             for (id, slot) in profile.slots() {
-                if !profile.has_contacts() {
+                if !profile.has_links() {
                     assert_eq!(id, slot);
                 }
                 assert!(!used[slot], "{profile:?} duplicate slot {slot}");
@@ -250,11 +260,12 @@ mod tests {
         let mut model = Activity::new(profile);
         let empty = model.encode().len();
         model.table = Rows::zeroed(profile.rows()).unwrap();
-        for id in [0, CONTACTS.start, CONTACTS.end - 1, profile.rows() - 1] {
-            model.table[id].0[0] = id as i16 + 1;
+        let ids = [0, CONTACTS.start, CONTACTS.end - 1, KING_PIECE_SQUARE.start];
+        for (id, value) in ids.into_iter().zip([1, -1, i8::MIN, i8::MAX]) {
+            model.table[id].0[0] = value;
         }
         let bytes = model.encode();
-        assert_eq!(bytes.len(), empty + 4 * size_of::<Row>());
+        assert_eq!(bytes.len(), empty + 4 * size_of::<FeatureRow>());
         assert_eq!(Activity::decode(profile, &bytes).unwrap().encode(), bytes);
         for child in [Profile::Queens, Profile::RookBishop, Profile::RookKnight] {
             let specialized = Activity::decode(child, &bytes).unwrap();

@@ -13,13 +13,17 @@ use features::Features;
 pub(super) use features::Profile;
 
 const WIDTH: usize = 64;
-const HIDDEN: usize = 32;
-const INPUT_SCALE: i32 = 512;
+const HIDDEN: usize = 16;
+const INPUT_SCALE: i32 = 128;
 const WEIGHT_SCALE: i32 = 4096;
 const UNITS: f32 = 300.0;
 const INITIAL_BASE: [f32; 2] = [1.0, 0.75];
 
-// Keep the two cache lines of each row aligned, even for random contacts.
+// One cache line per feature. Sums, biases and dense weights remain i16.
+#[derive(Clone, Copy, bytemuck::Zeroable, bytemuck::Pod)]
+#[repr(C, align(64))]
+struct FeatureRow([i8; WIDTH]);
+
 #[derive(Clone, Copy, bytemuck::Zeroable, bytemuck::Pod)]
 #[repr(C, align(64))]
 struct Row([i16; WIDTH]);
@@ -34,11 +38,11 @@ impl Rows {
         if len == 0 {
             return Ok(Self::default());
         }
-        let bytes = memmap2::MmapMut::map_anon(len * size_of::<Row>())?;
+        let bytes = memmap2::MmapMut::map_anon(len * size_of::<FeatureRow>())?;
         Ok(Self(Some(bytes)))
     }
 
-    fn from_rows(rows: impl ExactSizeIterator<Item = Row>) -> std::io::Result<Self> {
+    fn from_rows(rows: impl ExactSizeIterator<Item = FeatureRow>) -> std::io::Result<Self> {
         let mut table = Self::zeroed(rows.len())?;
         for (dst, row) in table.iter_mut().zip(rows) {
             if row.0 != [0; WIDTH] {
@@ -50,16 +54,16 @@ impl Rows {
 }
 
 impl std::ops::Deref for Rows {
-    type Target = [Row];
+    type Target = [FeatureRow];
 
     #[inline]
-    fn deref(&self) -> &[Row] {
+    fn deref(&self) -> &[FeatureRow] {
         self.0.as_deref().map_or(&[], bytemuck::cast_slice)
     }
 }
 
 impl std::ops::DerefMut for Rows {
-    fn deref_mut(&mut self) -> &mut [Row] {
+    fn deref_mut(&mut self) -> &mut [FeatureRow] {
         self.0
             .as_deref_mut()
             .map_or(&mut [], bytemuck::cast_slice_mut)
@@ -77,6 +81,8 @@ impl Clone for Rows {
 pub(super) struct Activity {
     profile: Profile,
     table: Rows,
+    // Precomputed sums of the fixed material features by pawn count.
+    material: Box<[Row]>,
     bias: Row,
     cross: Row,
     // Consecutive inputs share a multiply-add instruction. The two views
@@ -95,6 +101,7 @@ impl Activity {
             profile,
             // An empty table represents all zeros until this route is loaded or trained.
             table: Rows::default(),
+            material: Box::default(),
             bias: Row([0; WIDTH]),
             cross: Row([0; WIDTH]),
             hidden: [[[0; 2]; HIDDEN]; WIDTH],
@@ -107,20 +114,27 @@ impl Activity {
 
     fn residual(&self, features: &Features) -> f32 {
         // Validate the mapped slice once, outside the accumulation loop.
-        let table: &[Row] = &self.table;
+        let table: &[FeatureRow] = &self.table;
         #[cfg(any(test, feature = "runtime-weights"))]
         if table.is_empty() {
             return 0.;
         }
-        let mut sums = [Row([0; WIDTH]); 2];
-        for (sum, side) in sums.iter_mut().zip(&features.sides) {
+        let accumulate = |side: &features::Indices<'_>| {
+            let mut sum = self
+                .material
+                .get(side.material)
+                .copied()
+                .unwrap_or(Row([0; WIDTH]));
             for &id in side.as_slice() {
                 let weights = &table[usize::from(id)].0;
                 for (x, &w) in sum.0.iter_mut().zip(weights) {
-                    *x = x.saturating_add(w);
+                    *x += i16::from(w);
                 }
             }
-        }
+            sum
+        };
+        let [us, them] = &features.sides;
+        let sums = [accumulate(us), accumulate(them)];
         let inputs = layer::inputs(&sums, &self.bias, &self.cross);
         let hidden = layer::apply(&inputs, &self.hidden);
         let scale = (INPUT_SCALE * WEIGHT_SCALE) as f32;
@@ -183,9 +197,9 @@ mod tests {
     fn bishop_pair() -> Activity {
         let mut model = Activity::new(Profile::Attack);
         model.table = Rows::zeroed(model.profile.rows()).unwrap();
-        model.table[layout::BISHOPS.row(2)].0[0] = INPUT_SCALE as i16;
-        model.hidden[0][0][0] = WEIGHT_SCALE as i16;
-        model.hidden[WIDTH / 2][0][0] = -WEIGHT_SCALE as i16;
+        model.table[layout::BISHOPS.row(2)].0[0] = (INPUT_SCALE / 2) as i8;
+        model.hidden[0][0][0] = 2 * WEIGHT_SCALE as i16;
+        model.hidden[WIDTH / 2][0][0] = -2 * WEIGHT_SCALE as i16;
         model.hidden_bias[0] = 1.0;
         model.output[0] = 1.0;
         model.offset = -1.0;

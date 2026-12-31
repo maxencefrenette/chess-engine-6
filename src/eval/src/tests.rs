@@ -63,7 +63,7 @@ fn king_placement_refines_some_opening_centers() {
 #[cfg(feature = "training")]
 #[test]
 fn opening_training_reduces_clipped_error() {
-    let mut opening = Activity::new(activity::Profile::Attack);
+    let mut opening = Activity::new(activity::Profile::Opening);
     let samples =
         crate::sample::test_frame("rnbqkbnr/pppppppp/8/8/4P3/8/PPPP1PPP/RNBQKBNR b", &[50]);
     let before = total_error(&opening, &samples, 300).unwrap();

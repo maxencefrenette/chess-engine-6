@@ -841,10 +841,11 @@ impl EvaluatorId {
 impl GeneralId {
     fn profile(self) -> Profile {
         use GeneralId::*;
+        if GENERAL_REGISTRY[self as usize].metadata.range.0 >= 25 {
+            return Profile::Opening;
+        }
         match self {
-            OpeningEqualMaterialQueenless
-            | OpeningUnequalMaterialQueenless
-            | Mid17To18CloseNoQueen
+            Mid17To18CloseNoQueen
             | Mid17To18CloseNoQueen2R
             | Mid19To20CloseNoQueen
             | Mid19To20CloseNoQueen2R

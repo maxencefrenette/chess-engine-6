@@ -1,7 +1,6 @@
 //! Mini-batch training uses floating-point weights. Only accept the rounded
 //! candidate after evaluating the same integer path used in search.
 mod frame;
-mod readout;
 
 use super::*;
 use crate::{TrainingLoss, total_error};
@@ -71,7 +70,7 @@ impl Network {
         let weight = |x: i16| f32::from(x) / WEIGHT_SCALE as f32;
         let mut net = Self::zero(model.profile.rows());
         for (row, fixed) in net.table.iter_mut().zip(model.table.iter()) {
-            *row = fixed.0.map(input);
+            *row = fixed.0.map(|x| input(i16::from(x)));
         }
         net.dense.bias = model.bias.0.map(input);
         net.dense.cross = model.cross.0.map(weight);
@@ -91,7 +90,12 @@ impl Network {
         let hidden = self.dense.hidden.as_flattened();
         Ok(Activity {
             profile,
-            table: Rows::from_rows(self.table.iter().map(|row| Row(row.map(input))))?,
+            table: Rows::from_rows(
+                self.table
+                    .iter()
+                    .map(|row| FeatureRow(row.map(|x| (x * INPUT_SCALE as f32).round() as i8))),
+            )?,
+            material: Box::default(),
             bias: Row(self.dense.bias.map(input)),
             cross: Row(self.dense.cross.map(weight)),
             hidden: std::array::from_fn(|i| {
@@ -307,6 +311,27 @@ impl Random {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn warm_start_restores_signed_rows_and_wider_biases() {
+        let profile = Profile::Minors;
+        let mut net = Network::zero(profile.rows());
+        let scale = INPUT_SCALE as f32;
+        net.table[0][..4].copy_from_slice(&[-2., -0.25, 0.5, 2.]);
+        net.dense.bias[0] = 2.;
+
+        let model = net.quantize(profile).unwrap();
+        let row = [
+            i8::MIN,
+            -(INPUT_SCALE / 4) as i8,
+            (INPUT_SCALE / 2) as i8,
+            i8::MAX,
+        ];
+        assert_eq!(model.table[0].0[..4], row);
+        let warm = Network::from_model(&model);
+        assert_eq!(warm.table[0][..4], row.map(|w| f32::from(w) / scale));
+        assert_eq!(warm.dense.bias[0], 2.);
+    }
 
     #[test]
     fn prune_only_unseen_rows_with_small_weights() {

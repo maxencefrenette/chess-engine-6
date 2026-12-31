@@ -21,7 +21,6 @@ pub(super) fn prepare(
     let mut mid = Vec::with_capacity(n);
     let mut material = Vec::with_capacity(n);
     let mut capture = Vec::with_capacity(n);
-    let mut residual = Vec::with_capacity(n);
     let mut before = 0.;
     let mut wdl_scale = Vec::with_capacity(n);
     let mut x = Features::new(&model.table);
@@ -29,7 +28,6 @@ pub(super) fn prepare(
         x.fill(&s.board, s.white_to_move, model.profile);
         let out = model.residual(&x);
         let (t, p) = s.clipped_scores(model.score(&x, out), limit);
-        residual.push(out);
         let slope = s.wdl_scale();
         before += crate::wdl_cross_entropy(t, p, slope);
         wdl_scale.push(slope);
@@ -44,7 +42,6 @@ pub(super) fn prepare(
         "split" => mid,
         "material" => material,
         "capture" => capture,
-        "residual" => residual,
         "target" => target,
         "wdl_scale" => wdl_scale,
         "scale" => scale,
@@ -95,8 +92,6 @@ pub(super) fn optimize(
     let (epochs, rate, batches) = if cold {
         (config.cold_epochs, config.cold_rate, config.cold_batches)
     } else {
-        let residual = data.column("residual")?.f32()?.cont_slice()?;
-        readout::fit(&mut net.dense, residual, row);
         (config.warm_epochs, config.warm_rate, config.warm_batches)
     };
     let mut order: Vec<_> = (0..data.height()).collect();

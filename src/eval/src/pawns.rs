@@ -1,7 +1,7 @@
 //! King and pawn endings. PKT1 stores indices into Features in declaration order.
 use crate::{
     EvalBoard,
-    bitboard::{orient, passed_pawns, pawn_attacks},
+    bitboard::{distance, orient, passed_pawns, pawn_attacks},
     kpk::KPK,
     trees::{TreeEvaluator, TreeFeatures},
 };
@@ -57,7 +57,7 @@ struct Features {
 }
 
 const N: usize = size_of::<Features>();
-pub(super) type Pawns = TreeEvaluator<PawnsFeatures, N, 64>;
+pub(super) type Pawns = TreeEvaluator<PawnsFeatures, N, 16>;
 
 #[derive(Clone, Default)]
 pub(super) struct PawnsFeatures;
@@ -85,7 +85,7 @@ fn promotion(
     }
     let moves = (7 - p.rank().to_u32() as i8).min(5);
     let goal = Square::new(56 + p.file().to_u32());
-    let escapes = defender.distance(goal) as i8 > moves + i8::from(!turn);
+    let escapes = distance(defender, goal) as i8 > moves + i8::from(!turn);
     (
         if escapes { moves } else { 8 },
         if path & unsafe_squares == 0 { moves } else { 8 },
@@ -123,8 +123,8 @@ fn side(b: &EvalBoard, white: bool, turn: bool) -> Side {
     let mut furthest = 0;
     let mut best_push = -7;
     for p in Bitboard(pawns) {
-        let d = defender.distance(p) as i8;
-        let k = king.distance(p) as i8;
+        let d = distance(defender, p) as i8;
+        let k = distance(king, p) as i8;
         nearest = nearest.min(d);
         attack = attack.max(k - d);
         proximity += d - k;
@@ -135,7 +135,7 @@ fn side(b: &EvalBoard, white: bool, turn: bool) -> Side {
             weak = weak.min(d);
         }
         let next = Square::new(p.to_u32() + 8);
-        let lead = defender.distance(next) as i8 - king.distance(next) as i8;
+        let lead = distance(defender, next) as i8 - distance(king, next) as i8;
         if safe_push & (bit << 8) != 0 {
             best_push = best_push.max(lead);
         }

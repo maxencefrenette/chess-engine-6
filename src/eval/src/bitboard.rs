@@ -24,6 +24,25 @@ pub struct EvalBoard {
     pub kings: u64,
 }
 
+// Reuse the same two 64-byte rows for every pawn on the board.
+#[inline]
+pub(super) fn distance(a: Square, b: Square) -> usize {
+    static DISTANCE: [[u8; 64]; 64] = {
+        let mut table = [[0; 64]; 64];
+        let mut i = 0;
+        while i < 64 {
+            let mut j = 0;
+            while j < 64 {
+                table[i][j] = Square::ALL[i].distance(Square::ALL[j]) as u8;
+                j += 1;
+            }
+            i += 1;
+        }
+        table
+    };
+    usize::from(DISTANCE[a as usize][b as usize])
+}
+
 // View either side facing north. Applying the same transform restores board coordinates.
 pub(super) fn orient(white: bool) -> impl Fn(u64) -> u64 {
     move |bits| if white { bits } else { bits.swap_bytes() }

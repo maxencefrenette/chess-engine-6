@@ -3,10 +3,10 @@ seed = 624
 cold_epochs = 16
 cold_rate = 0.002
 warm_epochs = 1
-warm_rate = 0.00025
-warm_dense_multiplier = 1.0
-warm_table_epsilon = 0.004
-warm_min_occurrences = 512
+warm_rate = 0.00065
+warm_dense_multiplier = 0.04
+warm_table_epsilon = 0.0025
+warm_min_occurrences = 128
 # Fraction of the starting learning rate removed linearly over a warm run.
 warm_decay = 0.95
 # Batch size is the route's training row count divided by this target, then clamped.
