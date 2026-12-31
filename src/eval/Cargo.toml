@@ -9,14 +9,16 @@ frames = ["scoring", "dep:polars-core"]
 experiment = []
 capture = []
 runtime-weights = []
-training = ["dep:cudarc", "dep:rayon", "runtime-weights", "dep:serde", "dep:toml", "frames", "dep:tempfile", "polars-core/dtype-u16"]
+metadata = ["dep:serde", "dep:toml", "dep:blake3"]
+training = ["dep:cudarc", "dep:rayon", "runtime-weights", "metadata", "frames", "dep:tempfile", "polars-core/dtype-u16"]
 
 [dependencies]
+blake3 = { version = "1", optional = true }
 cudarc = { version = "0.19.10", optional = true, default-features = false, features = ["std", "cublas", "nvrtc", "dynamic-loading", "cuda-13020"] }
 rayon = { version = "1", optional = true }
 zstd = { version = "0.13", default-features = false }
 serde = { version = "1", features = ["derive"], optional = true }
-toml = { version = "0.9", default-features = false, features = ["parse", "serde"], optional = true }
+toml = { version = "0.9", default-features = false, features = ["parse", "serde", "display"], optional = true }
 tempfile = { version = "3", optional = true }
 polars-core = { version = "0.55.2", optional = true, default-features = false }
 anyhow = "1"

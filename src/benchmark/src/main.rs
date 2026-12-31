@@ -315,7 +315,11 @@ struct Models {
 
 fn weight_path(id: EvaluatorId, weights: &Path) -> Result<PathBuf> {
     let path = id.weight_path(weights);
-    if weights != Path::new("weights") && !path.try_exists()? && !path.is_symlink() {
+    if weights != Path::new("weights")
+        && !path.try_exists()?
+        && !path.is_symlink()
+        && !path.with_extension("toml").try_exists()?
+    {
         return Ok(id.weight_path(Path::new("weights")));
     }
     Ok(path)
@@ -340,17 +344,19 @@ fn load_models(targets: &Targets, weights: &Path, snapshot: Option<&Path>) -> Re
             overrides += 1;
         }
         let bytes = fs::read(&path).with_context(|| format!("reading {}", path.display()))?;
-        let metadata = model
+        let metadata = chess_eval::Artifact::read(&path, &bytes)?;
+        model
             .load_bytes(&bytes)
             .with_context(|| format!("decoding {}", path.display()))?;
         sizes[id.index()] = bytes.len();
         uncompressed_bytes += chess_eval::uncompressed_weight_bytes(&bytes)?;
-        training.add(metadata);
+        training.add(metadata.training()?);
         if let Some(dir) = snapshot {
             let output = id.weight_path(&dir.join("weights"));
             fs::create_dir_all(output.parent().unwrap())?;
+            fs::write(output.with_extension("toml"), toml::to_string(&metadata)?)?;
             fs::write(output, &bytes)?;
-            files.insert(id.name(), blake3::hash(&bytes));
+            files.insert(id.name(), blake3::Hash::from_hex(&metadata.hash)?);
         }
     }
     if weights != defaults {

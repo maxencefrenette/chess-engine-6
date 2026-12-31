@@ -56,7 +56,7 @@ run = "cargo test --workspace --all-features --locked"
 
 [tasks.test-weights]
 description = "Check locally trained models and their registered weight files"
-run = "cargo test --locked -p chess-eval --lib -- --ignored"
+run = "cargo test --locked -p chess-eval --features metadata --lib -- --ignored"
 
 [tasks.lint]
 description = "Check Rust formatting and Clippy lints"

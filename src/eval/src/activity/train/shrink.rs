@@ -11,6 +11,26 @@ const COLUMNS: usize = TARGET + 1 + TARGET;
 type Equation = [f64; COLUMNS];
 type Coefficients = [f32; INPUTS];
 
+const ITERATIONS: usize = 20;
+const MOMENTUM: f32 = 0.65;
+const RATE: f32 = 0.24;
+const RIDGE: f64 = 0.001;
+const RIDGE_SCALE: f64 = 30.;
+const MIN_WEIGHT: f64 = 0.02;
+
+pub(super) fn parameters() -> toml::Table {
+    toml::toml! {
+        method = "distill"
+        hidden = (COMPACT)
+        iterations = (ITERATIONS)
+        momentum = (decimal(MOMENTUM))
+        rate = (decimal(RATE))
+        ridge = (RIDGE)
+        ridge_scale = (RIDGE_SCALE)
+        min_weight = (MIN_WEIGHT)
+    }
+}
+
 struct Example {
     x: Coefficients,
     target: f32,
@@ -44,7 +64,7 @@ fn refine(
     let mut update = [[0.; INPUTS]; COMPACT];
     let mut best = basis;
     let mut best_loss = f64::MAX;
-    for _ in 0..20 {
+    for _ in 0..ITERATIONS {
         let mut grad = [[0f32; INPUTS]; COMPACT];
         let mut loss = 0.;
         for ex in data {
@@ -76,7 +96,7 @@ fn refine(
                     .zip(grad[i])
                     .map(|(&a, b)| a * f64::from(b))
                     .sum();
-                update[i][j] = update[i][j] * 0.65 + 0.24 * d as f32;
+                update[i][j] = update[i][j] * MOMENTUM + RATE * d as f32;
                 basis[i][j] += update[i][j];
             }
         }
@@ -98,7 +118,7 @@ fn solve(gram: &mut [Equation], samples: usize) -> ([usize; AFFINE], Vec<[f64; I
     for i in 0..gram.len() {
         let (above, rows) = gram.split_at_mut(i);
         let row = &mut rows[0];
-        row[i] += 0.001 * (1.0 + samples as f64 / 30.);
+        row[i] += RIDGE * (1.0 + samples as f64 / RIDGE_SCALE);
         for (value, other) in row.iter_mut().zip(above) {
             *value = other[i];
         }
@@ -188,7 +208,7 @@ impl<const W: usize> Model<W> {
             // weight on decisive positions where the derivative is tiny.
             let weight = crate::sample::derivatives(cp, cp, s.wdl_scale())
                 .1
-                .max(0.02);
+                .max(MIN_WEIGHT);
             examples.push(Example {
                 x: std::array::from_fn(|i| row[i] as f32),
                 target: row[TARGET] as f32,

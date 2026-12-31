@@ -1,0 +1,10 @@
+hash = "97e3007c70c2428300643736cdfb1ba48e9f6b5884772d16d5a9188ed0888d41"
+
+[[history]]
+evaluator = "endgame/09-12-gap2plus-odd-queens"
+kind = "imported"
+
+[history.training]
+warm = true
+positions = 52832
+elapsed_ns = 62774929

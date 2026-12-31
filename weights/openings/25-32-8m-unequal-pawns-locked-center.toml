@@ -1,0 +1,10 @@
+hash = "30b936a27de964fe26d592322ca56c535d1f1a36fb946ac00cc49dd779586eb3"
+
+[[history]]
+evaluator = "openings/25-32-8m-unequal-pawns-locked-center"
+kind = "imported"
+
+[history.training]
+warm = true
+positions = 17065
+elapsed_ns = 73186095

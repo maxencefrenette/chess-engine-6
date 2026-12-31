@@ -1,0 +1,10 @@
+hash = "77cc6ac219dd4443d031d2ad4624f8058a1f4005df3af373b0ba45863ac0864e"
+
+[[history]]
+evaluator = "endgame/nvn/KNPPvKNP"
+kind = "imported"
+
+[history.training]
+warm = true
+positions = 20043
+elapsed_ns = 79927344

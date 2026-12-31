@@ -89,13 +89,8 @@ pub(super) fn optimize(
             wdl_scale: wdl_scale[i],
         }
     };
-    let (epochs, rate, batches) = if cold {
-        (config.cold_epochs, config.cold_rate, config.cold_batches)
-    } else {
-        (config.warm_epochs, config.warm_rate, config.warm_batches)
-    };
     let mut order: Vec<_> = (0..data.height()).collect();
-    let batch_size = (order.len() / batches).clamp(config.min_batch, config.max_batch);
+    let (epochs, rate, batch_size) = config.schedule(cold, order.len());
     let warm = (!cold).then_some(config);
     let active = net.active_rows(values, warm.map_or(1, |c| c.warm_min_occurrences));
     let mut optimizer = Adam::new(active, warm);

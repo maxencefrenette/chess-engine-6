@@ -1,0 +1,10 @@
+hash = "b94789a954d960dbb74d85b285a3e9e3e3c9831238375de3b899c0e70d28c907"
+
+[[history]]
+evaluator = "middlegame/21-24-gap0-1-flanks-other4r"
+kind = "imported"
+
+[history.training]
+warm = true
+positions = 199
+elapsed_ns = 3636557

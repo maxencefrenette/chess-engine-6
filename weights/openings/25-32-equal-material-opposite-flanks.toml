@@ -1,0 +1,10 @@
+hash = "cc7017234f0252db96adfeb3b729929a3812c54d1196529a48d4a2f078da4fb5"
+
+[[history]]
+evaluator = "openings/25-32-equal-material-opposite-flanks"
+kind = "imported"
+
+[history.training]
+warm = true
+positions = 440
+elapsed_ns = 2949413

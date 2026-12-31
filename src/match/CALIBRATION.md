@@ -26,7 +26,7 @@ mise run benchmark -- --changed --weights results/trial
 mise run benchmark -- KRvKN KRvKB
 ```
 
-`--changed` hashes the resolved checkpoints, including metadata and fallback
+`--changed` compares binary hashes and TOML histories, including fallback
 files. Name evaluators, families or phases explicitly for code-only changes.
 Both workers load only the selected weights. The benchmark checks the selected
 validation positions against the saved per-evaluator fingerprints before scoring
@@ -49,18 +49,15 @@ The adjusted score subtracts each change in cost times its current rate in
 Weighted size averages the compressed file size over validation positions. Fixed
 evaluators count toward the registry total and contribute zero bytes.
 
-Each checkpoint stores its latest fitted row count, warm or cold start, and
-share of elapsed training time in a 24-byte header. Rows exclude validation and
-fixed evaluators. Each row counts once regardless of epochs. Warm starts add
-the new time to the checkpoint's previous total. Timing covers initialization
-through compression and temporary file writes. The trainer divides this wall
-time among checkpoints in proportion to
-each worker's time fitting, validating and writing that evaluator.
-
-Benchmark sums the headers of the actual files loaded, including fallback weights.
-The sum is an estimate for sets assembled from multiple runs. Baselines store
-these totals. Training penalties require complete metadata on both sides and
-matching start types (warm, cold or mixed). Older weights still load.
+The benchmark sums the elapsed times in each loaded checkpoint's
+[TOML history](../eval/TRAINING.md#weight-history), including fallback weights.
+Only the latest fit contributes its start type and row count. Rows exclude
+validation and fixed evaluators. Each row counts once regardless of epochs.
+Timing covers initialization through compression and temporary binary writes.
+CPU fitting allocates wall time in proportion to worker time. GPU pretraining
+allocates it by fitted rows. The total is an estimate for sets assembled
+from multiple runs. Training penalties require metadata on both sides and
+matching start types (warm, cold or mixed).
 
 Run `mise run match-estimate` to see the current Elo slopes for WDL cross-entropy and latency.
 To estimate a change in Elo, pass both differences from the same baseline, new minus old.

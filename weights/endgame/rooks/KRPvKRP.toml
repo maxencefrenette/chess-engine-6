@@ -1,0 +1,10 @@
+hash = "0eac23dc6c00f71a4a278c1374ee66aef148b418c3495ab857800ac0d6f93dcb"
+
+[[history]]
+evaluator = "endgame/rooks/KRPvKRP"
+kind = "imported"
+
+[history.training]
+warm = true
+positions = 58526
+elapsed_ns = 9152587389

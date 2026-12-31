@@ -1,0 +1,10 @@
+hash = "0a28bcbcb816e997152c63bbd9afc424cb374fa2a72d0bf79fa4fe78218c29e9"
+
+[[history]]
+evaluator = "endgame/13-16-gap2plus-even-queens"
+kind = "imported"
+
+[history.training]
+warm = true
+positions = 121170
+elapsed_ns = 159050896

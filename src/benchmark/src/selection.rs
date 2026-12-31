@@ -1,6 +1,6 @@
 //! A full baseline keeps enough detail to compare any subset without rescoring it.
 use super::*;
-use chess_eval::TrainingMetadata;
+use chess_eval::Artifact;
 
 #[derive(Default, Serialize, Deserialize)]
 pub struct Model {
@@ -29,8 +29,14 @@ pub fn changed(weights: &Path) -> Result<Option<Targets>> {
     );
     let mut ids = vec![];
     for id in EvaluatorId::trainable() {
-        let bytes = fs::read(weight_path(id, weights)?)?;
-        if old.models[id.name()].weights.as_deref() != Some(blake3::hash(&bytes).to_hex().as_str())
+        let path = weight_path(id, weights)?;
+        let artifact = Artifact::read(&path, &fs::read(&path)?)?;
+        let saved = id
+            .weight_path(&Path::new(REPLAY).join("weights"))
+            .with_extension("toml");
+
+        if old.models[id.name()].weights.as_deref() != Some(&artifact.hash)
+            || toml::to_string(&artifact)? != fs::read_to_string(saved)?
         {
             ids.push(id);
         }
@@ -90,15 +96,14 @@ impl Baseline {
             count += entry.count;
             error += entry.error;
             if let Some(hash) = &entry.weights {
-                let data = fs::read(
-                    Path::new(REPLAY)
-                        .join("weights")
-                        .join(format!("{name}.bin")),
-                )?;
+                let path = Path::new(REPLAY)
+                    .join("weights")
+                    .join(format!("{name}.bin"));
+                let data = fs::read(&path)?;
                 files.insert(name.as_str(), blake3::Hash::from_hex(hash)?);
                 bytes += entry.count as f64 * data.len() as f64;
                 uncompressed_bytes += chess_eval::uncompressed_weight_bytes(&data)?;
-                training.add(TrainingMetadata::read(&data)?);
+                training.add(Artifact::read(&path, &data)?.training()?);
             }
         }
         ensure!(count > 0, "no selected validation positions");

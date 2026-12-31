@@ -5,6 +5,28 @@ For a warm start, keep the defaults in `config/train.toml` and use
 Both CPU and GPU warm starts preserve the shape of each source model.
 Use a fresh output directory for each step.
 
+## Weight history
+
+Keep each evaluator's `.bin` and `.toml` together when copying weights.
+Git tracks the TOML. The release engine embeds only the compressed binary.
+Training and benchmarking check the binary against the BLAKE3 hash in
+the TOML. A missing or mismatched file fails the load.
+
+Read `[[history]]` entries from oldest to newest. An `imported` entry
+preserves the cumulative duration and latest fit statistics available
+at migration. Earlier datasets and recipes are unknown. Each later entry
+names the evaluator and its input binary hash, including when starting
+from another evaluator with `--init-from`. Repacking and ablations add no
+training time.
+
+Each fit records the effective hyperparameters, dataset source, selection
+and a BLAKE3 fingerprint of the ordered boards, turns, targets and score
+scales. For a pooled GPU fit the fingerprint covers the entire group's
+stream after shuffling and dropping short batches. `group_positions` counts
+those rows, while `training.positions` counts this evaluator's contribution.
+Keep the source data to reproduce a fit. The fingerprint lets you check
+whether a later run used the same examples.
+
 ## Training the 32-channel models from scratch
 
 Train the pawn endings and two rook endings in one pass over the binpack

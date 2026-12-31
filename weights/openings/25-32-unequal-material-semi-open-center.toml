@@ -1,0 +1,10 @@
+hash = "2777904d252731af93d4471f1fbcf344254f5a6baa0f7cba2b7c7881e3d1c0b0"
+
+[[history]]
+evaluator = "openings/25-32-unequal-material-semi-open-center"
+kind = "imported"
+
+[history.training]
+warm = true
+positions = 14838
+elapsed_ns = 62111131

@@ -1,0 +1,10 @@
+hash = "8f933d050cb593a4ee3bccdc0a783cbeb4450375b84bc3d963b5b7ebdb3891cf"
+
+[[history]]
+evaluator = "openings/25-32-8m-equal-pawns-opposite-flanks"
+kind = "imported"
+
+[history.training]
+warm = true
+positions = 19501
+elapsed_ns = 82724637

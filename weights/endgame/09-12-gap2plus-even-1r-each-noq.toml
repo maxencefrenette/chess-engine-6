@@ -1,0 +1,10 @@
+hash = "076d5d88f581c43628100bde685e283394ff4f8a1364d450f4c762ef9d3e9e55"
+
+[[history]]
+evaluator = "endgame/09-12-gap2plus-even-1r-each-noq"
+kind = "imported"
+
+[history.training]
+warm = true
+positions = 21274
+elapsed_ns = 21822839

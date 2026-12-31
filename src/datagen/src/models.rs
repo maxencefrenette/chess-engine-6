@@ -1,7 +1,9 @@
 //! Every condition is a recipe relative to the same current model.
 use crate::{datasets::Candidate, generate::frame};
 use anyhow::{Context, Result, ensure};
-use chess_eval::{EvalState, EvaluatorId, TrainingConfig, TrainingMetadata, experiment::Ablation};
+use chess_eval::{
+    Artifact, EvalState, EvaluatorId, TrainingConfig, TrainingStep, experiment::Ablation,
+};
 use rayon::prelude::*;
 use std::{fs, path::Path, time::Instant};
 
@@ -94,15 +96,23 @@ pub fn load(dir: &Path) -> Result<EvalState> {
         .instances()
         .collect::<Vec<_>>()
         .into_par_iter()
-        .try_for_each(|(id, m)| m.load(&id.weight_path(dir)).map(|_| ()))?;
+        .try_for_each(|(id, m)| Artifact::load(m, &id.weight_path(dir)).map(|_| ()))?;
     Ok(state)
+}
+
+fn copy_artifact(src: &Path, dest: &Path) -> Result<()> {
+    let bytes = fs::read(src)?;
+    let artifact = Artifact::read(src, &bytes)?;
+    fs::create_dir_all(dest.parent().unwrap())?;
+    fs::write(dest.with_extension("toml"), toml::to_string(&artifact)?)?;
+    fs::write(dest, bytes)?;
+    Ok(())
 }
 
 pub fn snapshot(source: &Path, dest: &Path) -> Result<()> {
     for id in EvaluatorId::trainable() {
         let path = id.weight_path(dest);
-        fs::create_dir_all(path.parent().unwrap())?;
-        fs::copy(id.weight_path(source), &path)?;
+        copy_artifact(&id.weight_path(source), &path)?;
     }
     Ok(())
 }
@@ -127,9 +137,20 @@ impl Trial {
                     .collect::<Vec<_>>()
                     .into_par_iter()
                     .try_for_each(|(id, m)| -> Result<()> {
-                        let old = TrainingMetadata::read(&fs::read(id.weight_path(base))?)?;
-                        m.prepare(&id.weight_path(tmp.path()), Some(id))?
-                            .publish(old)
+                        let src = id.weight_path(base);
+                        let path = id.weight_path(tmp.path());
+                        if !id.name().starts_with(phase)
+                            || !matches!(id, EvaluatorId::General(_) | EvaluatorId::Queenless(_))
+                        {
+                            return copy_artifact(&src, &path);
+                        }
+                        let old = Artifact::read(&src, &fs::read(&src)?)?;
+                        m.prepare(&path, Some(id))?.publish(old.ablate(
+                            id,
+                            format!("{how:?}"),
+                            level,
+                        ))?;
+                        Ok(())
                     })?;
             }
             Change::Tune(source, epochs, rate) => {
@@ -163,25 +184,26 @@ fn tune(base: &Path, dest: &Path, set: &Candidate, limit: i32, cfg: &TrainingCon
             let path = id.weight_path(dest);
             let rows = &groups[id.index()];
             if rows.len() >= 32 {
-                let old = model.load(&src)?;
+                let old = Artifact::load(model, &src)?;
                 let samples = frame(rows.iter().copied())?;
+                let mut step = TrainingStep::cpu(model, &samples, set.name, cfg, limit, false)?;
+                step.data.selection = toml::toml! { split = "train" experiment = "validation_dataset" train_positions = (set.train.len()) };
                 let loss = model.train(&samples, limit, cfg)?;
                 if loss.after < loss.before {
                     let checkpoint = model.prepare(&path, Some(id))?;
-                    return Ok(Some((checkpoint, old, rows.len() as u64)));
+                    return Ok(Some((checkpoint, old, rows.len() as u64, id, step)));
                 }
             }
-            fs::create_dir_all(path.parent().unwrap())?;
-            fs::copy(src, path)?;
+            copy_artifact(&src, &path)?;
             Ok(None)
         })
         .collect::<Result<Vec<_>>>()?;
     let positions = fitted.iter().flatten().map(|x| x.2).sum::<u64>();
     ensure!(positions > 0, "no updated weights for {}", set.name);
     let elapsed = started.elapsed().as_nanos();
-    for (checkpoint, old, n) in fitted.into_iter().flatten() {
+    for (checkpoint, old, n, id, step) in fitted.into_iter().flatten() {
         let share = (elapsed * u128::from(n) / u128::from(positions)) as u64;
-        checkpoint.publish(TrainingMetadata::after_step(Some(old), n, share)?)?;
+        checkpoint.publish(Artifact::fit(Some(old), id, step, n, share))?;
     }
     println!(
         "{} trained on {positions} rows in {:.1}s",

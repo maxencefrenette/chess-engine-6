@@ -1,0 +1,10 @@
+hash = "656e30a80026a82a0bb755adb821353f9b6997ffe21d1ea04e19f512e513ddc3"
+
+[[history]]
+evaluator = "middlegame/23-24-gap0-1-noq"
+kind = "imported"
+
+[history.training]
+warm = true
+positions = 63719
+elapsed_ns = 52972620

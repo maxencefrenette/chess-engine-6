@@ -1,7 +1,9 @@
 use anyhow::{Context, Result, ensure};
 use chess_dataset::{Config, Targets, Task, parquet::Partition};
-use chess_eval::TrainingMetadata;
-use chess_eval::{EvalState, Evaluator, EvaluatorId, TrainingConfig, TrainingLoss, total_error};
+use chess_eval::{
+    Artifact, EvalState, Evaluator, EvaluatorId, Pretraining, TrainingConfig, TrainingLoss,
+    TrainingStep, total_error,
+};
 use clap::Parser;
 use rayon::prelude::*;
 use std::{
@@ -119,10 +121,7 @@ struct Args {
     evaluators: Vec<String>,
 }
 
-fn initialize(
-    targets: &Targets,
-    args: &Args,
-) -> Result<(EvalState, Vec<Option<TrainingMetadata>>)> {
+fn initialize(targets: &Targets, args: &Args) -> Result<(EvalState, Vec<Option<Artifact>>)> {
     // Check the entire selection before scanning Parquet. The final save also
     // refuses existing files in case two runs race for the same destination.
     let mut state = if args.pretrain {
@@ -136,24 +135,30 @@ fn initialize(
     let mut history = vec![None; EvaluatorId::all().count()];
     for (id, model) in state.instances().filter(|(id, _)| targets.matches(*id)) {
         let path = id.weight_path(&args.weights);
-        ensure!(
-            !path.try_exists()? && !path.is_symlink(),
-            "refusing to overwrite {}. Use --weights <new-directory>",
-            path.display()
-        );
+        for path in [&path, &path.with_extension("toml")] {
+            ensure!(
+                !path.try_exists()? && !path.is_symlink(),
+                "refusing to overwrite {}. Use --weights <new-directory>",
+                path.display()
+            );
+        }
         if args.cold {
             continue;
         }
         let input = seed.unwrap_or(id).weight_path(dir);
-        if seed.is_some() || args.from.is_some() || input.try_exists()? || input.is_symlink() {
+        if seed.is_some()
+            || args.from.is_some()
+            || input.try_exists()?
+            || input.is_symlink()
+            || input.with_extension("toml").try_exists()?
+        {
             inputs.push((id, model, input));
         }
     }
     let loaded = inputs
         .into_par_iter()
         .map(|(id, model, input)| {
-            model
-                .load(&input)
+            Artifact::load(model, &input)
                 .map(|meta| (id, meta))
                 .with_context(|| format!("initializing {}", id.name()))
         })
@@ -192,16 +197,16 @@ fn score_fixed(
 
 fn save_seeds(
     state: &mut EvalState,
-    history: &[Option<TrainingMetadata>],
-    counts: &[u64],
+    history: &[Option<Artifact>],
+    results: &mut [Pretraining],
     output: &Path,
     started: Instant,
 ) -> Result<()> {
     let checkpoints = state
         .instances()
         .filter_map(|(id, model)| {
-            let prior = history[id.index()];
-            (prior.is_some() || counts[id.index()] > 0).then_some((id, model, prior))
+            let prior = history[id.index()].clone();
+            (prior.is_some() || results[id.index()].step.is_some()).then_some((id, model, prior))
         })
         .collect::<Vec<_>>()
         .into_par_iter()
@@ -209,11 +214,11 @@ fn save_seeds(
             // Pooled seeds need the union of their siblings' features. Specialize
             // only when saving the individual fine-tuned checkpoints.
             let checkpoint = model.prepare(&id.weight_path(output), None)?;
-            Ok((checkpoint, prior, counts[id.index()]))
+            Ok((checkpoint, prior, id))
         })
         .collect::<Result<Vec<_>>>()?;
     let elapsed = started.elapsed();
-    let positions = counts.iter().sum::<u64>();
+    let positions = results.iter().map(|r| r.positions).sum::<u64>();
     ensure!(
         positions > 0,
         "no full training batches for selected evaluators"
@@ -223,14 +228,14 @@ fn save_seeds(
         work_ns: positions.into(),
     };
     let mut total = Duration::ZERO;
-    for (checkpoint, prior, n) in checkpoints {
-        // Specialists outside the GPU recipe pass through unchanged.
-        let metadata = match (prior, n) {
-            (Some(meta), 0) => meta,
-            _ => TrainingMetadata::after_step(prior, n, budget.allocate(n.into()))?,
+    for (checkpoint, prior, id) in checkpoints {
+        let result = &mut results[id.index()];
+        let n = result.positions;
+        let artifact = match result.step.take() {
+            Some(step) => Artifact::fit(prior, id, step, n, budget.allocate(n.into())),
+            None => prior.context("missing pass-through weights")?.repack(id),
         };
-        total += Duration::from_nanos(metadata.elapsed_ns);
-        checkpoint.publish(metadata)?;
+        total += Duration::from_nanos(checkpoint.publish(artifact)?.elapsed_ns);
     }
     report_time(elapsed, positions, total);
     Ok(())
@@ -267,21 +272,52 @@ fn report_time(elapsed: Duration, positions: u64, total: Duration) {
 
 // Reuse the normal load and save paths, including the overwrite guard.
 // This changes only the encoding. There is no training step to charge.
-fn repack(
-    state: &mut EvalState,
-    history: &[Option<TrainingMetadata>],
-    output: &Path,
-) -> Result<()> {
+fn repack(state: &mut EvalState, history: &[Option<Artifact>], output: &Path) -> Result<()> {
     state
         .instances()
-        .filter_map(|(id, model)| Some((id, model, history[id.index()]?)))
+        .filter_map(|(id, model)| Some((id, model, history[id.index()].clone()?)))
         .collect::<Vec<_>>()
         .into_par_iter()
         .try_for_each(|(id, model, metadata)| {
             model
                 .prepare(&id.weight_path(output), Some(id))?
-                .publish(metadata)
+                .publish(metadata.repack(id))
+                .map(|_| ())
         })
+}
+
+fn pretrain(
+    state: &mut EvalState,
+    selected: Option<impl Fn(EvaluatorId) -> bool>,
+    config: &Config,
+    settings: &TrainingConfig,
+    args: &Args,
+) -> Result<Vec<Pretraining>> {
+    let start = args.start.unwrap_or_default();
+    let offset = args.offset.unwrap_or_default();
+    let chunks = args.chunks.unwrap_or(352 * 12);
+    let path = &config.dataset.binpack;
+    let open_stream = |batch: &[EvaluatorId]| {
+        chess_dataset::binpack::training_windows(path, start, offset, chunks, batch)
+    };
+
+    let mut results = state.pretrain(
+        selected,
+        open_stream,
+        config.wdl.limit_cp,
+        settings,
+        args.cold,
+        &path.to_string_lossy(),
+    )?;
+    for step in results.iter_mut().filter_map(|r| r.step.as_mut()) {
+        step.data.selection.extend(toml::toml! {
+            start = (start)
+            offset = (offset)
+            chunks = (chunks)
+            split = "train"
+        });
+    }
+    Ok(results)
 }
 
 fn main() -> Result<()> {
@@ -293,7 +329,7 @@ fn main() -> Result<()> {
     let Some(targets) = Targets::select(Task::Train, evaluators, args.list)? else {
         return Ok(());
     };
-    let (mut state, history) = initialize(&targets, &args)?;
+    let (mut state, mut history) = initialize(&targets, &args)?;
     if args.repack {
         return repack(&mut state, &history, output);
     }
@@ -301,18 +337,9 @@ fn main() -> Result<()> {
     let limit = config.wdl.limit_cp;
     let settings = TrainingConfig::load(Path::new("config/train.toml"))?;
     if args.pretrain {
-        let open_stream = |batch: &[EvaluatorId]| {
-            chess_dataset::binpack::training_windows(
-                &config.dataset.binpack,
-                args.start.unwrap_or_default(),
-                args.offset.unwrap_or_default(),
-                args.chunks.unwrap_or(352 * 12),
-                batch,
-            )
-        };
         let selected = (!train_all).then_some(|id| targets.matches(id));
-        let counts = state.pretrain(selected, open_stream, limit, &settings, args.cold)?;
-        return save_seeds(&mut state, &history, &counts, output, started);
+        let mut results = pretrain(&mut state, selected, &config, &settings, &args)?;
+        return save_seeds(&mut state, &history, &mut results, output, started);
     }
     let partitions = config.partitions(&targets)?;
     let (mut training, mut validation) = score_fixed(&state, &partitions, limit)?;
@@ -326,17 +353,33 @@ fn main() -> Result<()> {
         .into_par_iter()
         .map(|(model, data)| {
             let timer = Instant::now();
-            let (loss, valid) = fit(data, model, limit, &settings, args.distill)?;
-            let checkpoint = if data.training.height() > 0 {
-                let path = data.evaluator.weight_path(output);
-                Some(
-                    model
-                        .prepare(&path, Some(data.evaluator))
-                        .with_context(|| format!("preparing {}", path.display()))?,
-                )
+            let step = if data.training.height() > 0 {
+                let mut step = TrainingStep::cpu(
+                    model,
+                    &data.training,
+                    &config.dataset.parquet.to_string_lossy(),
+                    &settings,
+                    limit,
+                    args.distill,
+                )?;
+                step.data.selection = toml::toml! {
+                    train_positions = (config.dataset.train_positions)
+                    split = "train"
+                };
+                Some(step)
             } else {
                 None
             };
+            let (loss, valid) = fit(data, model, limit, &settings, args.distill)?;
+            let checkpoint = step
+                .map(|step| {
+                    let path = data.evaluator.weight_path(output);
+                    model
+                        .prepare(&path, Some(data.evaluator))
+                        .with_context(|| format!("preparing {}", path.display()))
+                        .map(|c| (c, step))
+                })
+                .transpose()?;
             Ok((data, loss, valid, checkpoint, timer.elapsed().as_nanos()))
         })
         .collect::<Result<Vec<_>>>()?;
@@ -354,18 +397,18 @@ fn main() -> Result<()> {
         let id = group.evaluator;
         validation.add(group.validation.height(), valid);
         let n = group.training.height();
-        let Some(checkpoint) = checkpoint else {
+        let Some((checkpoint, step)) = checkpoint else {
             continue;
         };
-        let previous = history[id.index()];
+        let previous = history[id.index()].take();
         positions += n as u64;
-        let metadata = TrainingMetadata::after_step(previous, n as u64, budget.allocate(work))?;
-        total += Duration::from_nanos(metadata.elapsed_ns);
-        checkpoint
-            .publish(metadata)
+        let artifact = Artifact::fit(previous, id, step, n as u64, budget.allocate(work));
+        let metadata = checkpoint
+            .publish(artifact)
             .with_context(|| format!("saving {}", id.name()))?;
+        total += Duration::from_nanos(metadata.elapsed_ns);
         training.add(n, loss);
-        report_fit(id, n, loss, previous.is_some(), args.distill);
+        report_fit(id, n, loss, metadata.warm, args.distill);
     }
     println!("WDL cross-entropy (±{limit} cp)");
     training.report("Training");

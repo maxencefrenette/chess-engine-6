@@ -16,7 +16,7 @@ anyhow = "1"
 chess-calibration = { path = "../calibration" }
 serde = { version = "1", features = ["derive"] }
 toml = { version = "0.9", default-features = false, features = ["parse", "display", "serde"] }
-chess-eval = { path = "../eval", features = ["runtime-weights"] }
+chess-eval = { path = "../eval", features = ["runtime-weights", "metadata"] }
 chess-dataset = { path = "../dataset", features = ["polars"] }
 
 [lints]

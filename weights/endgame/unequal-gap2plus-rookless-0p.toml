@@ -1,0 +1,10 @@
+hash = "322039dedc362698780a19cdf44660bfae3d23369a05007c4cb5af35f41ac5a0"
+
+[[history]]
+evaluator = "endgame/unequal-gap2plus-rookless-0p"
+kind = "imported"
+
+[history.training]
+warm = true
+positions = 2840
+elapsed_ns = 4047820

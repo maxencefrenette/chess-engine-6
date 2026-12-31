@@ -1,0 +1,10 @@
+hash = "6ee2be26150a6fe35156c2f02b15c74192acd00a8b919b86c555ba7f9b301fb1"
+
+[[history]]
+evaluator = "openings/25-32-queenless-equal-material"
+kind = "imported"
+
+[history.training]
+warm = true
+positions = 26031
+elapsed_ns = 109005548

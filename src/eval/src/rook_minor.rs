@@ -87,6 +87,18 @@ impl Evaluator for RookMinor {
     }
 
     #[cfg(feature = "training")]
+    fn training_parameters(
+        &self,
+        config: &crate::TrainingConfig,
+        _positions: usize,
+        _distill: bool,
+    ) -> anyhow::Result<toml::Table> {
+        Ok(
+            toml::toml! { method = "rook_minor" min_cell_samples = (config.rook_minor.min_cell_samples) },
+        )
+    }
+
+    #[cfg(feature = "training")]
     fn train(
         &mut self,
         samples: &polars_core::prelude::DataFrame,

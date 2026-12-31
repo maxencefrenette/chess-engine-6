@@ -1069,10 +1069,12 @@ fn every_id_loads_its_registered_weights() {
         let path = std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
             .join("../../weights")
             .join(format!("{}.bin", id.name()));
-        let stored = std::fs::read(path).unwrap();
+        let stored = std::fs::read(&path).unwrap();
+        #[cfg(feature = "metadata")]
+        crate::Artifact::read(&path, &stored).unwrap();
         assert_eq!(
             bytes,
-            crate::packed::unpack(&stored).unwrap().1.as_slice(),
+            crate::packed::unpack(&stored).unwrap().as_slice(),
             "{}",
             id.name()
         );

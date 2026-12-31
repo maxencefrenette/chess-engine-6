@@ -1,0 +1,10 @@
+hash = "bee2b9bfebfbd72c2d53f1e118198cea34cc3b7d72fa4ef112864ed9ee532c2b"
+
+[[history]]
+evaluator = "endgame/13-14-gap0-1-queens"
+kind = "imported"
+
+[history.training]
+warm = true
+positions = 54829
+elapsed_ns = 64290484

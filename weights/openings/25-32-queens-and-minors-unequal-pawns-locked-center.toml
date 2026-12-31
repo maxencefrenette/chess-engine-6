@@ -1,0 +1,10 @@
+hash = "413f594f19b697ca8df6cdb87407657f40bc2aece00028e6650fd1d450a926d1"
+
+[[history]]
+evaluator = "openings/25-32-queens-and-minors-unequal-pawns-locked-center"
+kind = "imported"
+
+[history.training]
+warm = true
+positions = 47561
+elapsed_ns = 156601314

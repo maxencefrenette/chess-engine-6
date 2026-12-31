@@ -1,0 +1,10 @@
+hash = "7812104b3e9b6b5000099869b39f622069e4e60c98d2ef67fb8a5c0eca6a0ea1"
+
+[[history]]
+evaluator = "openings/25-32-queens-and-minors-equal-pawns-semi-open-center"
+kind = "imported"
+
+[history.training]
+warm = true
+positions = 15245
+elapsed_ns = 63557083

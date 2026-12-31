@@ -1,0 +1,10 @@
+hash = "e752c360b8251ae4b3f4425e9af51807263ea2484a927cbc77bb7e7139316090"
+
+[[history]]
+evaluator = "openings/25-32-equal-material-flank-kings-open-center"
+kind = "imported"
+
+[history.training]
+warm = true
+positions = 7218
+elapsed_ns = 30878061

@@ -1,0 +1,10 @@
+hash = "4377704f33da56df317de97f56dad7443c334142b9f0e2457816c7b009e026dc"
+
+[[history]]
+evaluator = "middlegame/17-24-gap0-1-flanks-noq"
+kind = "imported"
+
+[history.training]
+warm = true
+positions = 15182
+elapsed_ns = 21458851

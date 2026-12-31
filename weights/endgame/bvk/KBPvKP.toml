@@ -1,0 +1,10 @@
+hash = "952049800f71ce750b5ac6c5fa311c2e810e47b33f0096c1607448541c43027f"
+
+[[history]]
+evaluator = "endgame/bvk/KBPvKP"
+kind = "imported"
+
+[history.training]
+warm = true
+positions = 8263
+elapsed_ns = 6288749

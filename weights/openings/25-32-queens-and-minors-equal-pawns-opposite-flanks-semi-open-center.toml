@@ -1,0 +1,10 @@
+hash = "f770edc41b25f95c770c20f9a32876e34e2d5de166709165588194c057392cfa"
+
+[[history]]
+evaluator = "openings/25-32-queens-and-minors-equal-pawns-opposite-flanks-semi-open-center"
+kind = "imported"
+
+[history.training]
+warm = true
+positions = 11948
+elapsed_ns = 50528173

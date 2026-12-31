@@ -1,0 +1,10 @@
+hash = "ef13c4b14e6b17d6747987c17d01eeaeec8883f4aeb949599e5622e187e3f63d"
+
+[[history]]
+evaluator = "endgame/13-16-gap2plus-odd-queenless"
+kind = "imported"
+
+[history.training]
+warm = true
+positions = 85799
+elapsed_ns = 71083779

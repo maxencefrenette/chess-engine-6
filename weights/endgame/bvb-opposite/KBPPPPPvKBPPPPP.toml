@@ -1,0 +1,10 @@
+hash = "f365d43e672d81a8ebb8faf025c88db76204e887e4ac9361cee76796949bf380"
+
+[[history]]
+evaluator = "endgame/bvb-opposite/KBPPPPPvKBPPPPP"
+kind = "imported"
+
+[history.training]
+warm = true
+positions = 4907
+elapsed_ns = 20473776

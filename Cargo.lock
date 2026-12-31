@@ -487,6 +487,7 @@ name = "chess-eval"
 version = "0.1.0"
 dependencies = [
  "anyhow",
+ "blake3",
  "bytemuck",
  "cudarc",
  "memmap2",
@@ -525,6 +526,7 @@ dependencies = [
  "chess-eval",
  "clap",
  "rayon",
+ "toml",
 ]
 
 [[package]]

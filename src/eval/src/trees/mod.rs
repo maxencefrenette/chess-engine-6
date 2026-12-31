@@ -123,6 +123,18 @@ impl<F: TreeFeatures<N>, const N: usize, const T: usize> crate::Evaluator
     crate::persistence::weight_io!();
 
     #[cfg(feature = "training")]
+    fn training_parameters(
+        &self,
+        config: &crate::TrainingConfig,
+        _positions: usize,
+        _distill: bool,
+    ) -> anyhow::Result<toml::Table> {
+        let mut parameters = toml::Table::try_from(&config.trees)?;
+        parameters.extend(toml::toml! { method = "trees" depth = (DEPTH) trees = (T) });
+        Ok(parameters)
+    }
+
+    #[cfg(feature = "training")]
     fn train(
         &mut self,
         samples: &polars_core::prelude::DataFrame,

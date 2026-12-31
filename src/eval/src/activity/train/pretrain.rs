@@ -2,7 +2,7 @@
 //! next binpack window with the current window's CUDA updates.
 mod cuda;
 use super::*;
-use crate::{EvalState, EvaluatorId, Sample, TrainingConfig};
+use crate::{EvalState, EvaluatorId, Sample, TrainingConfig, TrainingData, TrainingStep};
 use cuda::{Gpu, Trainer};
 use rayon::prelude::*;
 use std::time::Instant;
@@ -51,6 +51,7 @@ fn prepare(
     lookup: &[Option<usize>],
     profiles: &[Profile],
     rngs: &mut [Random],
+    hashes: &mut [blake3::Hasher],
     batch: usize,
     limit: i32,
 ) -> (Vec<Vec<Data>>, Vec<u64>) {
@@ -78,7 +79,12 @@ fn prepare(
     let data = buckets
         .into_par_iter()
         .zip(profiles)
-        .map(|(rows, &profile)| {
+        .zip(hashes)
+        .map(|((rows, &profile), hash)| {
+            // Hash the actual group stream after shuffling and dropping short tails.
+            for row in &rows {
+                TrainingData::hash_sample(hash, row);
+            }
             rows.par_chunks(chunk)
                 .map(|rows| {
                     let mut f = Features::default();
@@ -130,6 +136,15 @@ impl<const W: usize> Seed for Model<W> {
         Ok(())
     }
 }
+
+#[derive(Default)]
+pub struct Pretraining {
+    pub positions: u64,
+    pub step: Option<TrainingStep>,
+}
+
+const RATE_FLOOR: f32 = 0.025;
+const DECAY: f32 = 1.75;
 
 struct Group {
     profile: Profile,
@@ -233,7 +248,7 @@ impl EvalState {
     /// Train in file order with one shuffle per group per stream window.
     /// A full run (no selection) reopens the same stream for each GPU-sized
     /// batch. Explicitly selected groups always train together.
-    /// Return actual training-split counts indexed by evaluator.
+    /// Return per-route counts and the shared training history of each group.
     pub fn pretrain<I>(
         &mut self,
         selected: Option<impl Fn(EvaluatorId) -> bool>,
@@ -241,7 +256,8 @@ impl EvalState {
         limit: i32,
         config: &TrainingConfig,
         cold: bool,
-    ) -> Result<Vec<u64>>
+        source: &str,
+    ) -> Result<Vec<Pretraining>>
     where
         I: ExactSizeIterator<Item = Result<Vec<Sample>>> + Send,
     {
@@ -251,7 +267,7 @@ impl EvalState {
                     && self.activity_mut(id).is_some()
             })
             .collect();
-        let mut counts = vec![0u64; EvaluatorId::all().count()];
+        let mut results: Vec<_> = EvaluatorId::all().map(|_| Pretraining::default()).collect();
         anyhow::ensure!(!ids.is_empty(), "select at least one activity evaluator");
         let groups = self.groups(&ids, config);
         let schedule = if cold {
@@ -278,17 +294,56 @@ impl EvalState {
                 .iter()
                 .flat_map(|g| g.members.iter().copied())
                 .collect();
-            self.train_groups(
+            let hashes = self.train_groups(
                 batch,
                 &mut gpu,
                 open_stream(&ids)?,
                 limit,
                 config.activity.seed,
-                &mut counts,
+                &mut results,
             )?;
+            for (group, hash) in batch.iter().zip(hashes) {
+                let positions: u64 = group
+                    .members
+                    .iter()
+                    .map(|id| results[id.index()].positions)
+                    .sum();
+                if positions == 0 {
+                    continue;
+                }
+                let members: Vec<_> = group.members.iter().map(|id| id.name()).collect();
+                let seed = config.activity.seed;
+                let parameters = toml::toml! {
+                    method = "pretrain"
+                    schedule = (if cold { "cold" } else { "warm" })
+                    batch_size = (schedule.batch_size)
+                    rate = (decimal(schedule.rate))
+                    table_epsilon = (decimal(schedule.epsilon))
+                    dense_epsilon = 1e-8
+                    ema_decay = 0.9
+                    seed = (seed)
+                    shuffle_seed = (seed.wrapping_add(group.members[0].index() as u64))
+                    limit_cp = (limit)
+                    beta1 = 0.9
+                    beta2 = 0.995
+                    rate_floor = (decimal(RATE_FLOOR))
+                    decay = (decimal(DECAY))
+                };
+                let data = TrainingData {
+                    source: source.into(),
+                    samples_blake3: hash.finalize().to_hex().to_string(),
+                    selection: toml::toml! { group = (members) group_positions = (positions) },
+                };
+                for id in &group.members {
+                    results[id.index()].step = Some(TrainingStep {
+                        data: data.clone(),
+                        parameters: parameters.clone(),
+                    });
+                }
+            }
             remaining = rest;
         }
-        Ok(counts)
+        Ok(results)
     }
 
     fn train_groups(
@@ -298,8 +353,9 @@ impl EvalState {
         stream: impl ExactSizeIterator<Item = Result<Vec<Sample>>> + Send,
         limit: i32,
         seed: u64,
-        counts: &mut [u64],
-    ) -> Result<()> {
+        results: &mut [Pretraining],
+    ) -> Result<Vec<blake3::Hasher>> {
+        let mut hashes = vec![blake3::Hasher::new(); groups.len()];
         let windows = stream.len();
         anyhow::ensure!(windows > 0, "empty pretraining stream");
         let cfg = gpu.schedule;
@@ -315,7 +371,7 @@ impl EvalState {
             .iter()
             .map(|g| Random(seed.wrapping_add(g.members[0].index() as u64)))
             .collect();
-        let mut lookup = vec![None; counts.len()];
+        let mut lookup = vec![None; results.len()];
         for (index, group) in groups.iter().enumerate() {
             for id in &group.members {
                 lookup[id.index()] = Some(index);
@@ -327,10 +383,19 @@ impl EvalState {
         let mut fitted = 0u64;
         std::thread::scope(|scope| -> Result<()> {
             let (tx, rx) = std::sync::mpsc::sync_channel(0);
+            let hashes = &mut hashes;
             scope.spawn(move || {
                 for window in stream {
                     let data = window.map(|rows| {
-                        prepare(rows, &lookup, &profiles, &mut rngs, cfg.batch_size, limit)
+                        prepare(
+                            rows,
+                            &lookup,
+                            &profiles,
+                            &mut rngs,
+                            hashes,
+                            cfg.batch_size,
+                            limit,
+                        )
                     });
                     if tx.send(data).is_err() {
                         break;
@@ -339,12 +404,12 @@ impl EvalState {
             });
             for (step, window) in rx.into_iter().enumerate() {
                 let (data, positions) = window?;
-                for (total, n) in counts.iter_mut().zip(positions) {
-                    *total += n;
+                for (total, n) in results.iter_mut().zip(positions) {
+                    total.positions += n;
                     fitted += n;
                 }
                 let progress = (step + 1) as f32 / windows as f32;
-                let lr = cfg.rate * (0.025 + 1.75 * (1. - progress)).min(1.);
+                let lr = cfg.rate * (RATE_FLOOR + DECAY * (1. - progress)).min(1.);
                 for (trainer, rows) in trainers.iter_mut().zip(&data) {
                     gpu.train(trainer, rows, lr)?;
                 }
@@ -361,7 +426,7 @@ impl EvalState {
         for (group, trainer) in groups.iter().zip(trainers) {
             group.finish(self, trainer)?;
         }
-        Ok(())
+        Ok(hashes)
     }
 }
 
@@ -431,14 +496,23 @@ fn parallel_feature_extraction_preserves_shuffled_batches() {
     let mut expected: Vec<_> = rows.iter().map(|s| s.search_cp as f32).collect();
     Random(77).shuffle(&mut expected);
     expected.pop();
+    let mut hashes = [blake3::Hasher::new()];
+    let mut expected_hash = blake3::Hasher::new();
+    for &target in &expected {
+        let mut row = sample;
+        row.search_cp = target as i32;
+        TrainingData::hash_sample(&mut expected_hash, &row);
+    }
     let (groups, counts) = prepare(
         rows,
         &lookup,
         &[Profile::Pawns],
         &mut [Random(77)],
+        &mut hashes,
         batch,
         300,
     );
+    assert_eq!(hashes[0].finalize(), expected_hash.finalize());
     assert_eq!(counts[id] as usize, expected.len());
     assert!(groups[0].len() > 1);
     assert!(

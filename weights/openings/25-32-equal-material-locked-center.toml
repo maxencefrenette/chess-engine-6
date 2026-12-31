@@ -1,0 +1,10 @@
+hash = "11e6768a9d269f213a4e88d5d3edc7f797cc616f239744ef009af7f44918a883"
+
+[[history]]
+evaluator = "openings/25-32-equal-material-locked-center"
+kind = "imported"
+
+[history.training]
+warm = true
+positions = 40036
+elapsed_ns = 165694503

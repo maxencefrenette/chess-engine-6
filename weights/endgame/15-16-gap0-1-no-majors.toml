@@ -1,0 +1,10 @@
+hash = "bb3b1b266f7be14dccf5a0c1407634f3961019a0579789eaec1b567be2dfecc6"
+
+[[history]]
+evaluator = "endgame/15-16-gap0-1-no-majors"
+kind = "imported"
+
+[history.training]
+warm = true
+positions = 14121
+elapsed_ns = 13793727

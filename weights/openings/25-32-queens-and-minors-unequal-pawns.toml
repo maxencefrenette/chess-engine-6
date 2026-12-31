@@ -1,0 +1,10 @@
+hash = "f44cc74c6431911e73c075b02fa5c27581b91b2cfac2afe2f90d5ebb46c893ad"
+
+[[history]]
+evaluator = "openings/25-32-queens-and-minors-unequal-pawns"
+kind = "imported"
+
+[history.training]
+warm = true
+positions = 1924
+elapsed_ns = 8847482

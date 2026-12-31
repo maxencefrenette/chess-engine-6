@@ -1,0 +1,10 @@
+hash = "f4ffb7eba5c0cab51b4363e388c27d16cd3d6d85c8eebadc101ea918254710d9"
+
+[[history]]
+evaluator = "endgame/pawns"
+kind = "imported"
+
+[history.training]
+warm = true
+positions = 3996
+elapsed_ns = 650159143

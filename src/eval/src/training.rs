@@ -46,7 +46,7 @@ pub(crate) struct ActivityConfig {
     pub max_batch: usize,
 }
 
-#[derive(Deserialize)]
+#[derive(Deserialize, serde::Serialize)]
 #[serde(deny_unknown_fields)]
 pub(crate) struct TreeConfig {
     pub learning_rate: f64,
@@ -60,6 +60,21 @@ pub(crate) struct TreeConfig {
 #[serde(deny_unknown_fields)]
 pub(crate) struct RookMinorConfig {
     pub min_cell_samples: usize,
+}
+
+impl ActivityConfig {
+    pub(crate) fn schedule(&self, cold: bool, positions: usize) -> (usize, f32, usize) {
+        let (epochs, rate, batches) = if cold {
+            (self.cold_epochs, self.cold_rate, self.cold_batches)
+        } else {
+            (self.warm_epochs, self.warm_rate, self.warm_batches)
+        };
+        (
+            epochs,
+            rate,
+            (positions / batches).clamp(self.min_batch, self.max_batch),
+        )
+    }
 }
 
 impl TrainingConfig {

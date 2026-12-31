@@ -1,0 +1,10 @@
+hash = "e9deabf962ef66f3eee08a9514611d01d4f90af8721a5f9cb38d1adcaa07b90f"
+
+[[history]]
+evaluator = "endgame/rrvrr/KRRPPPPPvKRRPPP"
+kind = "imported"
+
+[history.training]
+warm = true
+positions = 4691
+elapsed_ns = 3892798

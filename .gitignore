@@ -8,4 +8,4 @@
 /target/
 /results/
 /data/
-/weights/
+/weights/**/*.bin

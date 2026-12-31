@@ -5,6 +5,7 @@ edition.workspace = true
 publish = false
 
 [dependencies]
+toml = { version = "0.9", default-features = false, features = ["serde"] }
 clap = { version = "4", features = ["derive"] }
 anyhow = "1"
 rayon = "1"

@@ -1,0 +1,10 @@
+hash = "f1855d3393c53a8b5dbf5ef2d2866c6144b46f4378a56eb56d8ddee55793763f"
+
+[[history]]
+evaluator = "openings/25-32-equal-material"
+kind = "imported"
+
+[history.training]
+warm = true
+positions = 1043
+elapsed_ns = 5486010

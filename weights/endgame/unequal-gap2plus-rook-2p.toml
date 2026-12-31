@@ -1,0 +1,10 @@
+hash = "509ce5aae97af9820a4b6fbd22f5c368588cc9b1e7845656b29ca075c733c3f0"
+
+[[history]]
+evaluator = "endgame/unequal-gap2plus-rook-2p"
+kind = "imported"
+
+[history.training]
+warm = true
+positions = 64721
+elapsed_ns = 61863673

@@ -1,0 +1,10 @@
+hash = "054461230d23ba1da40aac04508c02c453523f84978ea10c7700d36d9cbc1663"
+
+[[history]]
+evaluator = "openings/25-32-8m-unequal-pawns"
+kind = "imported"
+
+[history.training]
+warm = true
+positions = 817
+elapsed_ns = 5418162

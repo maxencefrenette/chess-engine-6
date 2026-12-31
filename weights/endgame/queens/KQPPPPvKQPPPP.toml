@@ -1,0 +1,10 @@
+hash = "87ae9356f950617737b20708d2ab6be140a3693d09285343d201400dcb62a524"
+
+[[history]]
+evaluator = "endgame/queens/KQPPPPvKQPPPP"
+kind = "imported"
+
+[history.training]
+warm = true
+positions = 7898
+elapsed_ns = 7011517

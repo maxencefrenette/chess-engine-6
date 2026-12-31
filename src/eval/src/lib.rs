@@ -1,6 +1,10 @@
 //! Static evaluation in Stockfish internal units, from the side to move.
 
 mod activity;
+#[cfg(feature = "training")]
+pub use activity::Pretraining;
+#[cfg(feature = "metadata")]
+mod artifact;
 mod bitboard;
 mod draw;
 mod endgame;
@@ -9,7 +13,10 @@ pub mod experiment;
 mod kpk;
 mod orchestrator;
 mod packed;
-pub use packed::TrainingMetadata;
+#[cfg(feature = "metadata")]
+pub use artifact::{Artifact, TrainingMetadata};
+#[cfg(feature = "training")]
+pub use artifact::{TrainingData, TrainingStep};
 #[cfg(any(test, feature = "runtime-weights"))]
 pub use packed::uncompressed_weight_bytes;
 #[cfg(feature = "training")]
@@ -67,6 +74,16 @@ pub trait Evaluator: Send + Sync {
     fn eval(&self, board: &EvalBoard, white_to_move: bool) -> i32;
 
     #[cfg(feature = "training")]
+    fn training_parameters(
+        &self,
+        _config: &TrainingConfig,
+        _positions: usize,
+        _distill: bool,
+    ) -> anyhow::Result<toml::Table> {
+        anyhow::bail!("evaluator has no training recipe")
+    }
+
+    #[cfg(feature = "training")]
     fn train(
         &mut self,
         samples: &polars_core::prelude::DataFrame,
@@ -90,14 +107,14 @@ pub trait Evaluator: Send + Sync {
     }
 
     #[cfg(any(test, feature = "runtime-weights"))]
-    fn load(&mut self, path: &std::path::Path) -> anyhow::Result<TrainingMetadata> {
+    fn load(&mut self, path: &std::path::Path) -> anyhow::Result<()> {
         use anyhow::Context;
         let bytes = std::fs::read(path).with_context(|| format!("reading {}", path.display()))?;
         self.load_bytes(&bytes)
             .with_context(|| format!("decoding {}", path.display()))
     }
 
-    fn load_bytes(&mut self, _bytes: &[u8]) -> anyhow::Result<TrainingMetadata> {
+    fn load_bytes(&mut self, _bytes: &[u8]) -> anyhow::Result<()> {
         anyhow::bail!("evaluator has no weights")
     }
 

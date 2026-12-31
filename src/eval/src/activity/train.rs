@@ -2,6 +2,7 @@
 //! candidate after evaluating the same integer path used in search.
 mod frame;
 mod pretrain;
+pub use pretrain::Pretraining;
 mod shrink;
 
 use super::*;
@@ -9,7 +10,55 @@ use crate::{TrainingLoss, total_error};
 use anyhow::Result;
 use bytemuck::{Pod, Zeroable};
 
+// TOML stores floats as f64. Keep the shortest decimal that round-trips to
+// the actual f32 setting (for example, 0.00065).
+fn decimal(value: f32) -> f64 {
+    value.to_string().parse().unwrap()
+}
+
 impl<const W: usize> Model<W> {
+    fn cold(&self) -> bool {
+        let outputs: &[f32] = match &self.head {
+            Readout::Full(h) => &h.output,
+            Readout::Compact(h) => &h.output,
+        };
+        outputs.iter().all(|&x| x == 0.)
+    }
+
+    pub(super) fn parameters(
+        &self,
+        config: &crate::training::ActivityConfig,
+        positions: usize,
+        distill: bool,
+    ) -> toml::Table {
+        if distill {
+            return shrink::parameters();
+        }
+        let cold = self.cold();
+        let (epochs, rate, batch_size) = config.schedule(cold, positions);
+        let warm = (!cold).then_some(config);
+        toml::toml! {
+            method = "activity"
+            schedule = (if cold { "cold" } else { "warm" })
+            seed = (config.seed)
+            width = (W)
+            hidden = (match self.head { Readout::Full(_) => HIDDEN, Readout::Compact(_) => COMPACT })
+            epochs = (epochs)
+            rate = (decimal(rate))
+            batch_size = (batch_size)
+            target_batches = (if cold { config.cold_batches } else { config.warm_batches })
+            min_batch = (config.min_batch)
+            max_batch = (config.max_batch)
+            decay = (if cold {2.} else {decimal(config.warm_decay)})
+            dense_multiplier = (warm.map_or(1., |c| decimal(c.warm_dense_multiplier)))
+            table_epsilon = (warm.map_or(1e-8, |c| decimal(c.warm_table_epsilon)))
+            min_occurrences = (warm.map_or(1, |c| c.warm_min_occurrences))
+            beta1 = 0.9
+            beta2 = 0.99
+            dense_epsilon = 1e-8
+        }
+    }
+
     pub(super) fn fit(
         &mut self,
         samples: &polars_core::prelude::DataFrame,
@@ -25,7 +74,7 @@ impl<const W: usize> Model<W> {
         }
         let mut rng = Random(config.seed);
         let mut network = Network::from_model(self);
-        let cold = network.dense.output.iter().all(|&x| x == 0.0);
+        let cold = self.cold();
         if cold {
             network.initialize::<W>(&mut rng);
         }

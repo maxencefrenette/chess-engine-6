@@ -9,6 +9,8 @@ mod layer;
 mod layout;
 #[cfg(feature = "training")]
 mod train;
+#[cfg(feature = "training")]
+pub use train::Pretraining;
 
 use crate::{EvalBoard, Evaluator};
 use features::Features;
@@ -189,6 +191,16 @@ impl<const W: usize> Evaluator for Model<W> {
     }
 
     #[cfg(feature = "training")]
+    fn training_parameters(
+        &self,
+        config: &crate::TrainingConfig,
+        positions: usize,
+        distill: bool,
+    ) -> anyhow::Result<toml::Table> {
+        Ok(self.parameters(&config.activity, positions, distill))
+    }
+
+    #[cfg(feature = "training")]
     fn train(
         &mut self,
         samples: &polars_core::prelude::DataFrame,
@@ -210,10 +222,10 @@ impl<const W: usize> Evaluator for Model<W> {
         Ok(crate::TrainingLoss { before, after })
     }
 
-    fn load_bytes(&mut self, bytes: &[u8]) -> anyhow::Result<crate::TrainingMetadata> {
-        let (metadata, payload) = crate::packed::unpack(bytes)?;
+    fn load_bytes(&mut self, bytes: &[u8]) -> anyhow::Result<()> {
+        let payload = crate::packed::unpack(bytes)?;
         *self = Self::decode(self.profile, &payload)?;
-        Ok(metadata)
+        Ok(())
     }
 
     #[cfg(feature = "training")]

@@ -1,0 +1,10 @@
+hash = "8e47fb5245be091cd89bddaf1ff88bc307aee42034addcf2f6720daea6bf911f"
+
+[[history]]
+evaluator = "endgame/equal-gap4plus-minor-0-1pq"
+kind = "imported"
+
+[history.training]
+warm = true
+positions = 11485
+elapsed_ns = 13291046

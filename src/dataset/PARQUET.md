@@ -29,8 +29,9 @@ An explicit `--from DIR` requires the input files to exist. With `--init-from NA
 training starts each selected target from that single compatible evaluator.
 Training writes to `--weights DIR` (default `weights/`) and refuses to replace
 existing files. Benchmarking uses `--weights DIR` as an overlay. Missing models
-come from `weights/`. Invalid files fail the run. Stockfish builds always
-embed the repository's `weights/` files.
+come from `weights/`. Each model needs both its binary and its
+[training history](../eval/TRAINING.md#weight-history). An incomplete pair
+fails the run. Stockfish builds embed the binaries from `weights/`.
 
 `benchmark --fast` reads only the test split and measures one
 latency pass. Use a full run for baseline comparisons and Elo estimates.
