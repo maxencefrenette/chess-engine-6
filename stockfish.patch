@@ -30,7 +30,7 @@ diff --git a/src/evaluate.cpp b/src/evaluate.cpp
 index 7ec314fb898c017b132b099f8c344e8feeaf73f4..c1f80b759be36de910224cab6d4fdb2056058937 100644
 --- a/src/evaluate.cpp
 +++ b/src/evaluate.cpp
-@@ -22,16 +22,7 @@
+@@ -22,16 +22,10 @@
  #include <cassert>
 -#include <cmath>
 -#include <cstdlib>
@@ -44,12 +44,15 @@ index 7ec314fb898c017b132b099f8c344e8feeaf73f4..c1f80b759be36de910224cab6d4fdb20
 -#include "nnue/network.h"
 -#include "nnue/nnue_misc.h"
 +#include "chess_eval.h"
++#ifdef CHESS_SAMPLE_FEN
++#include <fstream>
++#endif
  #include "position.h"
  #include "types.h"
 -#include "uci.h"
 -#include "nnue/nnue_accumulator.h"
 
-@@ -39,25 +30,14 @@ namespace Stockfish {
+@@ -39,25 +33,20 @@ namespace Stockfish {
 
 -// Evaluate is the evaluator for the outer world. It returns a static evaluation
 -// of the position from the point of view of the side to move.
@@ -71,6 +74,12 @@ index 7ec314fb898c017b132b099f8c344e8feeaf73f4..c1f80b759be36de910224cab6d4fdb20
 -    optimism += optimism * i64(nnueComplexity) / 476;
 -    nnue -= nnue * i64(nnueComplexity) / 18236;
 +static Value rust_value(const Position& pos, int optimism = 0) {
++#ifdef CHESS_SAMPLE_FEN
++    static thread_local unsigned calls;
++    static thread_local std::ofstream out("samples.fen");
++    if (++calls % 128 == 0)
++        out << pos.fen() << '\n';
++#endif
 +    const EvalBoard board = {pos.pieces(WHITE),  pos.pieces(BLACK),
 +                             pos.pieces(PAWN),   pos.pieces(KNIGHT),
 +                             pos.pieces(BISHOP), pos.pieces(ROOK),
@@ -85,7 +94,7 @@ index 7ec314fb898c017b132b099f8c344e8feeaf73f4..c1f80b759be36de910224cab6d4fdb20
 +    if (v != VALUE_DRAW)
 +        v += optimism / 6;
      v -= v * pos.rule50_count() / 199;
-@@ -65,13 +45,15 @@ Value Eval::evaluate(const Eval::NNUE::Network&     network,
+@@ -65,13 +54,15 @@ Value Eval::evaluate(const Eval::NNUE::Network&     network,
      // Guarantee evaluation does not hit the tablebase range
 -    v = std::clamp(v, VALUE_TB_LOSS_IN_MAX_PLY + 1, VALUE_TB_WIN_IN_MAX_PLY - 1);
 -
@@ -109,7 +118,7 @@ index 7ec314fb898c017b132b099f8c344e8feeaf73f4..c1f80b759be36de910224cab6d4fdb20
 
 +std::string Eval::trace(Position& pos, const Eval::NNUE::Network&) {
      if (pos.checkers())
-@@ -79,25 +61,3 @@ std::string Eval::trace(Position& pos, const Eval::NNUE::Network& network) {
+@@ -79,25 +70,3 @@ std::string Eval::trace(Position& pos, const Eval::NNUE::Network& network) {
 
 -    auto accumulators = std::make_unique<Eval::NNUE::AccumulatorStack>();
 -    auto caches       = std::make_unique<Eval::NNUE::AccumulatorCaches>(network);

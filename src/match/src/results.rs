@@ -9,6 +9,10 @@ use std::{
 // Fastchess writes games in completion order. Match by round and color.
 // Return one score per opening in book order, averaged over both colors.
 pub fn verify(pgn: &str, fens: &[String], clock: &str) -> Result<Vec<f64>> {
+    verify_as(pgn, fens, clock, "Rust")
+}
+
+pub fn verify_as(pgn: &str, fens: &[String], clock: &str, player: &str) -> Result<Vec<f64>> {
     let mut points = vec![0.0; fens.len()];
     let mut seen = HashSet::new();
     for game in pgn.split("[Event ").skip(1) {
@@ -31,7 +35,7 @@ pub fn verify(pgn: &str, fens: &[String], clock: &str) -> Result<Vec<f64>> {
         let white = tag("White")?;
         let black = tag("Black")?;
         ensure!(
-            (white == "Rust" && black == OPPONENT) || (white == OPPONENT && black == "Rust"),
+            (white == player && black == OPPONENT) || (white == OPPONENT && black == player),
             "wrong engines"
         );
         ensure!(
@@ -40,8 +44,8 @@ pub fn verify(pgn: &str, fens: &[String], clock: &str) -> Result<Vec<f64>> {
         );
         let score = match tag("Result")? {
             "1/2-1/2" => 0.5,
-            "1-0" if white == "Rust" => 1.0,
-            "0-1" if black == "Rust" => 1.0,
+            "1-0" if white == player => 1.0,
+            "0-1" if black == player => 1.0,
             "1-0" | "0-1" => 0.0,
             result => anyhow::bail!("invalid result {result} in round {round}"),
         };

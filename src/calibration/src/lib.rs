@@ -2,7 +2,9 @@
 use anyhow::{Result, ensure};
 
 mod fit;
+mod robust;
 pub use fit::{Arm, Fit, elo, fit};
+pub use robust::{Line, rating};
 
 #[derive(serde::Deserialize)]
 pub struct Calibration {

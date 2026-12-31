@@ -3,6 +3,8 @@
 /build/stockfish-rust
 /build/stockfish-capture
 /build/stockfish-experiment
+/build/stockfish-runtime
+/build/stockfish-samples
 /target/
 /results/
 /data/

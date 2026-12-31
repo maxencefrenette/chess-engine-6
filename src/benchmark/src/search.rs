@@ -74,8 +74,38 @@ pub fn replay<'a>(
         movetime_ms: std::num::NonZeroU32,
     }
     let config: Config = toml::from_str(&fs::read_to_string("config/eval.toml")?)?;
-    let ms = config.capture.movetime_ms;
-    let mut child = Command::new(engine.canonicalize()?)
+    replay_timed(engine, dir, roots, config.capture.movetime_ms.get())
+}
+
+pub fn replay_timed<'a>(
+    engine: &Path,
+    dir: &Path,
+    roots: impl IntoIterator<Item = &'a str>,
+    ms: u32,
+) -> Result<Vec<String>> {
+    Ok(
+        analyze(Command::new(engine.canonicalize()?), dir, roots, ms, false)?
+            .into_iter()
+            .map(|s| s.info)
+            .collect(),
+    )
+}
+
+pub struct Analysis {
+    pub info: String,
+    /// Static evaluation in centipawns from White's perspective, if requested.
+    pub white_cp: Option<i32>,
+}
+
+pub fn analyze<'a>(
+    mut engine: Command,
+    dir: &Path,
+    roots: impl IntoIterator<Item = &'a str>,
+    ms: u32,
+    include_static: bool,
+) -> Result<Vec<Analysis>> {
+    ensure!(ms > 0, "missing search time");
+    let mut child = engine
         .current_dir(dir)
         .stdin(Stdio::piped())
         .stdout(Stdio::piped())
@@ -86,18 +116,37 @@ pub fn replay<'a>(
     while output.next().context("missing readyok")?? != "readyok" {}
     let mut scores = Vec::new();
     for root in roots {
-        writeln!(input, "ucinewgame\nposition {root}\ngo movetime {ms}")?;
+        writeln!(input, "ucinewgame\nposition {root}")?;
+        if include_static {
+            writeln!(input, "eval")?;
+        }
+        writeln!(input, "go movetime {ms}")?;
+        let mut white_cp = None;
         let mut score = None;
         loop {
             let line = output.next().context("search ended before bestmove")??;
+            if let Some(value) = line.strip_prefix("Final evaluation ") {
+                let pawns: f64 = value
+                    .split_whitespace()
+                    .next()
+                    .context("empty static eval")?
+                    .parse()?;
+                white_cp = Some((pawns * 100.).round() as i32);
+            }
             if line.starts_with("bestmove ") {
                 break;
             }
-            if line.starts_with("info depth ") && line.contains(" score ") {
+            if line.starts_with("info depth ")
+                && line.contains(" score ")
+                && (!include_static || !line.contains("bound"))
+            {
                 score = Some(line);
             }
         }
-        scores.push(score.context("missing UCI score")?);
+        scores.push(Analysis {
+            info: score.context("missing UCI score")?,
+            white_cp,
+        });
     }
     writeln!(input, "quit")?;
     ensure!(child.wait()?.success(), "engine failed");

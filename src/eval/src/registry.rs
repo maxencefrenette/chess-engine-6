@@ -1007,7 +1007,9 @@ impl EvalState {
 pub(super) fn init() -> EvalState {
     let mut state = EvalState::unloaded();
     #[cfg(any(test, feature = "runtime-weights"))]
-    let weights = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../../weights");
+    let weights = std::env::var_os("CHESS_EVAL_WEIGHTS")
+        .map(std::path::PathBuf::from)
+        .unwrap_or_else(|| std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../../weights"));
     for (id, evaluator) in state.instances() {
         #[cfg(any(test, feature = "runtime-weights"))]
         evaluator.load(&id.weight_path(&weights)).unwrap();

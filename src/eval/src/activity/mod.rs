@@ -1,6 +1,8 @@
 //! A compact nonlinear scorer for handcrafted chess features. Each material
 //! route owns its weights. Both colors use the same tables, viewed from their
 //! own side of the board. No state needs updating as search makes moves.
+#[cfg(all(feature = "training", feature = "experiment"))]
+pub(crate) mod ablation;
 mod binary;
 mod features;
 mod layer;

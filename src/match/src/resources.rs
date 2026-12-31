@@ -6,10 +6,10 @@ use std::{
     path::PathBuf,
 };
 
-pub(super) const BOOK: &str = "UHO_Lichess_4852_v1.epd";
+pub const BOOK: &str = "UHO_Lichess_4852_v1.epd";
 const BASELINE: &str = "stockfish-linux-x86-64-universal";
 
-pub(super) fn stockfish_path() -> Result<PathBuf> {
+pub fn stockfish_path() -> Result<PathBuf> {
     Ok(
         env::split_paths(&env::var_os("PATH").context("missing PATH")?)
             .map(|p| p.join(BASELINE))
@@ -26,7 +26,7 @@ pub(super) fn book() -> Result<zip::ZipArchive<File>> {
 }
 
 // One allowed logical CPU per physical core, respecting the container's cpuset.
-pub(super) fn cores() -> Result<Vec<String>> {
+pub fn cores() -> Result<Vec<String>> {
     let status = fs::read_to_string("/proc/self/status")?;
     let allowed = status
         .lines()

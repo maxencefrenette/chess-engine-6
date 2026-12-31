@@ -450,6 +450,26 @@ dependencies = [
 ]
 
 [[package]]
+name = "chess-datagen"
+version = "0.1.0"
+dependencies = [
+ "anyhow",
+ "blake3",
+ "chess-benchmark",
+ "chess-calibration",
+ "chess-dataset",
+ "chess-eval",
+ "chess-match",
+ "fastrand",
+ "polars",
+ "rayon",
+ "serde",
+ "shakmaty",
+ "tempfile",
+ "toml",
+]
+
+[[package]]
 name = "chess-dataset"
 version = "0.1.0"
 dependencies = [

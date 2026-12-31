@@ -4,7 +4,10 @@ use anyhow::{Context, Result, ensure};
 use chess_eval::EvaluatorId;
 use polars::prelude::*;
 use serde::Deserialize;
-use std::{fs, path::PathBuf};
+use std::{
+    fs,
+    path::{Path, PathBuf},
+};
 
 #[derive(Deserialize)]
 pub struct Config {
@@ -70,10 +73,7 @@ impl Config {
             data.drop_in_place("score")?;
             data.with_column(Column::new("search_cp".into(), cp))?;
             data.with_column(Column::new("units_per_pawn".into(), units))?;
-            data.with_column(ids.with_name("evaluator".into()).into_column())?;
-            if data.column("evaluator")?.null_count() != 0 {
-                data = data.filter(&data.column("evaluator")?.is_not_null())?;
-            }
+            let data = routed(data, ids)?;
             if data.height() > 0 {
                 visit(data)?;
             }
@@ -110,6 +110,54 @@ impl Config {
         }
         Ok(groups)
     }
+}
+
+fn routed(mut data: DataFrame, ids: UInt32Chunked) -> Result<DataFrame> {
+    data.with_column(ids.with_name("evaluator".into()).into_column())?;
+    if data.column("evaluator")?.null_count() != 0 {
+        data = data.filter(&data.column("evaluator")?.is_not_null())?;
+    }
+    Ok(data)
+}
+
+/// One midpoint per equal-sized interval, including material-sorted files.
+pub fn evenly_spaced(rows: usize, count: usize) -> impl ExactSizeIterator<Item = usize> {
+    (0..count).map(move |i| (i * rows + rows / 2) / count)
+}
+
+/// A standalone validation sample from datagen already has centipawn targets.
+pub fn validation_file(path: &Path, targets: &Targets, count: Option<usize>) -> Result<DataFrame> {
+    let file = fs::File::open(path).with_context(|| format!("reading {}", path.display()))?;
+    let mut data = ParquetReader::new(file).finish()?;
+    if let Some(count) = count {
+        ensure!(
+            (1..=data.height()).contains(&count),
+            "expected 1 to {} test positions",
+            data.height()
+        );
+        let indices = IdxCa::from_iter_values(
+            "row".into(),
+            evenly_spaced(data.height(), count).map(|i| i as IdxSize),
+        );
+        data = data.take(&indices)?;
+    }
+    data.rechunk_mut();
+    let selected: Vec<_> = EvaluatorId::all().map(|id| targets.matches(id)).collect();
+    let ids = chess_eval::samples(&data)?
+        .map(|s| {
+            let i = s.board.evaluator_id().index();
+            selected[i].then_some(i as u32)
+        })
+        .collect();
+    data.with_column(Column::new("validation".into(), vec![true; data.height()]))?;
+    routed(data, ids)
+}
+
+#[test]
+fn short_samples_cover_the_file_without_replacement() {
+    assert_eq!(evenly_spaced(10, 3).collect::<Vec<_>>(), [1, 5, 8]);
+    assert!(evenly_spaced(17, 17).eq(0..17));
+    assert!(evenly_spaced(45_265, 8192).eq((0..8192).map(|i| (2 * i + 1) * 45_265 / (2 * 8192))));
 }
 
 pub struct Partition {

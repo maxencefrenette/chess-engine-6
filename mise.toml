@@ -27,12 +27,21 @@ engine=stockfish-rust
 if [ "${CHESS_EVAL_CAPTURE:-0}" = 1 ]; then
     features=capture
     engine=stockfish-capture
+elif [ "${CHESS_EVAL_RUNTIME:-0}" = samples ]; then
+    features=runtime-weights
+    engine=stockfish-samples
+elif [ "${CHESS_EVAL_RUNTIME:-0}" = 1 ]; then
+    features=runtime-weights
+    engine=stockfish-runtime
 elif [ "${CHESS_EVAL_EXPERIMENT:-0}" = 1 ]; then
     features=experiment
     engine=stockfish-experiment
 fi
 RUSTFLAGS="-C target-cpu=native" cargo build --release --locked -p chess-eval --target-dir target --features "$features"
 cbindgen --crate chess-eval --output build/chess_eval.h
+if [ "$engine" = stockfish-samples ]; then
+    echo '#define CHESS_SAMPLE_FEN' >> build/chess_eval.h
+fi
 lib="$PWD/target/release/libchess_eval.a"
 make -s -C build/stockfish-src/src -j"${JOBS:-$(nproc)}" all \
     DEPENDFLAGS="-std=c++17 -I$PWD/build" \
@@ -110,7 +119,7 @@ run = [
 ]
 
 [tasks.benchmark]
-description = "Measure WDL cross-entropy and evaluation latency [--fast] [--trace] [--weights DIR] [--breakdown] [evaluators... | --changed | --save-baseline]"
+description = "Measure WDL cross-entropy and evaluation latency [--fast | --validation FILE] [--trace] [--weights DIR] [--breakdown] [evaluators... | --changed | --save-baseline]"
 run = 'RUSTFLAGS="-C target-cpu=native" cargo run --quiet --release --locked -p chess-benchmark --'
 
 [tasks.train]
@@ -125,3 +134,27 @@ run = "cargo run --quiet --release --locked -p chess-convert --"
 tools = { "conda:cuda-toolkit" = "13.2.2" }
 description = "Stream binpack pretraining on the GPU (--from DIR | --cold) [--chunks N] [--weights DIR] [evaluators...]"
 run = 'LD_LIBRARY_PATH="$(mise where conda:cuda-toolkit@13.2.2)/lib:${LD_LIBRARY_PATH:-}" RUSTFLAGS="-C target-cpu=native" cargo run --quiet --release --locked -p chess-train -- --pretrain'
+
+[tasks.build-runtime]
+hide = true
+run = [
+  "CHESS_EVAL_RUNTIME=1 mise run build-stockfish",
+  "git submodule update --init --checkout -- vendor/books",
+]
+
+[tasks.datagen]
+description = "Generate Stockfish-labeled Parquet positions from config/datagen.toml [profile ...]"
+depends = ["build-runtime"]
+run = 'RUSTFLAGS="-C target-cpu=native" cargo run --quiet --release --locked -p chess-datagen -- generate'
+
+[tasks.match-validation-dataset]
+description = "Generate validation candidates, fine-tune current weights, play paired matches and compare predictions"
+depends = ["build-runtime"]
+run = [
+  "CHESS_EVAL_RUNTIME=samples mise run build-stockfish",
+  'RUSTFLAGS="-C target-cpu=native" cargo run --quiet --release --locked -p chess-datagen -- experiment',
+]
+
+[tasks.validation-dataset-chart]
+description = "Redraw the validation dataset comparison from saved measurements"
+run = 'RUSTFLAGS="-C target-cpu=native" cargo run --quiet --release --locked -p chess-datagen -- chart'

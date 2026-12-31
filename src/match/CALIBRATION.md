@@ -51,9 +51,10 @@ evaluators count toward the registry total and contribute zero bytes.
 
 Each checkpoint stores its latest fitted row count, warm or cold start, and
 share of elapsed training time in a 24-byte header. Rows exclude validation and
-fixed evaluators. Each row counts once regardless of epochs. Warm starts exclude
-prior runs. Timing covers initialization through compression and temporary file
-writes. The trainer divides this wall time among checkpoints in proportion to
+fixed evaluators. Each row counts once regardless of epochs. Warm starts add
+the new time to the checkpoint's previous total. Timing covers initialization
+through compression and temporary file writes. The trainer divides this wall
+time among checkpoints in proportion to
 each worker's time fitting, validating and writing that evaluator.
 
 Benchmark sums the headers of the actual files loaded, including fallback weights.
@@ -98,9 +99,10 @@ Set clocks in `config/eval.toml`.
 | --- | --- |
 | `match` | `stockfish.time_control` |
 | `match-validation-metric` | `experiments.validation_metric.time_control` |
+| [`match-validation-dataset`](../datagen/VALIDATION.md) | `experiments.validation_dataset.time_control` |
 | `match-latency` | `experiments.latency.time_control` |
 
-All three default to `"3+0.03"` (seconds per game plus seconds per move).
+All four default to `"3+0.03"` (seconds per game plus seconds per move).
 Use `"3"` for no increment. The separate trace capture task uses
 `capture.movetime_ms` per search, defaulting to 220 ms. Saved matches and
 charts retain the clock recorded when the games were played.

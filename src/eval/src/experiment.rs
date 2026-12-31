@@ -1,5 +1,7 @@
 //! Perturb the FFI result only in the dedicated experiment build.
 use crate::EvalBoard;
+#[cfg(feature = "training")]
+pub use crate::activity::ablation::Ablation;
 use std::{
     hint::spin_loop,
     sync::LazyLock,

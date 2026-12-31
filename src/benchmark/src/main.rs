@@ -154,18 +154,20 @@ fn score(
     state: &EvalState,
     trace: bool,
     hash_samples: bool,
+    validation_file: Option<(&Path, Option<usize>)>,
 ) -> Result<Measurements> {
     let models: Vec<_> = EvaluatorId::all().map(|id| state.evaluator(id)).collect();
     let mut hashes = hash_samples.then(|| vec![blake3::Hasher::new(); models.len()]);
     let mut boards = Vec::new();
     let mut rows: Vec<_> = EvaluatorId::all().map(|_| Summary::default()).collect();
-    config.for_each_batch(targets, |batch| {
+    let mut score_batch = |batch| -> Result<()> {
+        let samples = samples(&batch)?;
         let validation = batch.column("validation")?.bool()?;
         let ids = batch.column("evaluator")?.u32()?;
         for ((id, valid), sample) in ids
             .no_null_iter()
             .zip(validation.no_null_iter())
-            .zip(samples(&batch)?)
+            .zip(samples)
         {
             let i = id as usize;
             let row = &mut rows[i];
@@ -186,7 +188,14 @@ fn score(
             }
         }
         Ok(())
-    })?;
+    };
+    if let Some((path, count)) = validation_file {
+        score_batch(chess_dataset::parquet::validation_file(
+            path, targets, count,
+        )?)?;
+    } else {
+        config.for_each_batch(targets, score_batch)?;
+    }
     let selected = hashes
         .map(|hashes| selection::summary(targets, &rows, hashes))
         .unwrap_or_default();
@@ -264,6 +273,9 @@ struct Args {
     /// Test positions to sample before evaluator selection.
     #[arg(long)]
     test_positions: Option<usize>,
+    /// Score a standalone datagen Parquet file in fast mode.
+    #[arg(long, value_name="FILE", conflicts_with_all = ["save_baseline","trace_only","train_positions"])]
+    validation: Option<PathBuf>,
     /// Score validation only and time one pass.
     #[arg(long, conflicts_with = "save_baseline")]
     fast: bool,
@@ -419,8 +431,10 @@ fn run(args: Args, targets: Targets, full: bool) -> Result<()> {
         breakdown,
         train_positions,
         test_positions,
+        validation,
         ..
     } = args;
+    let fast = fast || validation.is_some();
     let snapshot = if save {
         fs::create_dir_all("results/benchmark")?;
         Some(tempfile::tempdir_in("results/benchmark")?)
@@ -448,6 +462,7 @@ fn run(args: Args, targets: Targets, full: bool) -> Result<()> {
     config.dataset.validation_only = fast;
     let limit = config.wdl.limit_cp;
     let comparing = !save && !fast && fs::exists(BASELINE)?;
+    let started = std::time::Instant::now();
     let Measurements {
         mut rows,
         boards,
@@ -458,7 +473,14 @@ fn run(args: Args, targets: Targets, full: bool) -> Result<()> {
         &state,
         trace,
         save || (comparing && !full),
+        validation.as_deref().map(|file| (file, test_positions)),
     )?;
+    if fast {
+        println!(
+            "Validation read and score: {:.1} ms",
+            started.elapsed().as_secs_f64() * 1000.
+        );
+    }
     println!("WDL cross-entropy (±{limit} cp)");
     if !fast {
         total(&rows, |r| r.training).report("Training");
@@ -616,6 +638,19 @@ fn compare(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn standalone_validation_supports_subsampling_and_protects_the_baseline() {
+        let parse =
+            |flag| Args::try_parse_from(["benchmark", "--validation", "test.parquet", flag]);
+        assert!(parse("--save-baseline").is_err());
+        assert!(parse("--trace-only").is_err());
+        assert!(parse("--train-positions=100").is_err());
+        assert_eq!(
+            parse("--test-positions=8192").unwrap().test_positions,
+            Some(8192)
+        );
+    }
 
     #[test]
     fn fingerprint_tracks_file_contents_and_ignores_directory() {

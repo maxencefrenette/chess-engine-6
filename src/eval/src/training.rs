@@ -63,6 +63,15 @@ pub(crate) struct RookMinorConfig {
 }
 
 impl TrainingConfig {
+    #[cfg(feature = "experiment")]
+    pub fn finetune(mut self, epochs: usize, rate: f32) -> Result<Self> {
+        self.activity.warm_epochs = epochs;
+        self.activity.warm_rate = rate;
+        self.activity.warm_min_occurrences = 2;
+        self.validate()?;
+        Ok(self)
+    }
+
     pub fn load(path: &Path) -> Result<Self> {
         let text =
             fs::read_to_string(path).with_context(|| format!("reading {}", path.display()))?;

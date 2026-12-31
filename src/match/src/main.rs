@@ -1,25 +1,18 @@
 use anyhow::{Context, Result, ensure};
-use experiment::Experiment;
-use resources::{BOOK, book, cores, stockfish_path};
+use chess_match::{
+    BOOK, Experiment, OPPONENT, RESULTS, canonical_clock, cores, experiment, fastchess, openings,
+    results, stockfish_path,
+};
 use std::{
-    env,
-    fs::{self, File},
-    io::{self, BufRead, BufReader},
+    env, fs,
     path::{Path, PathBuf},
     process::Command,
 };
 
-mod experiment;
-mod fastchess;
 mod fit;
 #[cfg(feature = "calibration")]
 mod measure;
-mod resources;
-mod results;
 mod validation_metric;
-
-const OPPONENT: &str = "SF19";
-const RESULTS: &str = "results/match";
 
 #[derive(serde::Deserialize)]
 struct Evals {
@@ -57,29 +50,6 @@ impl Evals {
     }
 }
 
-// Fastchess strips trailing decimal zeros and omits a zero increment in PGNs.
-fn canonical_clock(clock: &str) -> Result<String> {
-    fn seconds(value: &str) -> Result<f64> {
-        let fraction = value.split_once('.').map_or("", |(_, frac)| frac);
-        ensure!(
-            value.bytes().all(|b| b.is_ascii_digit() || b == b'.') && fraction.len() <= 3,
-            "expected seconds with up to three decimal places"
-        );
-        let seconds = value.parse::<f64>()?;
-        ensure!(seconds.is_finite(), "invalid duration");
-        Ok(seconds)
-    }
-    let (base, inc) = clock.split_once('+').unwrap_or((clock, "0"));
-    let base = seconds(base)?;
-    let inc = seconds(inc)?;
-    ensure!(base > 0., "time_control requires a positive base time");
-    Ok(if inc == 0. {
-        base.to_string()
-    } else {
-        format!("{base}+{inc}")
-    })
-}
-
 #[test]
 fn each_command_uses_its_configured_clock_even_for_control_games() {
     let config = r#"
@@ -101,16 +71,6 @@ fn each_command_uses_its_configured_clock_even_for_control_games() {
     }
 }
 
-#[test]
-fn clocks_match_fastchess_pgn_format() {
-    assert_eq!(canonical_clock("1+0.010").unwrap(), "1+0.01");
-    assert_eq!(canonical_clock("1+0").unwrap(), "1");
-    assert_eq!(canonical_clock("3+0.03").unwrap(), "3+0.03");
-    for invalid in ["", "0+1", "1+", "1+-2", "nodes=500", "1+0.0001", "1+2+3"] {
-        assert!(canonical_clock(invalid).is_err());
-    }
-}
-
 fn output(cmd: &mut Command) -> Result<String> {
     let out = cmd.output().with_context(|| format!("starting {cmd:?}"))?;
     ensure!(
@@ -119,17 +79,6 @@ fn output(cmd: &mut Command) -> Result<String> {
         String::from_utf8_lossy(&out.stderr)
     );
     Ok(String::from_utf8(out.stdout)?.trim_end().to_owned())
-}
-
-fn openings(pairs: usize, offset: usize) -> Result<Vec<String>> {
-    let mut zip = book()?;
-    let lines = BufReader::new(zip.by_name(BOOK)?)
-        .lines()
-        .skip(offset)
-        .take(pairs)
-        .collect::<io::Result<Vec<_>>>()?;
-    ensure!(lines.len() == pairs, "PAIRS exceeds the opening book");
-    Ok(lines)
 }
 
 fn estimate(changes: &[String]) -> Result<()> {
@@ -222,9 +171,7 @@ fn play(experiments: Vec<Option<Experiment>>, command: &str) -> Result<()> {
         Path::new(engine).is_file(),
         "missing {engine}, run the corresponding mise match task"
     );
-    fs::create_dir_all(RESULTS)?;
-    let lock = File::create(format!("{RESULTS}/match.lock"))?;
-    lock.try_lock().context("a match is already running")?;
+    let _lock = chess_match::lock()?;
 
     let cpus = cores()?;
     let baseline = stockfish_path()?;
@@ -264,7 +211,7 @@ fn play(experiments: Vec<Option<Experiment>>, command: &str) -> Result<()> {
         }
         let summary = fastchess::play(
             &dir,
-            &engine_path,
+            fastchess::Player::rust(&engine_path),
             &baseline,
             &clock,
             &cpus,

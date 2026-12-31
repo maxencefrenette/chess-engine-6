@@ -7,9 +7,25 @@ use std::{
     process::Command,
 };
 
+pub struct Player<'a> {
+    pub name: &'a str,
+    pub path: &'a Path,
+    pub weights: Option<&'a Path>,
+}
+
+impl<'a> Player<'a> {
+    pub fn rust(path: &'a Path) -> Self {
+        Self {
+            name: "Rust",
+            path,
+            weights: None,
+        }
+    }
+}
+
 pub fn play(
     dir: &Path,
-    engine: &Path,
+    engine: Player<'_>,
     baseline: &Path,
     clock: &str,
     cpus: &[String],
@@ -20,6 +36,11 @@ pub fn play(
     let (reader, writer) = io::pipe()?;
     let (noise, delay) = experiment.map_or((0, 0), crate::Experiment::values);
     let mut command = Command::new("fastchess");
+    // A runtime-weights build reads this once, before its first search.
+    command.env_remove("CHESS_EVAL_WEIGHTS");
+    if let Some(path) = engine.weights {
+        command.env("CHESS_EVAL_WEIGHTS", path.canonicalize()?);
+    }
     command
         .env(
             "CHESS_EVAL_NOISE_KIND",
@@ -29,8 +50,8 @@ pub fn play(
         .env("CHESS_EVAL_DELAY_NS", delay.to_string())
         .current_dir(dir)
         .arg("-engine")
-        .arg(format!("cmd={}", engine.display()))
-        .arg("name=Rust")
+        .arg(format!("cmd={}", engine.path.display()))
+        .arg(format!("name={}", engine.name))
         .arg("-engine")
         .arg(format!("cmd={}", baseline.display()))
         .arg(format!("name={OPPONENT}"))

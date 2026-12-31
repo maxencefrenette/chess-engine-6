@@ -8,6 +8,20 @@ time_control = "3+0.03"
 time_control = "3+0.03"
 opening_pairs = 100
 
+[experiments.validation_dataset]
+time_control = "3+0.03"
+opening_pairs = 160
+offset = 40000
+external_positions = 120000
+training_positions = 40000
+audit_ms = 12
+
+[experiments.validation_dataset.tree]
+roots = 1536
+positions = 72000
+capture_ms = 80
+label_ms = 12
+
 [capture]
 movetime_ms = 220
 
