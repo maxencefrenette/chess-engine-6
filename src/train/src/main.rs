@@ -43,6 +43,7 @@ fn fit(
     model: &mut dyn Evaluator,
     limit: i32,
     config: &TrainingConfig,
+    distill: bool,
 ) -> Result<(TrainingLoss, TrainingLoss)> {
     let before = total_error(model, &data.validation, limit)?;
     let loss = if data.training.height() == 0 {
@@ -50,10 +51,12 @@ fn fit(
             before: 0.,
             after: 0.,
         }
+    } else if distill {
+        model.distill(&data.training, limit)?
     } else {
         model.train(&data.training, limit, config)?
     };
-    let after = if loss.after < loss.before {
+    let after = if distill || loss.after != loss.before {
         total_error(model, &data.validation, limit)?
     } else {
         before
@@ -64,9 +67,22 @@ fn fit(
 #[derive(Parser)]
 #[command(about = "Fit evaluator weights without overwriting existing files")]
 struct Args {
-    /// Continue activity training from --from on the GPU using the binpack.
-    #[arg(long, requires = "from", conflicts_with_all = ["train_positions", "test_positions"])]
+    /// Train activity models on the GPU using the binpack.
+    #[arg(long, requires = "source", conflicts_with_all = ["train_positions", "test_positions"])]
     pretrain: bool,
+    /// Initialize from scratch even if weights/ contains a trained model.
+    #[arg(long, group = "source", conflicts_with_all = ["init_from", "distill"])]
+    cold: bool,
+    /// Compress the selected activity readouts from 16 to 8 units.
+    #[arg(long, requires_all = ["from", "evaluators"], conflicts_with = "pretrain")]
+    distill: bool,
+    /// Re-encode existing checkpoints without changing their training history.
+    #[arg(
+        long,
+        requires = "from",
+        conflicts_with_all = ["distill", "pretrain", "init_from", "train_positions", "test_positions"]
+    )]
+    repack: bool,
     /// Read N consecutive binpack chunks (default: 352 windows of 12).
     #[arg(long, requires = "pretrain")]
     chunks: Option<usize>,
@@ -85,7 +101,7 @@ struct Args {
     )]
     weights: std::path::PathBuf,
     /// Require weights from this directory. Only fine-tuning auto-loads weights/.
-    #[arg(long, value_name = "DIR")]
+    #[arg(long, group = "source", value_name = "DIR")]
     from: Option<std::path::PathBuf>,
     /// Initialize selected targets from one compatible evaluator in the source directory.
     #[arg(long, requires = "evaluators")]
@@ -105,31 +121,31 @@ struct Args {
 
 fn initialize(
     targets: &Targets,
-    output: &Path,
-    source: Option<&Path>,
-    init_from: Option<&str>,
-    pretrain: bool,
+    args: &Args,
 ) -> Result<(EvalState, Vec<Option<TrainingMetadata>>)> {
     // Check the entire selection before scanning Parquet. The final save also
     // refuses existing files in case two runs race for the same destination.
-    let mut state = if pretrain {
+    let mut state = if args.pretrain {
         EvalState::for_pretraining()
     } else {
         EvalState::empty()
     };
-    let seed = init_from.map(Targets::source).transpose()?;
-    let dir = source.unwrap_or(Path::new("weights"));
+    let seed = args.init_from.as_deref().map(Targets::source).transpose()?;
+    let dir = args.from.as_deref().unwrap_or(Path::new("weights"));
     let mut inputs = Vec::new();
     let mut history = vec![None; EvaluatorId::all().count()];
     for (id, model) in state.instances().filter(|(id, _)| targets.matches(*id)) {
-        let path = id.weight_path(output);
+        let path = id.weight_path(&args.weights);
         ensure!(
             !path.try_exists()? && !path.is_symlink(),
             "refusing to overwrite {}. Use --weights <new-directory>",
             path.display()
         );
+        if args.cold {
+            continue;
+        }
         let input = seed.unwrap_or(id).weight_path(dir);
-        if seed.is_some() || source.is_some() || input.try_exists()? || input.is_symlink() {
+        if seed.is_some() || args.from.is_some() || input.try_exists()? || input.is_symlink() {
             inputs.push((id, model, input));
         }
     }
@@ -183,11 +199,16 @@ fn save_seeds(
 ) -> Result<()> {
     let checkpoints = state
         .instances()
-        .filter_map(|(id, model)| history[id.index()].map(|prior| (id, model, prior)))
+        .filter_map(|(id, model)| {
+            let prior = history[id.index()];
+            (prior.is_some() || counts[id.index()] > 0).then_some((id, model, prior))
+        })
         .collect::<Vec<_>>()
         .into_par_iter()
         .map(|(id, model, prior)| {
-            let checkpoint = model.prepare(&id.weight_path(output))?;
+            // Pooled seeds need the union of their siblings' features. Specialize
+            // only when saving the individual fine-tuned checkpoints.
+            let checkpoint = model.prepare(&id.weight_path(output), None)?;
             Ok((checkpoint, prior, counts[id.index()]))
         })
         .collect::<Result<Vec<_>>>()?;
@@ -204,16 +225,33 @@ fn save_seeds(
     let mut total = Duration::ZERO;
     for (checkpoint, prior, n) in checkpoints {
         // Specialists outside the GPU recipe pass through unchanged.
-        let metadata = if n == 0 {
-            prior
-        } else {
-            TrainingMetadata::after_step(Some(prior), n, budget.allocate(n.into()))?
+        let metadata = match (prior, n) {
+            (Some(meta), 0) => meta,
+            _ => TrainingMetadata::after_step(prior, n, budget.allocate(n.into()))?,
         };
         total += Duration::from_nanos(metadata.elapsed_ns);
         checkpoint.publish(metadata)?;
     }
     report_time(elapsed, positions, total);
     Ok(())
+}
+
+fn report_fit(id: EvaluatorId, n: usize, loss: TrainingLoss, warm: bool, distilled: bool) {
+    println!(
+        "{} ({n} positions): {:.7} -> {:.7} nats  {}",
+        id.name(),
+        loss.before / n as f64,
+        loss.after / n as f64,
+        if distilled {
+            "distilled"
+        } else if !warm {
+            "initialized"
+        } else if loss.after < loss.before {
+            "saved"
+        } else {
+            "saved unchanged"
+        }
+    );
 }
 
 fn report_time(elapsed: Duration, positions: u64, total: Duration) {
@@ -227,36 +265,54 @@ fn report_time(elapsed: Duration, positions: u64, total: Duration) {
     );
 }
 
+// Reuse the normal load and save paths, including the overwrite guard.
+// This changes only the encoding. There is no training step to charge.
+fn repack(
+    state: &mut EvalState,
+    history: &[Option<TrainingMetadata>],
+    output: &Path,
+) -> Result<()> {
+    state
+        .instances()
+        .filter_map(|(id, model)| Some((id, model, history[id.index()]?)))
+        .collect::<Vec<_>>()
+        .into_par_iter()
+        .try_for_each(|(id, model, metadata)| {
+            model
+                .prepare(&id.weight_path(output), Some(id))?
+                .publish(metadata)
+        })
+}
+
 fn main() -> Result<()> {
-    let args = Args::parse();
-    let output = args.weights;
+    let mut args = Args::parse();
+    let output = &args.weights;
     let started = Instant::now();
-    let train_all = args.evaluators.is_empty();
-    let Some(targets) = Targets::select(Task::Train, args.evaluators, args.list)? else {
+    let evaluators = std::mem::take(&mut args.evaluators);
+    let train_all = evaluators.is_empty();
+    let Some(targets) = Targets::select(Task::Train, evaluators, args.list)? else {
         return Ok(());
     };
-    let (mut state, history) = initialize(
-        &targets,
-        &output,
-        args.from.as_deref(),
-        args.init_from.as_deref(),
-        args.pretrain,
-    )?;
+    let (mut state, history) = initialize(&targets, &args)?;
+    if args.repack {
+        return repack(&mut state, &history, output);
+    }
     let config = Config::sample(args.train_positions, args.test_positions)?;
     let limit = config.wdl.limit_cp;
     let settings = TrainingConfig::load(Path::new("config/train.toml"))?;
     if args.pretrain {
-        let open_stream = || {
+        let open_stream = |batch: &[EvaluatorId]| {
             chess_dataset::binpack::training_windows(
                 &config.dataset.binpack,
                 args.start.unwrap_or_default(),
                 args.offset.unwrap_or_default(),
                 args.chunks.unwrap_or(352 * 12),
+                batch,
             )
         };
         let selected = (!train_all).then_some(|id| targets.matches(id));
-        let counts = state.pretrain(selected, open_stream, limit, &settings)?;
-        return save_seeds(&mut state, &history, &counts, &output, started);
+        let counts = state.pretrain(selected, open_stream, limit, &settings, args.cold)?;
+        return save_seeds(&mut state, &history, &counts, output, started);
     }
     let partitions = config.partitions(&targets)?;
     let (mut training, mut validation) = score_fixed(&state, &partitions, limit)?;
@@ -270,12 +326,12 @@ fn main() -> Result<()> {
         .into_par_iter()
         .map(|(model, data)| {
             let timer = Instant::now();
-            let (loss, valid) = fit(data, model, limit, &settings)?;
+            let (loss, valid) = fit(data, model, limit, &settings, args.distill)?;
             let checkpoint = if data.training.height() > 0 {
-                let path = data.evaluator.weight_path(&output);
+                let path = data.evaluator.weight_path(output);
                 Some(
                     model
-                        .prepare(&path)
+                        .prepare(&path, Some(data.evaluator))
                         .with_context(|| format!("preparing {}", path.display()))?,
                 )
             } else {
@@ -301,27 +357,15 @@ fn main() -> Result<()> {
         let Some(checkpoint) = checkpoint else {
             continue;
         };
-        let name = id.name();
         let previous = history[id.index()];
         positions += n as u64;
         let metadata = TrainingMetadata::after_step(previous, n as u64, budget.allocate(work))?;
         total += Duration::from_nanos(metadata.elapsed_ns);
         checkpoint
             .publish(metadata)
-            .with_context(|| format!("saving {name}"))?;
+            .with_context(|| format!("saving {}", id.name()))?;
         training.add(n, loss);
-        println!(
-            "{name} ({n} positions): {:.7} -> {:.7} nats  {}",
-            loss.before / n as f64,
-            loss.after / n as f64,
-            if previous.is_none() {
-                "initialized"
-            } else if loss.after < loss.before {
-                "saved"
-            } else {
-                "saved unchanged"
-            }
-        );
+        report_fit(id, n, loss, previous.is_some(), args.distill);
     }
     println!("WDL cross-entropy (±{limit} cp)");
     training.report("Training");
@@ -376,8 +420,32 @@ fn directory_flags_require_unique_values() {
 #[test]
 fn pretraining_does_not_target_engine_weights_by_default() {
     assert!(Args::try_parse_from(["train", "--pretrain"]).is_err());
+    let args = Args::try_parse_from(["train", "--pretrain", "--cold"]).unwrap();
+    assert_eq!(args.weights, Path::new("build/pretrained"));
+    assert!(Args::try_parse_from(["train", "--pretrain", "--cold", "--from", "seed"]).is_err());
     let args = Args::try_parse_from(["train", "--pretrain", "--from", "seed"]).unwrap();
     assert_eq!(args.weights, Path::new("build/pretrained"));
     let args = Args::try_parse_from(["train"]).unwrap();
     assert_eq!(args.weights, Path::new("weights"));
+}
+
+#[test]
+fn distillation_requires_a_source_and_selected_models() {
+    for args in [
+        "--repack",
+        "--repack --from seed --pretrain",
+        "--repack --from seed --distill openings",
+        "--distill openings",
+        "--distill --from seed",
+        "--distill --from seed --pretrain openings",
+        "--distill --from seed --cold openings",
+        "--cold --from seed",
+        "--cold --init-from source openings",
+    ] {
+        assert!(
+            Args::try_parse_from(std::iter::once("train").chain(args.split_whitespace())).is_err()
+        );
+    }
+    let args = Args::try_parse_from(["train", "--distill", "--from", "seed", "openings"]).unwrap();
+    assert!(args.distill);
 }

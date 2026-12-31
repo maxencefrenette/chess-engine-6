@@ -1,6 +1,6 @@
 //! Stable CLI names and weight paths. Evaluator indices are internal to this build.
 use crate::EvalState;
-use crate::activity::{Activity, Profile};
+use crate::activity::{Model, Profile};
 
 // Same QRBN counts as the Parquet material key, larger side first.
 // An empty filter accepts every material configuration.
@@ -12,8 +12,22 @@ const BISHOP_KNIGHT: u32 = 0x0010_0001;
 const ROOKS: u32 = 0x0100_0100;
 const QUEENS: u32 = 0x1000_1000;
 
+// A bit per enemy king bucket after reflecting our king onto files a–d.
+// Buckets distinguish the home rank, the next rank and all other ranks.
+#[cfg(any(test, feature = "training"))]
+pub(crate) mod king_buckets {
+    pub(crate) const ALL: u32 = 0xff_ffff;
+    pub(crate) const SAME: u32 = 0x0f_0f0f;
+    pub(crate) const OPPOSITE: u32 = 0xf0_f0f0;
+    // kings_on_home_flanks allows a–c and g–h before reflection.
+    pub(crate) const HOME: u32 = 0b0000_0111;
+    pub(crate) const HOME_OPPOSITE: u32 = 0b1110_0000;
+}
+
 #[derive(Clone, Copy)]
 struct Metadata {
+    #[cfg(any(test, feature = "training"))]
+    king_buckets: u32,
     name: &'static str,
     range: (u32, u32),
     material_keys: &'static [u32],
@@ -39,13 +53,18 @@ macro_rules! checkpoint {
 }
 
 macro_rules! registry {
-    ($kind:ident, $entries:ident, $($id:ident => ($name:expr, $min:expr, $max:expr, $material_keys:expr)),+ $(,)?) => {
+    (@buckets) => { king_buckets::ALL };
+    (@buckets $mask:ident) => { king_buckets::$mask };
+    ($kind:ident, $entries:ident, $($id:ident => ($name:expr, $min:expr, $max:expr, $material_keys:expr $(, $buckets:ident)?)),+ $(,)?) => {
         #[derive(Clone, Copy, Debug, Eq, PartialEq, Hash)]
         pub enum $kind { $($id),+ }
 
         static $entries: &[Entry<$kind>] = &[$(Entry {
             id: $kind::$id,
-            metadata: Metadata { name: $name, range: ($min, $max), material_keys: $material_keys },
+            metadata: Metadata { name: $name, range: ($min, $max), material_keys: $material_keys,
+                #[cfg(any(test, feature = "training"))]
+                king_buckets: registry!(@buckets $($buckets)?),
+            },
             #[cfg(not(any(test, feature="runtime-weights")))]
             weights: checkpoint!($name),
         }),+];
@@ -84,68 +103,68 @@ macro_rules! activity_registry {
 }
 
 activity_registry! { GeneralId, GENERAL_REGISTRY,
-    OpeningEqualPawns => ("openings/25-32-queens-and-minors-equal-pawns", 25, 32, ANY_MATERIAL),
-    OpeningEqualPawnsOppositeFlanks => ("openings/25-32-queens-and-minors-equal-pawns-opposite-flanks", 25, 32, ANY_MATERIAL),
-    OpeningEqualPawnsFullMinors => ("openings/25-32-8m-equal-pawns", 25, 32, ANY_MATERIAL),
-    OpeningEqualPawnsFullMinorsOppositeFlanks => ("openings/25-32-8m-equal-pawns-opposite-flanks", 25, 32, ANY_MATERIAL),
-    OpeningUnequalPawns => ("openings/25-32-queens-and-minors-unequal-pawns", 25, 32, ANY_MATERIAL),
-    OpeningUnequalPawnsOppositeFlanks => ("openings/25-32-queens-and-minors-unequal-pawns-opposite-flanks", 25, 32, ANY_MATERIAL),
-    OpeningUnequalPawnsFullMinors => ("openings/25-32-8m-unequal-pawns", 25, 32, ANY_MATERIAL),
-    OpeningUnequalPawnsFullMinorsOppositeFlanks => ("openings/25-32-8m-unequal-pawns-opposite-flanks", 25, 32, ANY_MATERIAL),
-    OpeningEqualMaterial => ("openings/25-32-equal-material", 25, 32, ANY_MATERIAL),
-    OpeningEqualMaterialOppositeFlanks => ("openings/25-32-equal-material-opposite-flanks", 25, 32, ANY_MATERIAL),
+    OpeningEqualPawns => ("openings/25-32-queens-and-minors-equal-pawns", 25, 32, ANY_MATERIAL, SAME),
+    OpeningEqualPawnsOppositeFlanks => ("openings/25-32-queens-and-minors-equal-pawns-opposite-flanks", 25, 32, ANY_MATERIAL, OPPOSITE),
+    OpeningEqualPawnsFullMinors => ("openings/25-32-8m-equal-pawns", 25, 32, ANY_MATERIAL, SAME),
+    OpeningEqualPawnsFullMinorsOppositeFlanks => ("openings/25-32-8m-equal-pawns-opposite-flanks", 25, 32, ANY_MATERIAL, OPPOSITE),
+    OpeningUnequalPawns => ("openings/25-32-queens-and-minors-unequal-pawns", 25, 32, ANY_MATERIAL, SAME),
+    OpeningUnequalPawnsOppositeFlanks => ("openings/25-32-queens-and-minors-unequal-pawns-opposite-flanks", 25, 32, ANY_MATERIAL, OPPOSITE),
+    OpeningUnequalPawnsFullMinors => ("openings/25-32-8m-unequal-pawns", 25, 32, ANY_MATERIAL, SAME),
+    OpeningUnequalPawnsFullMinorsOppositeFlanks => ("openings/25-32-8m-unequal-pawns-opposite-flanks", 25, 32, ANY_MATERIAL, OPPOSITE),
+    OpeningEqualMaterial => ("openings/25-32-equal-material", 25, 32, ANY_MATERIAL, SAME),
+    OpeningEqualMaterialOppositeFlanks => ("openings/25-32-equal-material-opposite-flanks", 25, 32, ANY_MATERIAL, OPPOSITE),
     OpeningEqualMaterialQueenless => ("openings/25-32-queenless-equal-material", 25, 32, ANY_MATERIAL),
-    OpeningUnequalMaterial => ("openings/25-32-unequal-material", 25, 32, ANY_MATERIAL),
-    OpeningUnequalMaterialOppositeFlanks => ("openings/25-32-unequal-material-opposite-flanks", 25, 32, ANY_MATERIAL),
+    OpeningUnequalMaterial => ("openings/25-32-unequal-material", 25, 32, ANY_MATERIAL, SAME),
+    OpeningUnequalMaterialOppositeFlanks => ("openings/25-32-unequal-material-opposite-flanks", 25, 32, ANY_MATERIAL, OPPOSITE),
     OpeningUnequalMaterialQueenless => ("openings/25-32-queenless-unequal-material", 25, 32, ANY_MATERIAL),
 
-    EqualPawnsFlankKingsSemiOpen => ("openings/25-32-queens-and-minors-equal-pawns-flank-kings-semi-open-center", 25, 32, ANY_MATERIAL),
-    EqualPawnsFlankKingsOpen => ("openings/25-32-queens-and-minors-equal-pawns-flank-kings-open-center", 25, 32, ANY_MATERIAL),
-    EqualPawnsFlankKingsLocked => ("openings/25-32-queens-and-minors-equal-pawns-flank-kings-locked-center", 25, 32, ANY_MATERIAL),
-    EqualPawnsFlankKingsFull => ("openings/25-32-queens-and-minors-equal-pawns-flank-kings-full-center", 25, 32, ANY_MATERIAL),
-    EqualPawnsSemiOpen => ("openings/25-32-queens-and-minors-equal-pawns-semi-open-center", 25, 32, ANY_MATERIAL),
-    EqualPawnsOpen => ("openings/25-32-queens-and-minors-equal-pawns-open-center", 25, 32, ANY_MATERIAL),
-    EqualPawnsLocked => ("openings/25-32-queens-and-minors-equal-pawns-locked-center", 25, 32, ANY_MATERIAL),
+    EqualPawnsFlankKingsSemiOpen => ("openings/25-32-queens-and-minors-equal-pawns-flank-kings-semi-open-center", 25, 32, ANY_MATERIAL, HOME),
+    EqualPawnsFlankKingsOpen => ("openings/25-32-queens-and-minors-equal-pawns-flank-kings-open-center", 25, 32, ANY_MATERIAL, HOME),
+    EqualPawnsFlankKingsLocked => ("openings/25-32-queens-and-minors-equal-pawns-flank-kings-locked-center", 25, 32, ANY_MATERIAL, HOME),
+    EqualPawnsFlankKingsFull => ("openings/25-32-queens-and-minors-equal-pawns-flank-kings-full-center", 25, 32, ANY_MATERIAL, HOME),
+    EqualPawnsSemiOpen => ("openings/25-32-queens-and-minors-equal-pawns-semi-open-center", 25, 32, ANY_MATERIAL, SAME),
+    EqualPawnsOpen => ("openings/25-32-queens-and-minors-equal-pawns-open-center", 25, 32, ANY_MATERIAL, SAME),
+    EqualPawnsLocked => ("openings/25-32-queens-and-minors-equal-pawns-locked-center", 25, 32, ANY_MATERIAL, SAME),
 
-    EqualPawnsOppositeSemiOpen => ("openings/25-32-queens-and-minors-equal-pawns-opposite-flanks-semi-open-center", 25, 32, ANY_MATERIAL),
-    EqualPawnsOppositeOpen => ("openings/25-32-queens-and-minors-equal-pawns-opposite-flanks-open-center", 25, 32, ANY_MATERIAL),
-    EqualPawnsOppositeLocked => ("openings/25-32-queens-and-minors-equal-pawns-opposite-flanks-locked-center", 25, 32, ANY_MATERIAL),
+    EqualPawnsOppositeSemiOpen => ("openings/25-32-queens-and-minors-equal-pawns-opposite-flanks-semi-open-center", 25, 32, ANY_MATERIAL, OPPOSITE),
+    EqualPawnsOppositeOpen => ("openings/25-32-queens-and-minors-equal-pawns-opposite-flanks-open-center", 25, 32, ANY_MATERIAL, OPPOSITE),
+    EqualPawnsOppositeLocked => ("openings/25-32-queens-and-minors-equal-pawns-opposite-flanks-locked-center", 25, 32, ANY_MATERIAL, OPPOSITE),
 
-    EqualPawns8MinorsSemiOpen => ("openings/25-32-8m-equal-pawns-semi-open-center", 25, 32, ANY_MATERIAL),
-    EqualPawns8MinorsOpen => ("openings/25-32-8m-equal-pawns-open-center", 25, 32, ANY_MATERIAL),
-    EqualPawns8MinorsLocked => ("openings/25-32-8m-equal-pawns-locked-center", 25, 32, ANY_MATERIAL),
+    EqualPawns8MinorsSemiOpen => ("openings/25-32-8m-equal-pawns-semi-open-center", 25, 32, ANY_MATERIAL, SAME),
+    EqualPawns8MinorsOpen => ("openings/25-32-8m-equal-pawns-open-center", 25, 32, ANY_MATERIAL, SAME),
+    EqualPawns8MinorsLocked => ("openings/25-32-8m-equal-pawns-locked-center", 25, 32, ANY_MATERIAL, SAME),
 
-    UnequalPawnsSemiOpen => ("openings/25-32-queens-and-minors-unequal-pawns-semi-open-center", 25, 32, ANY_MATERIAL),
-    UnequalPawnsOpen => ("openings/25-32-queens-and-minors-unequal-pawns-open-center", 25, 32, ANY_MATERIAL),
-    UnequalPawnsLocked => ("openings/25-32-queens-and-minors-unequal-pawns-locked-center", 25, 32, ANY_MATERIAL),
+    UnequalPawnsSemiOpen => ("openings/25-32-queens-and-minors-unequal-pawns-semi-open-center", 25, 32, ANY_MATERIAL, SAME),
+    UnequalPawnsOpen => ("openings/25-32-queens-and-minors-unequal-pawns-open-center", 25, 32, ANY_MATERIAL, SAME),
+    UnequalPawnsLocked => ("openings/25-32-queens-and-minors-unequal-pawns-locked-center", 25, 32, ANY_MATERIAL, SAME),
 
-    UnequalPawnsOppositeSemiOpen => ("openings/25-32-queens-and-minors-unequal-pawns-opposite-flanks-semi-open-center", 25, 32, ANY_MATERIAL),
-    UnequalPawnsOppositeOpen => ("openings/25-32-queens-and-minors-unequal-pawns-opposite-flanks-open-center", 25, 32, ANY_MATERIAL),
-    UnequalPawnsOppositeLocked => ("openings/25-32-queens-and-minors-unequal-pawns-opposite-flanks-locked-center", 25, 32, ANY_MATERIAL),
+    UnequalPawnsOppositeSemiOpen => ("openings/25-32-queens-and-minors-unequal-pawns-opposite-flanks-semi-open-center", 25, 32, ANY_MATERIAL, OPPOSITE),
+    UnequalPawnsOppositeOpen => ("openings/25-32-queens-and-minors-unequal-pawns-opposite-flanks-open-center", 25, 32, ANY_MATERIAL, OPPOSITE),
+    UnequalPawnsOppositeLocked => ("openings/25-32-queens-and-minors-unequal-pawns-opposite-flanks-locked-center", 25, 32, ANY_MATERIAL, OPPOSITE),
 
-    UnequalPawns8MinorsSemiOpen => ("openings/25-32-8m-unequal-pawns-semi-open-center", 25, 32, ANY_MATERIAL),
-    UnequalPawns8MinorsOpen => ("openings/25-32-8m-unequal-pawns-open-center", 25, 32, ANY_MATERIAL),
-    UnequalPawns8MinorsLocked => ("openings/25-32-8m-unequal-pawns-locked-center", 25, 32, ANY_MATERIAL),
+    UnequalPawns8MinorsSemiOpen => ("openings/25-32-8m-unequal-pawns-semi-open-center", 25, 32, ANY_MATERIAL, SAME),
+    UnequalPawns8MinorsOpen => ("openings/25-32-8m-unequal-pawns-open-center", 25, 32, ANY_MATERIAL, SAME),
+    UnequalPawns8MinorsLocked => ("openings/25-32-8m-unequal-pawns-locked-center", 25, 32, ANY_MATERIAL, SAME),
 
-    EqualMaterialFlankKingsSemiOpen => ("openings/25-32-equal-material-flank-kings-semi-open-center", 25, 32, ANY_MATERIAL),
-    EqualMaterialFlankKingsOpen => ("openings/25-32-equal-material-flank-kings-open-center", 25, 32, ANY_MATERIAL),
-    EqualMaterialFlankKingsLocked => ("openings/25-32-equal-material-flank-kings-locked-center", 25, 32, ANY_MATERIAL),
-    EqualMaterialFlankKingsFull => ("openings/25-32-equal-material-flank-kings-full-center", 25, 32, ANY_MATERIAL),
-    EqualMaterialSemiOpen => ("openings/25-32-equal-material-semi-open-center", 25, 32, ANY_MATERIAL),
-    EqualMaterialOpen => ("openings/25-32-equal-material-open-center", 25, 32, ANY_MATERIAL),
-    EqualMaterialLocked => ("openings/25-32-equal-material-locked-center", 25, 32, ANY_MATERIAL),
+    EqualMaterialFlankKingsSemiOpen => ("openings/25-32-equal-material-flank-kings-semi-open-center", 25, 32, ANY_MATERIAL, HOME),
+    EqualMaterialFlankKingsOpen => ("openings/25-32-equal-material-flank-kings-open-center", 25, 32, ANY_MATERIAL, HOME),
+    EqualMaterialFlankKingsLocked => ("openings/25-32-equal-material-flank-kings-locked-center", 25, 32, ANY_MATERIAL, HOME),
+    EqualMaterialFlankKingsFull => ("openings/25-32-equal-material-flank-kings-full-center", 25, 32, ANY_MATERIAL, HOME),
+    EqualMaterialSemiOpen => ("openings/25-32-equal-material-semi-open-center", 25, 32, ANY_MATERIAL, SAME),
+    EqualMaterialOpen => ("openings/25-32-equal-material-open-center", 25, 32, ANY_MATERIAL, SAME),
+    EqualMaterialLocked => ("openings/25-32-equal-material-locked-center", 25, 32, ANY_MATERIAL, SAME),
 
-    EqualMaterialOppositeSemiOpen => ("openings/25-32-equal-material-opposite-flanks-semi-open-center", 25, 32, ANY_MATERIAL),
-    EqualMaterialOppositeOpen => ("openings/25-32-equal-material-opposite-flanks-open-center", 25, 32, ANY_MATERIAL),
-    EqualMaterialOppositeLocked => ("openings/25-32-equal-material-opposite-flanks-locked-center", 25, 32, ANY_MATERIAL),
+    EqualMaterialOppositeSemiOpen => ("openings/25-32-equal-material-opposite-flanks-semi-open-center", 25, 32, ANY_MATERIAL, OPPOSITE),
+    EqualMaterialOppositeOpen => ("openings/25-32-equal-material-opposite-flanks-open-center", 25, 32, ANY_MATERIAL, OPPOSITE),
+    EqualMaterialOppositeLocked => ("openings/25-32-equal-material-opposite-flanks-locked-center", 25, 32, ANY_MATERIAL, OPPOSITE),
 
-    UnequalMaterialFlankKingsSemiOpen => ("openings/25-32-unequal-material-flank-kings-semi-open-center", 25, 32, ANY_MATERIAL),
-    UnequalMaterialFlankKingsOpen => ("openings/25-32-unequal-material-flank-kings-open-center", 25, 32, ANY_MATERIAL),
-    UnequalMaterialFlankKingsLocked => ("openings/25-32-unequal-material-flank-kings-locked-center", 25, 32, ANY_MATERIAL),
-    UnequalMaterialFlankKingsFull => ("openings/25-32-unequal-material-flank-kings-full-center", 25, 32, ANY_MATERIAL),
-    UnequalMaterialSemiOpen => ("openings/25-32-unequal-material-semi-open-center", 25, 32, ANY_MATERIAL),
-    UnequalMaterialOpen => ("openings/25-32-unequal-material-open-center", 25, 32, ANY_MATERIAL),
-    UnequalMaterialLocked => ("openings/25-32-unequal-material-locked-center", 25, 32, ANY_MATERIAL),
+    UnequalMaterialFlankKingsSemiOpen => ("openings/25-32-unequal-material-flank-kings-semi-open-center", 25, 32, ANY_MATERIAL, HOME),
+    UnequalMaterialFlankKingsOpen => ("openings/25-32-unequal-material-flank-kings-open-center", 25, 32, ANY_MATERIAL, HOME),
+    UnequalMaterialFlankKingsLocked => ("openings/25-32-unequal-material-flank-kings-locked-center", 25, 32, ANY_MATERIAL, HOME),
+    UnequalMaterialFlankKingsFull => ("openings/25-32-unequal-material-flank-kings-full-center", 25, 32, ANY_MATERIAL, HOME),
+    UnequalMaterialSemiOpen => ("openings/25-32-unequal-material-semi-open-center", 25, 32, ANY_MATERIAL, SAME),
+    UnequalMaterialOpen => ("openings/25-32-unequal-material-open-center", 25, 32, ANY_MATERIAL, SAME),
+    UnequalMaterialLocked => ("openings/25-32-unequal-material-locked-center", 25, 32, ANY_MATERIAL, SAME),
 
     Mid17To18CloseTwoQueens => ("middlegame/17-18-gap0-1-2q", 17, 18, ANY_MATERIAL),
     Mid17To18Close2Q2R => ("middlegame/17-18-gap0-1-2q2r", 17, 18, ANY_MATERIAL),
@@ -169,18 +188,18 @@ activity_registry! { GeneralId, GENERAL_REGISTRY,
     Mid21To24Wide2Q2R => ("middlegame/21-24-gap2plus-2q2r", 21, 24, ANY_MATERIAL),
     Mid21To24Wide2Q4R => ("middlegame/21-24-gap2plus-2q4r", 21, 24, ANY_MATERIAL),
     Mid21To24WideOther => ("middlegame/21-24-gap2plus-other", 21, 24, ANY_MATERIAL),
-    Mid17To20FlanksClose2Q2R => ("middlegame/17-20-gap0-1-flanks-2q2r", 17, 20, ANY_MATERIAL),
-    Mid21To24FlanksClose2Q2R => ("middlegame/21-24-gap0-1-flanks-2q2r", 21, 24, ANY_MATERIAL),
-    Mid17To20FlanksClose2Q4R => ("middlegame/17-20-gap0-1-flanks-2q4r", 17, 20, ANY_MATERIAL),
-    Mid21To24FlanksClose2Q4R => ("middlegame/21-24-gap0-1-flanks-2q4r", 21, 24, ANY_MATERIAL),
-    Mid17To20FlanksClose2Q0R => ("middlegame/17-20-gap0-1-flanks-2q0r", 17, 20, ANY_MATERIAL),
-    Mid17To20FlanksCloseOther2R => ("middlegame/17-20-gap0-1-flanks-other2r", 17, 20, ANY_MATERIAL),
-    Mid17To20FlanksCloseOther4R => ("middlegame/17-20-gap0-1-flanks-other4r", 17, 20, ANY_MATERIAL),
-    Mid21To24FlanksCloseOther4R => ("middlegame/21-24-gap0-1-flanks-other4r", 21, 24, ANY_MATERIAL),
-    MidFlanksCloseTwoQueens => ("middlegame/17-24-gap0-1-flanks-2q", 17, 24, ANY_MATERIAL),
-    MidOppositeFlanksCloseTwoQueens => ("middlegame/17-24-gap0-1-opposite-flanks-2q", 17, 24, ANY_MATERIAL),
-    MidFlanksCloseOther => ("middlegame/17-24-gap0-1-flanks-other", 17, 24, ANY_MATERIAL),
-    MidOppositeFlanksCloseOther => ("middlegame/17-24-gap0-1-opposite-flanks-other", 17, 24, ANY_MATERIAL),
+    Mid17To20FlanksClose2Q2R => ("middlegame/17-20-gap0-1-flanks-2q2r", 17, 20, ANY_MATERIAL, HOME),
+    Mid21To24FlanksClose2Q2R => ("middlegame/21-24-gap0-1-flanks-2q2r", 21, 24, ANY_MATERIAL, HOME),
+    Mid17To20FlanksClose2Q4R => ("middlegame/17-20-gap0-1-flanks-2q4r", 17, 20, ANY_MATERIAL, HOME),
+    Mid21To24FlanksClose2Q4R => ("middlegame/21-24-gap0-1-flanks-2q4r", 21, 24, ANY_MATERIAL, HOME),
+    Mid17To20FlanksClose2Q0R => ("middlegame/17-20-gap0-1-flanks-2q0r", 17, 20, ANY_MATERIAL, HOME),
+    Mid17To20FlanksCloseOther2R => ("middlegame/17-20-gap0-1-flanks-other2r", 17, 20, ANY_MATERIAL, HOME),
+    Mid17To20FlanksCloseOther4R => ("middlegame/17-20-gap0-1-flanks-other4r", 17, 20, ANY_MATERIAL, HOME),
+    Mid21To24FlanksCloseOther4R => ("middlegame/21-24-gap0-1-flanks-other4r", 21, 24, ANY_MATERIAL, HOME),
+    MidFlanksCloseTwoQueens => ("middlegame/17-24-gap0-1-flanks-2q", 17, 24, ANY_MATERIAL, HOME),
+    MidOppositeFlanksCloseTwoQueens => ("middlegame/17-24-gap0-1-opposite-flanks-2q", 17, 24, ANY_MATERIAL, HOME_OPPOSITE),
+    MidFlanksCloseOther => ("middlegame/17-24-gap0-1-flanks-other", 17, 24, ANY_MATERIAL, HOME),
+    MidOppositeFlanksCloseOther => ("middlegame/17-24-gap0-1-opposite-flanks-other", 17, 24, ANY_MATERIAL, HOME_OPPOSITE),
 
     Mid17To18CloseNoQueen => ("middlegame/17-18-gap0-1-noq", 17, 18, ANY_MATERIAL),
     Mid17To18CloseNoQueen2R => ("middlegame/17-18-gap0-1-noq2r", 17, 18, ANY_MATERIAL),
@@ -190,11 +209,11 @@ activity_registry! { GeneralId, GENERAL_REGISTRY,
     Mid23To24CloseNoQueen => ("middlegame/23-24-gap0-1-noq", 23, 24, ANY_MATERIAL),
     Mid17To20WideNoQueen => ("middlegame/17-20-gap2plus-noq", 17, 20, ANY_MATERIAL),
     Mid21To24WideNoQueen => ("middlegame/21-24-gap2plus-noq", 21, 24, ANY_MATERIAL),
-    Mid17To20FlanksCloseNoQueen2R => ("middlegame/17-20-gap0-1-flanks-noq2r", 17, 20, ANY_MATERIAL),
-    Mid17To20FlanksCloseNoQueen4R => ("middlegame/17-20-gap0-1-flanks-noq4r", 17, 20, ANY_MATERIAL),
-    Mid21To24FlanksCloseNoQueen4R => ("middlegame/21-24-gap0-1-flanks-noq4r", 21, 24, ANY_MATERIAL),
-    MidFlanksCloseNoQueen => ("middlegame/17-24-gap0-1-flanks-noq", 17, 24, ANY_MATERIAL),
-    MidOppositeFlanksCloseNoQueen => ("middlegame/17-24-gap0-1-opposite-flanks-noq", 17, 24, ANY_MATERIAL),
+    Mid17To20FlanksCloseNoQueen2R => ("middlegame/17-20-gap0-1-flanks-noq2r", 17, 20, ANY_MATERIAL, HOME),
+    Mid17To20FlanksCloseNoQueen4R => ("middlegame/17-20-gap0-1-flanks-noq4r", 17, 20, ANY_MATERIAL, HOME),
+    Mid21To24FlanksCloseNoQueen4R => ("middlegame/21-24-gap0-1-flanks-noq4r", 21, 24, ANY_MATERIAL, HOME),
+    MidFlanksCloseNoQueen => ("middlegame/17-24-gap0-1-flanks-noq", 17, 24, ANY_MATERIAL, HOME),
+    MidOppositeFlanksCloseNoQueen => ("middlegame/17-24-gap0-1-opposite-flanks-noq", 17, 24, ANY_MATERIAL, HOME_OPPOSITE),
 
     End9To10CloseQueens => ("endgame/09-10-gap0-1-queens", 9, 10, ANY_MATERIAL),
     End11To12CloseQueens => ("endgame/11-12-gap0-1-queens", 11, 12, ANY_MATERIAL),
@@ -655,9 +674,7 @@ activity_registry! { QueenlessId, QUEENLESS_REGISTRY,
     }
 
     exact rooks ("rooks", ROOKS, 4) {
-        (1, 0) => KRPvKR,
         (2, 0) => KRPPvKR,
-        (1, 1) => KRPvKRP,
         (3, 0) => KRPPPvKR,
         (2, 1) => KRPPvKRP,
         (4, 0) => KRPPPPvKR,
@@ -687,20 +704,39 @@ registry! { SinglePawnId, SINGLE_PAWN_REGISTRY,
     KRNvKRP => ("endgame/rnvr/KRNvKRP", 6, 6, &[0x0101_0100]),
 }
 
-registry! { PawnId, PAWN_REGISTRY,
-    Two => ("endgame/pawns-2", 4, 4, &[PAWNS]),
-    Three => ("endgame/pawns-3", 5, 5, &[PAWNS]),
-    Four => ("endgame/pawns-4", 6, 6, &[PAWNS]),
-    Five => ("endgame/pawns-5", 7, 7, &[PAWNS]),
-    Six => ("endgame/pawns-6", 8, 8, &[PAWNS]),
-    SevenEight => ("endgame/pawns-7-8", 9, 10, &[PAWNS]),
-    NinePlus => ("endgame/pawns-9plus", 11, 18, &[PAWNS]),
+activity_registry! { NarrowId, NARROW_REGISTRY,
+    Pawns => ("endgame/pawns", 5, 18, &[PAWNS]),
+    ;
+    exact pawns ("pawns", PAWNS, 2) {
+        (1, 1) => KPvKP,
+        (2, 0) => KPPvK,
+        (2, 1) => KPPvKP,
+        (2, 2) => KPPvKPP,
+        (3, 1) => KPPPvKP,
+        (3, 2) => KPPPvKPP,
+        (3, 3) => KPPPvKPPP,
+        (4, 1) => KPPPPvKP,
+        (4, 2) => KPPPPvKPP,
+        (4, 3) => KPPPPvKPPP,
+        (4, 4) => KPPPPvKPPPP,
+        (5, 2) => KPPPPPvKPP,
+        (5, 3) => KPPPPPvKPPP,
+        (5, 4) => KPPPPPvKPPPP,
+        (5, 5) => KPPPPPvKPPPPP,
+        (6, 4) => KPPPPPPvKPPPP,
+        (6, 5) => KPPPPPPvKPPPPP,
+        (6, 6) => KPPPPPPvKPPPPPP,
+    }
+    exact rooks ("rooks", ROOKS, 4) {
+        (1, 0) => KRPvKR,
+        (1, 1) => KRPvKRP,
+    }
 }
 
 /// cbindgen:ignore
 #[derive(Clone, Copy, Debug, Eq, PartialEq, Hash)]
 pub enum EvaluatorId {
-    Pawns(PawnId),
+    Narrow(NarrowId),
     SinglePawn(SinglePawnId),
     KRvKB,
     KRvKN,
@@ -760,7 +796,7 @@ impl EvaluatorId {
             .chain(QUEENLESS_REGISTRY.iter().map(|e| Self::Queenless(e.id)))
             .chain([Self::KRvKB, Self::KRvKN])
             .chain(SINGLE_PAWN_REGISTRY.iter().map(|e| Self::SinglePawn(e.id)))
-            .chain(PAWN_REGISTRY.iter().map(|e| Self::Pawns(e.id)))
+            .chain(NARROW_REGISTRY.iter().map(|e| Self::Narrow(e.id)))
     }
 
     pub fn all() -> impl Iterator<Item = Self> {
@@ -777,11 +813,11 @@ impl EvaluatorId {
             Self::KRvKB => r,
             Self::KRvKN => r + 1,
             Self::SinglePawn(id) => r + 2 + id as usize,
-            Self::Pawns(id) => r + 2 + SINGLE_PAWN_REGISTRY.len() + id as usize,
+            Self::Narrow(id) => r + 2 + SINGLE_PAWN_REGISTRY.len() + id as usize,
             fixed => {
                 r + 2
                     + SINGLE_PAWN_REGISTRY.len()
-                    + PAWN_REGISTRY.len()
+                    + NARROW_REGISTRY.len()
                     + Self::FIXED.iter().position(|&x| x == fixed).unwrap()
             }
         }
@@ -790,7 +826,7 @@ impl EvaluatorId {
     fn metadata(self) -> Metadata {
         let (name, range, material_keys): (_, _, &'static [u32]) = match self {
             Self::SinglePawn(id) => return SINGLE_PAWN_REGISTRY[id as usize].metadata,
-            Self::Pawns(id) => return PAWN_REGISTRY[id as usize].metadata,
+            Self::Narrow(id) => return NARROW_REGISTRY[id as usize].metadata,
             Self::General(id) => return GENERAL_REGISTRY[id as usize].metadata,
             Self::Queenless(id) => return QUEENLESS_REGISTRY[id as usize].metadata,
             Self::KRvKB => ("endgame/KRvKB", (4, 4), &[0x0100_0010]),
@@ -807,8 +843,8 @@ impl EvaluatorId {
             Self::KBBvKB => ("endgame/KBBvKB", (5, 5), &[0x0020_0010]),
             Self::KBNvKN => ("endgame/KBNvKN", (5, 5), &[0x0011_0001]),
             Self::KBNvKB => ("endgame/KBNvKB", (5, 5), &[0x0011_0010]),
-            Self::QueenConversion => ("endgame/queen-conversion", (4, 16), ANY_MATERIAL),
-            Self::RookConversion => ("endgame/rook-conversion", (4, 16), ANY_MATERIAL),
+            Self::QueenConversion => ("endgame/queen-conversion", (4, 24), ANY_MATERIAL),
+            Self::RookConversion => ("endgame/rook-conversion", (4, 24), ANY_MATERIAL),
             Self::MinorDuel => (
                 "endgame/minor-duel",
                 (4, 4),
@@ -821,12 +857,18 @@ impl EvaluatorId {
             Self::KPvK => ("endgame/KPvK", (3, 3), &[PAWNS]),
         };
         Metadata {
+            #[cfg(any(test, feature = "training"))]
+            king_buckets: king_buckets::ALL,
             name,
             range,
             material_keys,
         }
     }
 
+    #[cfg(any(test, feature = "training"))]
+    pub(super) fn king_buckets(self) -> u32 {
+        self.metadata().king_buckets
+    }
     pub fn name(self) -> &'static str {
         self.metadata().name
     }
@@ -899,10 +941,13 @@ impl QueenlessId {
     }
 }
 
-fn models<T: Copy>(entries: &[Entry<T>], profile: impl Fn(T) -> Profile) -> Box<[Activity]> {
+fn models<T: Copy, const W: usize>(
+    entries: &[Entry<T>],
+    profile: impl Fn(T) -> Profile,
+) -> Box<[Model<W>]> {
     entries
         .iter()
-        .map(|entry| Activity::new(profile(entry.id)))
+        .map(|entry| Model::new(profile(entry.id)))
         .collect()
 }
 
@@ -932,7 +977,7 @@ impl EvalState {
                 SINGLE_PAWN_REGISTRY,
                 SinglePawn,
             ))
-            .chain(family(&mut self.pawns, PAWN_REGISTRY, Pawns))
+            .chain(family(&mut self.narrow, NARROW_REGISTRY, Narrow))
     }
 
     /// Untrained models for selective loading or initialization.
@@ -949,7 +994,10 @@ impl EvalState {
                 .iter()
                 .map(|_| Default::default())
                 .collect(),
-            pawns: PAWN_REGISTRY.iter().map(|_| Default::default()).collect(),
+            narrow: models(NARROW_REGISTRY, |id| match id {
+                NarrowId::KRPvKR | NarrowId::KRPvKRP => Profile::RookPawns,
+                _ => Profile::Pawns,
+            }),
             rvb: Default::default(),
             rvn: Default::default(),
         }
@@ -971,7 +1019,7 @@ pub(super) fn init() -> EvalState {
                 General(i) => GENERAL_REGISTRY[i as usize].weights,
                 Queenless(i) => QUEENLESS_REGISTRY[i as usize].weights,
                 SinglePawn(i) => SINGLE_PAWN_REGISTRY[i as usize].weights,
-                Pawns(i) => PAWN_REGISTRY[i as usize].weights,
+                Narrow(i) => NARROW_REGISTRY[i as usize].weights,
                 KRvKB => checkpoint!("endgame/KRvKB"),
                 KRvKN => checkpoint!("endgame/KRvKN"),
                 _ => unreachable!("fixed evaluator has no checkpoint"),
@@ -1039,10 +1087,10 @@ fn every_id_loads_its_registered_weights() {
         assert!(names.insert(id.name()));
         check(id, state.single_pawn[entry.id as usize].encode());
     }
-    for entry in PAWN_REGISTRY {
-        let id = EvaluatorId::Pawns(entry.id);
+    for entry in NARROW_REGISTRY {
+        let id = EvaluatorId::Narrow(entry.id);
         assert!(names.insert(id.name()));
-        check(id, state.pawns[entry.id as usize].encode());
+        check(id, state.narrow[entry.id as usize].encode());
     }
     for entry in GENERAL_REGISTRY {
         let id = EvaluatorId::General(entry.id);

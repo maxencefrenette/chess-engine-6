@@ -1,7 +1,6 @@
 use super::Position;
 use anyhow::{Result, ensure};
-use chess_eval::EvalBoard;
-use chess_eval::Sample;
+use chess_eval::{EvalBoard, EvaluatorId, Sample};
 use rayon::prelude::*;
 use sfbinpack::{
     CompressedTrainingDataEntryReader, TrainingDataEntry,
@@ -65,6 +64,10 @@ fn position(entry: TrainingDataEntry) -> Position {
 
 impl Shard {
     pub fn decode(bytes: &[u8]) -> Result<Self> {
+        Self::filtered(bytes, |_| true)
+    }
+
+    fn filtered(bytes: &[u8], keep: impl Fn(&Position) -> bool) -> Result<Self> {
         let mut rows = Vec::with_capacity(bytes.len() / 3);
         let mut reader = CompressedTrainingDataEntryReader::new(Cursor::new(bytes))?;
         let mut sequences = 0;
@@ -72,10 +75,13 @@ impl Shard {
             if !reader.is_next_entry_continuation() {
                 sequences += 1;
             }
-            rows.push(Row {
-                position: position(reader.next()),
-                sequence: sequences,
-            });
+            let position = position(reader.next());
+            if keep(&position) {
+                rows.push(Row {
+                    position,
+                    sequence: sequences,
+                });
+            }
         }
         Ok(Self { rows, sequences })
     }
@@ -92,7 +98,21 @@ pub fn training_windows(
     first: usize,
     mut offset: usize,
     count: usize,
-) -> Result<impl ExactSizeIterator<Item = Result<Vec<Sample>>>> {
+    batch: &[EvaluatorId],
+) -> Result<impl ExactSizeIterator<Item = Result<Vec<Sample>>> + use<>> {
+    // Count every game for the split, but avoid storing and scoring rows
+    // which cannot reach this GPU batch. The exact route is checked later.
+    let classes: [_; 65] = std::array::from_fn(|n| {
+        let routes: Vec<_> = batch
+            .iter()
+            .copied()
+            .filter(|id| {
+                let (min, max) = id.piece_range();
+                (min..=max).contains(&(n as u32))
+            })
+            .collect();
+        (!routes.is_empty() || batch.is_empty()).then(|| super::selected_material(&routes))
+    });
     let mut file = File::open(path)?;
     let ends = index(&mut file)?;
     ensure!(
@@ -116,7 +136,16 @@ pub fn training_windows(
             .par_windows(2)
             .map(|pair| {
                 let range = (pair[0] - ends[start]) as usize..(pair[1] - ends[start]) as usize;
-                Shard::decode(&bytes[range])
+                Shard::filtered(&bytes[range], |p| {
+                    let b = &p.board;
+                    let occupied = b.white | b.black;
+                    match classes[occupied.count_ones() as usize].as_deref() {
+                        None => false,
+                        Some([]) => true,
+                        Some([0]) => b.pawns | b.kings == occupied,
+                        Some(keys) => keys.contains(&p.material()),
+                    }
+                })
             })
             .collect::<Result<Vec<_>>>()?;
         let numbered: Vec<_> = shards

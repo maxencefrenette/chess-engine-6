@@ -65,12 +65,10 @@ pub(super) fn passed_pawns(pawns: u64, enemy: u64) -> u64 {
     pawns & !blocked
 }
 
-#[cfg(test)]
-pub(super) fn position(fen: &str) -> (EvalBoard, bool) {
-    let setup = fen.parse::<shakmaty::fen::Fen>().unwrap().into_setup();
-    let b = setup.board;
-    (
-        EvalBoard {
+#[cfg(any(test, feature = "scoring"))]
+impl From<&shakmaty::Board> for EvalBoard {
+    fn from(b: &shakmaty::Board) -> Self {
+        Self {
             white: b.white().0,
             black: b.black().0,
             pawns: b.pawns().0,
@@ -79,9 +77,14 @@ pub(super) fn position(fen: &str) -> (EvalBoard, bool) {
             rooks: b.rooks().0,
             queens: b.queens().0,
             kings: b.kings().0,
-        },
-        setup.turn.is_white(),
-    )
+        }
+    }
+}
+
+#[cfg(test)]
+pub(super) fn position(fen: &str) -> (EvalBoard, bool) {
+    let setup = fen.parse::<shakmaty::fen::Fen>().unwrap().into_setup();
+    (EvalBoard::from(&setup.board), setup.turn.is_white())
 }
 
 #[cfg(test)]

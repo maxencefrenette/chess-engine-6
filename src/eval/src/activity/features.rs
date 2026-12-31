@@ -7,13 +7,18 @@ use crate::{
     see::See,
 };
 use shakmaty::{Bitboard, Square, attacks};
+use std::mem::MaybeUninit;
 
 use super::layout::*;
 mod endgame;
+mod pawns;
+mod rook_pawns;
 mod threats;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(crate) enum Profile {
+    Pawns,
+    RookPawns,
     Opening,
     Attack,
     NoQueen,
@@ -65,6 +70,8 @@ impl Profile {
 
     pub const fn full_rows(self) -> usize {
         match self {
+            Self::Pawns => pawns::ROWS,
+            Self::RookPawns => rook_pawns::ROWS,
             Self::Opening => OPENING_SQUARE.end,
             Self::Queenless | Self::TwoEach | Self::ThreeEach => TARGETS.end,
             Self::Minors => MATERIAL_BY_PAWNS.end,
@@ -89,6 +96,7 @@ trait Layout {
     const MINORS: bool = matches!(Self::PROFILE, Profile::Minors);
     const FOLD: bool = Self::PROFILE.cached_pieces().is_some();
     const ROOKS: bool = matches!(Self::PROFILE, Profile::Rooks);
+    const DUEL: bool = Self::MINORS || Self::ROOKS;
 }
 
 // A queen or knight can reach eight occupied squares in addition to its
@@ -98,24 +106,47 @@ const MAX_INDICES: usize = 16 * (2 + 8) + 64;
 // Each side can also include up to nine cached material rows.
 const _: () = assert!((MAX_INDICES + 9) * 128 <= i16::MAX as usize);
 
-#[derive(Default)]
+// A slot for every possible u8 cursor lets the compiler elide the bounds
+// check on each insertion. Only the initialized prefix is ever read.
+const SLOTS: usize = u8::MAX as usize + 1;
+const _: () = assert!(MAX_INDICES < SLOTS);
+
 pub(in crate::activity) struct Indices<'a> {
-    ids: arrayvec::ArrayVec<u16, MAX_INDICES>,
-    table: &'a [super::FeatureRow],
+    ids: [MaybeUninit<u16>; SLOTS],
+    len: u8,
+    table: &'a [i8],
     pub(super) material: usize,
+}
+
+impl Default for Indices<'_> {
+    fn default() -> Self {
+        Self {
+            ids: [MaybeUninit::uninit(); SLOTS],
+            len: 0,
+            table: &[],
+            material: 0,
+        }
+    }
 }
 
 impl Indices<'_> {
     #[inline(always)]
     fn push(&mut self, index: usize) {
-        self.ids.push(index as u16);
-        debug_assert!(self.table.is_empty() || index < self.table.len());
+        self.push_row::<{ super::WIDTH }>(index)
+    }
+
+    #[inline(always)]
+    fn push_row<const W: usize>(&mut self, index: usize) {
+        debug_assert!(usize::from(self.len) < MAX_INDICES);
+        self.ids[usize::from(self.len)].write(index as u16);
+        self.len += 1;
+        debug_assert!(self.table.is_empty() || index < self.table.len() / W);
         // Prefetch the row while extracting features. Accumulation
         // still indexes the table normally, with a checked load.
         #[cfg(target_arch = "x86_64")]
         {
             use std::arch::x86_64::{_MM_HINT_T0, _mm_prefetch};
-            let ptr = self.table.as_ptr().wrapping_add(index).cast::<i8>();
+            let ptr = self.table.as_ptr().wrapping_add(index * W);
             // SAFETY: SSE is available on x86-64. Prefetch never
             // dereferences the pointer, including on an untrained model.
             unsafe {
@@ -125,7 +156,8 @@ impl Indices<'_> {
     }
 
     pub fn as_slice(&self) -> &[u16] {
-        &self.ids
+        // SAFETY: each push initializes its slot before incrementing len.
+        unsafe { self.ids[..usize::from(self.len)].assume_init_ref() }
     }
 }
 
@@ -139,10 +171,10 @@ pub(in crate::activity) struct Features<'a> {
 
 impl<'a> Features<'a> {
     #[inline]
-    pub fn new(table: &'a [super::FeatureRow]) -> Self {
+    pub fn new<const W: usize>(table: &'a [super::FeatureRow<W>]) -> Self {
         Self {
             sides: std::array::from_fn(|_| Indices {
-                table,
+                table: bytemuck::cast_slice(table),
                 ..Indices::default()
             }),
             material: 0,
@@ -162,12 +194,14 @@ impl<'a> Features<'a> {
     #[inline]
     pub fn fill(&mut self, board: &EvalBoard, white: bool, profile: Profile) {
         for indices in &mut self.sides {
-            indices.ids.clear();
+            indices.len = 0;
             indices.material = 0;
         }
         macro_rules! dispatch {
             ($($name:ident),+) => {
                 match profile {
+                    Profile::Pawns => self.pawns(board,white),
+                    Profile::RookPawns => self.rook_pawns(board,white),
                     $(Profile::$name => {
                         struct $name;
                         impl Layout for $name { const PROFILE: Profile = Profile::$name; }
@@ -231,6 +265,42 @@ fn count(bits: u64) -> usize {
 
 fn forward(bits: u64, white: bool) -> u64 {
     if white { bits << 8 } else { bits >> 8 }
+}
+
+#[cfg(any(test, not(all(target_arch = "x86_64", target_feature = "avx2"))))]
+#[inline]
+fn scalar_mask_bits<const N: usize>(square: Square, masks: [u64; N]) -> usize {
+    masks.iter().enumerate().fold(0, |bits, (i, m)| {
+        bits | (usize::from(m & (1 << square as u32) != 0) << i)
+    })
+}
+
+#[cfg(not(all(target_arch = "x86_64", target_feature = "avx2")))]
+use scalar_mask_bits as mask_bits;
+
+// Shift the same square into the sign bit of each bitboard. Movemask
+// reads those bits directly in the order used by the pawn-state table.
+#[cfg(all(target_arch = "x86_64", target_feature = "avx2"))]
+#[inline(always)]
+fn mask_bits<const N: usize>(square: Square, masks: [u64; N]) -> usize {
+    const { assert!(matches!(N, 6 | 8)) };
+    use std::arch::x86_64::*;
+    // SAFETY: AVX2 is enabled at compile time and casts use whole arrays.
+    unsafe {
+        let shift = _mm_cvtsi32_si128(63 - square as i32);
+        let four = |bits: [u64; 4]| {
+            let x = _mm256_sll_epi64(bytemuck::cast(bits), shift);
+            _mm256_movemask_pd(_mm256_castsi256_pd(x))
+        };
+        let first = four([masks[0], masks[1], masks[2], masks[3]]);
+        let second = if N == 6 {
+            let hi = bytemuck::cast([masks[4], masks[5]]);
+            _mm_movemask_pd(_mm_castsi128_pd(_mm_sll_epi64(hi, shift)))
+        } else {
+            four([masks[4], masks[5], masks[6], masks[7]])
+        };
+        (first | second << 4) as usize
+    }
 }
 
 // All piece features use the same rank and file reflections. The king
@@ -317,16 +387,20 @@ impl Squares {
         let unsafe_push = relative(them.pawn_attacks) >> 8;
         let pawn_blocked = theirs >> 8;
         for sq in Bitboard(ours) {
-            let bit = 1u64 << sq as u32;
-            let flags = usize::from(bit & passed != 0)
-                | (usize::from(bit & supported != 0) << 1)
-                | (usize::from(bit & adjacent != 0) << 2)
-                | (usize::from(bit & blocked != 0) << 3)
-                | (usize::from(bit & unsafe_push != 0) << 4)
-                | (usize::from(bit & pawn_blocked != 0) << 5);
+            let flags = mask_bits(
+                sq,
+                [
+                    passed,
+                    supported,
+                    adjacent,
+                    blocked,
+                    unsafe_push,
+                    pawn_blocked,
+                ],
+            );
             let square = sq as usize ^ (self.flip & 7);
             rows.push(self.piece::<L>(0, square));
-            rows.push(PAWN_STATE.row(square * 64 + flags));
+            rows.push(pawn_state(square, flags));
             if !L::ATTACK {
                 // Measure both kings from the pawn's next square during this pass.
                 let next = Square::new((sq as u32 + 8).min(63) ^ (self.flip as u32 & 56));
@@ -438,34 +512,46 @@ impl Side {
         }
 
         let usable = !(own | theirs.pawn_attacks);
-        let mut add =
-            |i: usize, pieces: u64, value: i32, attacks: fn(Square, Bitboard) -> Bitboard| {
-                if L::MASK & (1 << i) == 0 {
-                    return;
-                }
-                let pieces = own & pieces;
-                material += pieces.count_ones() as i32 * value;
-                for sq in Bitboard(pieces) {
-                    let reachable = attacks(sq, occupied).0;
-                    moves[i] |= reachable;
-                    twice |= all & reachable;
-                    all |= reachable;
-                    rows.push(squares.piece::<L>(i, sq as usize ^ squares.flip));
-                    contacts(rows, i, sq, reachable);
-                    let mobility = count(reachable & usable);
-                    let pressure = usize::from(reachable & enemy_zone != 0);
-                    rows.push(MOBILITY.row((i - 1) * 64 + mobility + 32 * pressure));
-                }
-            };
-        if !L::ROOKS {
+        let mut record = |i: usize, sq: Square, reachable: u64| {
+            moves[i] |= reachable;
+            twice |= all & reachable;
+            all |= reachable;
+            rows.push(squares.piece::<L>(i, sq as usize ^ squares.flip));
+            contacts(rows, i, sq, reachable);
+            let mobility = count(reachable & usable);
+            let pressure = usize::from(reachable & enemy_zone != 0);
+            rows.push(MOBILITY.row((i - 1) * 64 + mobility + 32 * pressure));
+        };
+        if L::DUEL {
+            let piece = own & !(board.pawns | board.kings);
+            debug_assert!(piece.is_power_of_two());
+            let sq = square(piece);
+            if L::ROOKS {
+                record(3, sq, attacks::rook_attacks(sq, occupied).0);
+            } else if piece & board.bishops != 0 {
+                record(2, sq, attacks::bishop_attacks(sq, occupied).0);
+            } else {
+                record(1, sq, attacks::knight_attacks(sq).0);
+            }
+            material += if L::ROOKS { 5 } else { 3 };
+        } else {
+            let mut add =
+                |i: usize, pieces: u64, value: i32, attacks: fn(Square, Bitboard) -> Bitboard| {
+                    if L::MASK & (1 << i) == 0 {
+                        return;
+                    }
+                    let pieces = own & pieces;
+                    material += pieces.count_ones() as i32 * value;
+                    for sq in Bitboard(pieces) {
+                        record(i, sq, attacks(sq, occupied).0);
+                    }
+                };
             add(1, board.knights, 3, |sq, _| attacks::knight_attacks(sq));
             add(2, board.bishops, 3, attacks::bishop_attacks);
-        }
-        if !L::MINORS {
             add(3, board.rooks, 5, attacks::rook_attacks);
-        }
-        if L::ATTACK {
-            add(4, board.queens, 9, attacks::queen_attacks);
+            if L::ATTACK {
+                add(4, board.queens, 9, attacks::queen_attacks);
+            }
         }
         contacts(rows, 5, king, zone);
         rows.push(PIECE_SQUARE.row(5 * 128 + (king as usize ^ squares.flip ^ squares.flank)));
@@ -498,6 +584,65 @@ mod tests {
     use super::*;
     use crate::bitboard::board;
 
+    #[test]
+    fn routing_keeps_both_perspectives_of_every_king_placement() {
+        // Vary the center, queen count and material balance. The kings
+        // may occupy any pair of empty squares, even outside legal play.
+        for fen in [
+            "rnbq1bnr/pppppppp/8/8/8/8/PPPPPPPP/RNBQ1BNR",
+            "rn1q1bnr/ppp1pppp/8/8/8/8/PPP1PPPP/RNBQ1B1R",
+            "r2q1bnr/pppp1ppp/8/4p3/4P3/8/PPPP1PPP/RN1Q2NR",
+            "rn1q1b1r/pppppppp/8/8/8/8/PPP1PPPP/RN1Q2NR",
+            "r2q3r/pppppppp/8/8/8/8/PPPPPPPP/R2Q3R",
+            "r6r/pppp1ppp/8/8/8/8/PPP1PPPP/R6R",
+        ] {
+            let pieces = board(fen);
+            let empty = Bitboard(!(pieces.white | pieces.black));
+            for white in empty {
+                for black in empty.without(white) {
+                    let mut b = pieces;
+                    b.white |= 1 << white as u32;
+                    b.black |= 1 << black as u32;
+                    b.kings = (b.white | b.black) & empty.0;
+                    let id = b.evaluator_id();
+                    for (side, us, them) in [(true, white, black), (false, black, white)] {
+                        let bucket = Squares::new(side, us, them).bucket;
+                        assert_ne!(id.king_buckets() & (1 << bucket), 0, "{id:?} {us} {them}");
+                    }
+                }
+            }
+        }
+    }
+
+    #[test]
+    fn pawn_state_bits_match_scalar_on_every_square() {
+        for sq in Square::ALL {
+            for flags in 0..256 {
+                let masks: [u64; 8] = std::array::from_fn(|i| {
+                    let bit = 1u64 << sq as u32;
+                    if flags & (1 << i) != 0 { bit } else { !bit }
+                });
+                assert_eq!(mask_bits(sq, masks), flags);
+                assert_eq!(scalar_mask_bits(sq, masks), flags);
+                let six: [u64; 6] = masks[..6].try_into().unwrap();
+                assert_eq!(mask_bits(sq, six), flags & 63);
+            }
+        }
+    }
+
+    #[test]
+    fn reusing_an_index_buffer_exposes_only_the_new_prefix() {
+        let mut rows = Indices::default();
+        for i in 0..MAX_INDICES {
+            rows.push(i);
+        }
+        assert!(rows.as_slice().iter().copied().eq(0..MAX_INDICES as u16));
+        rows.len = 0;
+        assert!(rows.as_slice().is_empty());
+        rows.push(5314);
+        assert_eq!(rows.as_slice(), [5314]);
+    }
+
     #[cfg(not(feature = "training"))]
     #[test]
     fn cached_material_matches_individual_training_rows() {
@@ -523,12 +668,12 @@ mod tests {
             let mut cached = Features::new(&loaded.table);
             cached.fill(&b, true, profile);
             for (a, b) in separate.sides.iter().zip(&cached.sides) {
-                assert!(a.ids.len() > b.ids.len());
+                assert!(a.len > b.len);
                 for i in 0..WIDTH {
                     let sum = |side: &Indices| {
-                        side.ids
+                        side.as_slice()
                             .iter()
-                            .map(|&id| i32::from(side.table[id as usize].0[i]))
+                            .map(|&id| i32::from(side.table[id as usize * WIDTH + i]))
                             .sum::<i32>()
                     };
                     assert_eq!(
@@ -728,7 +873,7 @@ mod tests {
             let rows = f.sides[0].as_slice();
             let pawn = Square::C2 as usize;
             assert!(rows.contains(&(KING_PIECE_SQUARE.row(bucket * 5 * 64 + pawn) as u16)));
-            assert!(rows.contains(&(PAWN_STATE.row(pawn * 64 + flags) as u16)));
+            assert!(rows.contains(&(pawn_state(pawn, flags) as u16)));
             assert!(rows.contains(&(SHELTER.row(4) as u16)));
         }
     }

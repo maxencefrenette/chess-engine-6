@@ -7,7 +7,7 @@ pub(super) struct Table {
 }
 
 impl Table {
-    const fn next(self, size: usize) -> Self {
+    pub(super) const fn next(self, size: usize) -> Self {
         Self {
             start: self.end,
             end: self.end + size,
@@ -23,6 +23,19 @@ impl Table {
 
 pub(super) const PIECE_SQUARE: Table = Table { start: 0, end: 768 };
 pub(super) const PAWN_STATE: Table = PIECE_SQUARE.next(64 * 64);
+
+// Training and checkpoints use square-major order. At runtime all 64
+// squares with the same flags fit on one page, so impossible combinations
+// cost no resident memory.
+#[inline(always)]
+pub(super) fn pawn_state(square: usize, flags: usize) -> usize {
+    if cfg!(feature = "training") {
+        PAWN_STATE.row(square * 64 + flags)
+    } else {
+        PAWN_STATE.row(flags * 64 + square)
+    }
+}
+
 pub(super) const MOBILITY: Table = PAWN_STATE.next(256);
 pub(super) const ATTACKED: Table = MOBILITY.next(480);
 pub(super) const PINNED: Table = ATTACKED.next(16);
@@ -92,9 +105,9 @@ pub(super) const KING_PIECE_SQUARE: Table = CONTACTS.next(24 * 5 * 64);
 
 const _: () = assert!(KING_PIECE_SQUARE.end <= 1 << u16::BITS);
 
-// Group reversible attacks by destination so unused contacts cluster on
-// empty pages. Our king is always on files a-d after reflection. Group
-// those origins together too. Training keeps its seeded checkpoint order.
+// Group slider and knight attacks by destination, king attacks by origin.
+// Order the two flanks separately to cluster unused contacts on empty
+// pages. Training keeps its seeded checkpoint order.
 pub(super) static LINK_INDEX: [[[u16; 64]; 64]; 6] = {
     use shakmaty::{Bitboard, Color, Role, Square, attacks};
 
@@ -108,7 +121,7 @@ pub(super) static LINK_INDEX: [[[u16; 64]; 64]; 6] = {
             !cfg!(feature = "training") && !matches!(piece.role, Role::Pawn | Role::King);
         let mut i = 0;
         while i < 64 {
-            let from = if !cfg!(feature = "training") && matches!(piece.role, Role::King) {
+            let from = if !cfg!(feature = "training") && !matches!(piece.role, Role::Pawn) {
                 let file = i % 4 + 4 * (i / 32);
                 let rank = i / 4 % 8;
                 Square::new(file + 8 * rank)

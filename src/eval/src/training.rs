@@ -15,10 +15,17 @@ pub struct TrainingConfig {
 #[derive(Deserialize)]
 #[serde(deny_unknown_fields)]
 pub(crate) struct PretrainingConfig {
-    pub batch_size: usize,
-    pub resume_rate: f32,
-    pub epsilon: f32,
+    pub cold: Schedule,
+    pub warm: Schedule,
     pub groups: Vec<Vec<String>>,
+}
+
+#[derive(Clone, Copy, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub(crate) struct Schedule {
+    pub batch_size: usize,
+    pub rate: f32,
+    pub epsilon: f32,
 }
 
 #[derive(Deserialize)]
@@ -70,10 +77,12 @@ impl TrainingConfig {
 
     fn validate(&self) -> Result<()> {
         let p = &self.pretraining;
-        ensure!(
-            (1..=16384).contains(&p.batch_size),
-            "invalid pretraining batch size or epochs"
-        );
+        for schedule in [p.cold, p.warm] {
+            ensure!(
+                (1..=16384).contains(&schedule.batch_size),
+                "invalid pretraining batch size"
+            );
+        }
         let mut names = std::collections::HashSet::new();
         for group in &p.groups {
             ensure!(
@@ -98,8 +107,10 @@ impl TrainingConfig {
             "warm decay must be between 0 and 1"
         );
         for rate in [
-            f64::from(p.resume_rate),
-            f64::from(p.epsilon),
+            f64::from(p.cold.rate),
+            f64::from(p.cold.epsilon),
+            f64::from(p.warm.rate),
+            f64::from(p.warm.epsilon),
             f64::from(a.cold_rate),
             f64::from(a.warm_rate),
             f64::from(a.warm_dense_multiplier),
@@ -134,5 +145,11 @@ impl TrainingConfig {
 fn invalid_batch_sizes_fail_before_training() {
     let mut config = TrainingConfig::test();
     config.activity.min_batch = 0;
+    assert!(config.validate().is_err());
+    let mut config = TrainingConfig::test();
+    config.pretraining.cold.batch_size = 0;
+    assert!(config.validate().is_err());
+    let mut config = TrainingConfig::test();
+    config.pretraining.warm.batch_size = 16385;
     assert!(config.validate().is_err());
 }

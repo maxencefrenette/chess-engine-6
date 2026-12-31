@@ -200,20 +200,51 @@ fn streaming_excludes_complete_validation_games_across_windows() -> Result<()> {
     let tmp = tempfile::tempdir()?;
     let input = tmp.path().join("test.binpack");
     fs::write(&input, fixture()?.repeat(2))?;
-    let sizes = training_windows(&input, 0, 0, 28)?
+    let sizes = training_windows(&input, 0, 0, 28, &[])?
         .map(|w| w.map(|rows| rows.len()))
         .collect::<Result<Vec<_>>>()?;
     // 28 two-ply games. Games 10 and 20 belong to validation.
     assert_eq!(sizes, [22, 22, 8]);
+    // Only the first position in each fixture has five pieces.
+    let batch = [Targets::source("KBPvKN")?];
+    let sizes = training_windows(&input, 0, 0, 28, &batch)?
+        .map(|w| w.map(|rows| rows.len()))
+        .collect::<Result<Vec<_>>>()?;
+    assert_eq!(sizes, [11, 11, 4]);
+    // The four-piece position has a bishop, the five-piece position
+    // has both minors. Each class is wanted at the other piece count.
+    let wrong_counts = [
+        chess_eval::EvaluatorId::MinorDuel,
+        Targets::source("KBPvKP")?,
+    ];
+    assert!(
+        training_windows(&input, 0, 0, 28, &wrong_counts)?
+            .next()
+            .unwrap()?
+            .is_empty()
+    );
+    let rooks = [Targets::source("KRPvKR")?];
+    assert!(
+        training_windows(&input, 0, 0, 28, &rooks)?
+            .next()
+            .unwrap()?
+            .is_empty()
+    );
     assert_eq!(
-        training_windows(&input, 0, 0, 10)?.next().unwrap()?.len(),
+        training_windows(&input, 0, 0, 10, &[])?
+            .next()
+            .unwrap()?
+            .len(),
         18
     );
-    assert!(training_windows(&input, 0, 0, 29).is_err());
-    assert!(training_windows(&input, 12, 0, 8).is_err());
+    assert!(training_windows(&input, 0, 0, 29, &[]).is_err());
+    assert!(training_windows(&input, 12, 0, 8, &[]).is_err());
     // Resume immediately before game 13. Game 20 must still be excluded.
     assert_eq!(
-        training_windows(&input, 12, 12, 8)?.next().unwrap()?.len(),
+        training_windows(&input, 12, 12, 8, &[])?
+            .next()
+            .unwrap()?
+            .len(),
         14
     );
     Ok(())

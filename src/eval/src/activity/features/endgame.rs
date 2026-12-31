@@ -29,12 +29,17 @@ impl Side {
                 | (usize::from(path & attacked & !defended == 0) << 2)
                 | (usize::from(rook_behind(self)) << 3)
                 | (usize::from(rook_behind(them)) << 4);
-            let step = bit << 8;
-            let pressure = usize::from(attacked & bit != 0)
-                | (usize::from(defended & bit != 0) << 1)
-                | (usize::from(step & attacked != 0) << 2)
-                | (usize::from(step & defended != 0) << 3)
-                | (usize::from(step & occupied != 0) << 4);
+            let pressure = mask_bits(
+                sq,
+                [
+                    attacked,
+                    defended,
+                    attacked >> 8,
+                    defended >> 8,
+                    occupied >> 8,
+                    0,
+                ],
+            );
             let blockade = usize::from(path & relative(them.own & board.kings) != 0)
                 + 2 * usize::from(path & relative(self.own & board.kings) != 0);
             rows.push(RACE.row(rank * 32 + race));

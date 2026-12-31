@@ -26,13 +26,37 @@ min_bin_samples = 20
 min_cell_samples = 10
 
 [pretraining]
-batch_size = 3072
-resume_rate = 0.000057
-epsilon = 0.00032
+cold = { batch_size = 256, rate = 0.00145, epsilon = 0.0000125 }
+warm = { batch_size = 3072, rate = 0.000057, epsilon = 0.00032 }
 
 # Continue identical seeds together for compatible routes.
 # Unlisted routes get their own group. Fine-tuning always runs independently.
 groups = [
+    [
+        "endgame/pawns/KPvKP",
+        "endgame/pawns/KPPvK",
+        "endgame/pawns/KPPvKP",
+    ],
+    [
+        "endgame/pawns/KPPvKPP",
+        "endgame/pawns/KPPPvKP",
+        "endgame/pawns/KPPPvKPP",
+        "endgame/pawns/KPPPvKPPP",
+        "endgame/pawns/KPPPPvKP",
+        "endgame/pawns/KPPPPvKPP",
+    ],
+    [
+        "endgame/pawns",
+        "endgame/pawns/KPPPPvKPPP",
+        "endgame/pawns/KPPPPvKPPPP",
+        "endgame/pawns/KPPPPPvKPP",
+        "endgame/pawns/KPPPPPvKPPP",
+        "endgame/pawns/KPPPPPvKPPPP",
+        "endgame/pawns/KPPPPPvKPPPPP",
+        "endgame/pawns/KPPPPPPvKPPPP",
+        "endgame/pawns/KPPPPPPvKPPPPP",
+        "endgame/pawns/KPPPPPPvKPPPPPP",
+    ],
     ["openings/25-32-queens-and-minors-equal-pawns", "openings/25-32-queens-and-minors-equal-pawns-flank-kings-semi-open-center"],
     ["openings/25-32-queens-and-minors-equal-pawns-opposite-flanks", "openings/25-32-8m-equal-pawns-opposite-flanks", "openings/25-32-queens-and-minors-unequal-pawns-opposite-flanks"],
     ["openings/25-32-8m-equal-pawns", "openings/25-32-8m-equal-pawns-semi-open-center"],

@@ -1,8 +1,15 @@
 //! Little-endian quantized tables followed by the floating-point readout.
 //! Change the version when changing feature order, scales or activations.
-use super::layout::{ALL, CHECKPOINT_LINKS, CONTACTS, KING_PIECE_SQUARE, LINK_COUNTS, LINKS};
-use super::{Activity, FeatureRow, HIDDEN, Profile, Row, Rows, WIDTH};
+use super::layout::{
+    ALL, CHECKPOINT_LINKS, CONTACTS, KING_PIECE_SQUARE, LINK_COUNTS, LINKS, PAWN_STATE, pawn_state,
+};
+use super::{COMPACT, FeatureRow, HIDDEN, Head, Model, Profile, Readout, Row, Rows};
+#[cfg(any(test, feature = "training"))]
+use crate::EvaluatorId;
 use anyhow::{Result, ensure};
+
+#[cfg(any(test, feature = "training"))]
+mod filter;
 
 impl Profile {
     // Checkpoints use the original feature IDs so a full model can seed a
@@ -40,7 +47,12 @@ impl Profile {
     // same permutation applies, regardless of the preceding omitted blocks.
     fn slots(self) -> impl Iterator<Item = (usize, usize)> {
         self.row_ids().enumerate().map(move |(slot, id)| {
-            if self.has_links() && (CONTACTS.start..CONTACTS.end).contains(&id) {
+            if !matches!(self, Self::Pawns | Self::RookPawns)
+                && (PAWN_STATE.start..PAWN_STATE.end).contains(&id)
+            {
+                let i = id - PAWN_STATE.start;
+                (id, pawn_state(i / 64, i % 64))
+            } else if self.has_links() && (CONTACTS.start..CONTACTS.end).contains(&id) {
                 let link = (id - CONTACTS.start) % LINKS;
                 (id, slot + usize::from(CHECKPOINT_LINKS[link]) - link)
             } else {
@@ -51,7 +63,7 @@ impl Profile {
 
     // Both sides have equal non-pawn material. Cache its contribution for
     // each possible pair of pawn counts, keeping the original rows for training.
-    fn cache_duels(self, table: &[FeatureRow]) -> Box<[Row]> {
+    fn cache_duels<const W: usize>(self, table: &[FeatureRow<W>]) -> Box<[Row<W>]> {
         use super::layout::*;
         let Some(pieces) = self.cached_pieces() else {
             return Box::default();
@@ -60,7 +72,7 @@ impl Profile {
         for us in 0..=8 {
             for them in 0..=8 {
                 let gap = us as i32 - them as i32;
-                let mut sum = Row([0; WIDTH]);
+                let mut sum = Row([0; W]);
                 let mut add = |i: usize| {
                     for (x, w) in sum.0.iter_mut().zip(table[i].0) {
                         *x += i16::from(w);
@@ -82,8 +94,10 @@ impl Profile {
         cache.into_boxed_slice()
     }
 
-    fn header(self) -> [u8; 8] {
+    fn header<const W: usize>(self, units: usize) -> [u8; 8] {
         let kind = match self {
+            Self::Pawns => b'P',
+            Self::RookPawns => b'D',
             Self::Opening => b'O',
             Self::Minors => b'M',
             Self::TwoEach | Self::ThreeEach | Self::Queenless => b'E',
@@ -96,30 +110,31 @@ impl Profile {
             b'T',
             b'4',
             kind,
-            WIDTH as u8,
-            HIDDEN as u8,
+            W as u8,
+            units as u8,
             super::INPUT_SCALE as u8,
         ]
     }
 }
 
-impl Activity {
+impl<const W: usize> Model<W> {
     pub(crate) fn decode(profile: Profile, bytes: &[u8]) -> Result<Self> {
+        let units = usize::from(bytes.get(6).copied().unwrap_or(0));
         ensure!(
-            bytes.starts_with(&profile.header()),
+            matches!(units, COMPACT | HIDDEN) && bytes.starts_with(&profile.header::<W>(units)),
             "incompatible activity weights"
         );
         let bitmap_len = profile.full_rows().div_ceil(8);
         ensure!(bytes.len() >= 8 + bitmap_len, "truncated activity bitmap");
         let (bitmap, data) = bytes[8..].split_at(bitmap_len);
         let count: usize = bitmap.iter().map(|v| v.count_ones() as usize).sum();
-        let row_bytes = count * size_of::<FeatureRow>();
-        let fixed_bytes = row_bytes + (2 + 2 * HIDDEN) * size_of::<Row>();
-        let size = fixed_bytes + 4 * (2 * HIDDEN + 3);
+        let row_bytes = count * size_of::<FeatureRow<W>>();
+        let fixed_bytes = row_bytes + (2 + 2 * units) * size_of::<[i16; W]>();
+        let size = fixed_bytes + 4 * (2 * units + 3);
         ensure!(data.len() == size, "incorrect activity weights length");
         let (fixed, floats) = data.split_at(fixed_bytes);
         let (rows, fixed) = fixed.split_at(row_bytes);
-        let mut rows = rows.chunks_exact(size_of::<FeatureRow>());
+        let mut rows = rows.chunks_exact(size_of::<FeatureRow<W>>());
         let mut table = Rows::zeroed(profile.rows())?;
         let mut slots = profile.slots().peekable();
         for i in 0..profile.full_rows() {
@@ -143,9 +158,6 @@ impl Activity {
         let mut row = || Row(std::array::from_fn(|_| fixed.next().unwrap()));
         let bias = row();
         let cross = row();
-        let hidden = std::array::from_fn(|_| {
-            std::array::from_fn(|_| std::array::from_fn(|_| fixed.next().unwrap()))
-        });
         let mut floats = floats
             .as_chunks::<4>()
             .0
@@ -156,15 +168,30 @@ impl Activity {
             "non-finite activity weights"
         );
         let mut read = || floats.next().unwrap();
+        fn head<const W: usize, const H: usize>(
+            fixed: &mut impl Iterator<Item = i16>,
+            read: &mut impl FnMut() -> f32,
+        ) -> Box<Head<W, H>> {
+            Box::new(Head {
+                weights: std::array::from_fn(|_| {
+                    std::array::from_fn(|_| std::array::from_fn(|_| fixed.next().unwrap()))
+                }),
+                bias: std::array::from_fn(|_| read()),
+                output: std::array::from_fn(|_| read()),
+            })
+        }
+        let head = if units == COMPACT {
+            Readout::Compact(head(&mut fixed, &mut read))
+        } else {
+            Readout::Full(head(&mut fixed, &mut read))
+        };
         Ok(Self {
             profile,
             table,
             material,
             bias,
             cross,
-            hidden,
-            hidden_bias: std::array::from_fn(|_| read()),
-            output: std::array::from_fn(|_| read()),
+            head,
             offset: read(),
             base: [read(), read()],
         })
@@ -172,11 +199,32 @@ impl Activity {
 
     #[cfg(any(test, feature = "training"))]
     pub(crate) fn encode(&self) -> Vec<u8> {
-        let mut bytes = self.profile.header().to_vec();
+        self.encode_for(None)
+    }
+
+    #[cfg(any(test, feature = "training"))]
+    pub(super) fn encode_for(&self, route: Option<EvaluatorId>) -> Vec<u8> {
+        match &self.head {
+            Readout::Full(head) => self.encode_head(head, route),
+            Readout::Compact(head) => self.encode_head(head, route),
+        }
+    }
+
+    #[cfg(any(test, feature = "training"))]
+    fn encode_head<const H: usize>(
+        &self,
+        head: &Head<W, H>,
+        route: Option<EvaluatorId>,
+    ) -> Vec<u8> {
+        let mut bytes = self.profile.header::<W>(H).to_vec();
         bytes.resize(8 + self.profile.full_rows().div_ceil(8), 0);
+        let keep = filter::checkpoint_rows(self.profile, route);
         for (id, slot) in self.profile.slots().take(self.table.len()) {
+            if !keep[id] {
+                continue;
+            }
             let row = &self.table[slot];
-            if row.0 == [0; WIDTH] {
+            if row.0 == [0; W] {
                 continue;
             }
             bytes[8 + id / 8] |= 1 << (id % 8);
@@ -185,14 +233,9 @@ impl Activity {
         for row in [&self.bias, &self.cross] {
             bytes.extend(row.0.into_iter().flat_map(i16::to_le_bytes));
         }
-        let hidden = self.hidden.as_flattened().as_flattened();
+        let hidden = head.weights.as_flattened().as_flattened();
         bytes.extend(hidden.iter().flat_map(|v| v.to_le_bytes()));
-        for vector in [
-            &self.hidden_bias[..],
-            &self.output,
-            &[self.offset],
-            &self.base,
-        ] {
+        for vector in [&head.bias[..], &head.output, &[self.offset], &self.base] {
             bytes.extend(vector.iter().flat_map(|v| v.to_le_bytes()));
         }
         bytes
@@ -202,6 +245,7 @@ impl Activity {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::activity::{Activity, WIDTH};
 
     #[test]
     fn round_trips_learned_coefficients() {
@@ -239,12 +283,12 @@ mod tests {
     fn each_profile_maps_checkpoint_rows_to_distinct_slots() {
         use Profile::*;
         for profile in [
-            Opening, Attack, NoQueen, Queens, QueenRook, QueenMinor, RookBishop, RookKnight,
-            Queenless, Minors, TwoEach, ThreeEach, Rooks,
+            Pawns, RookPawns, Opening, Attack, NoQueen, Queens, QueenRook, QueenMinor, RookBishop,
+            RookKnight, Queenless, Minors, TwoEach, ThreeEach, Rooks,
         ] {
             let mut used = vec![false; profile.rows()];
             for (id, slot) in profile.slots() {
-                if !profile.has_links() {
+                if cfg!(feature = "training") && profile.roles() == ALL {
                     assert_eq!(id, slot);
                 }
                 assert!(!used[slot], "{profile:?} duplicate slot {slot}");

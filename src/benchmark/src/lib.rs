@@ -3,6 +3,8 @@ use anyhow::{Context, Result, ensure};
 use chess_eval::EvalBoard;
 use std::fs;
 
+pub mod search;
+
 pub const TRACE: &str = "data/search.trace";
 pub const HEADER: &[u8] = if cfg!(target_endian = "little") {
     b"EVL1"

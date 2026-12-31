@@ -42,3 +42,20 @@ impl Position {
         x.max(y) << 16 | x.min(y)
     }
 }
+
+// Both readers can reject unrelated material before building samples.
+// An empty selection or any unrestricted route needs every material class.
+#[cfg(any(feature = "binpack", feature = "polars"))]
+fn selected_material(ids: &[chess_eval::EvaluatorId]) -> Vec<u32> {
+    let mut keys = Vec::new();
+    for id in ids {
+        let class = id.material_keys();
+        if class.is_empty() {
+            return Vec::new();
+        }
+        keys.extend_from_slice(class);
+    }
+    keys.sort_unstable();
+    keys.dedup();
+    keys
+}

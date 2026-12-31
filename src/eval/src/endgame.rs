@@ -134,15 +134,20 @@ impl<const QUEEN: bool> Evaluator for Conversion<QUEEN> {
         let ahead = balance > 0;
         let us = if ahead { board.white } else { board.black };
         let edge = edge_distance(square(board.kings & !us));
-        let base = if QUEEN { 540 } else { 605 };
-        let score = base + 16 * balance.abs() - 10 * edge as i32;
+        // A crowded board leaves more counterplay, especially in queen endings.
+        let pieces = (board.white | board.black).count_ones() as i32;
+        let score = if QUEEN {
+            655 + 8 * balance.abs() - 6 * pieces
+        } else {
+            520 + 30 * balance.abs() - 2 * pieces
+        } - 5 * edge as i32;
         if ahead == white { score } else { -score }
     }
 }
 
 impl EvalBoard {
-    // Keep the full model for checks, attacked pieces, advancing enemy
-    // pawns and positions where the weaker side still has a queen.
+    // Keep the full model for checks, threats to the material advantage,
+    // immediate promotions and positions where the weaker side has a queen.
     pub(super) fn conversion(&self, balance: i32) -> Option<crate::EvaluatorId> {
         let white = balance > 0;
         let (us, them) = if white {
@@ -150,7 +155,7 @@ impl EvalBoard {
         } else {
             (self.black, self.white)
         };
-        if self.pawns == 0
+        if (self.pawns == 0 && balance.abs() < 7)
             || them & self.queens != 0
             || us & (self.queens | self.rooks) == 0
             || !self.standard_kings_and_pawns()
@@ -158,10 +163,17 @@ impl EvalBoard {
             return None;
         }
         let pawns = them & self.pawns;
-        if orient(!white)(pawns) >> 40 != 0 {
+        if orient(!white)(pawns) >> 48 != 0 {
             return None;
         }
-        let pieces = us & !self.pawns;
+        // An eight-pawn lead still leaves a rook's worth of material
+        // after losing a minor. Always check for attacks on the major pieces.
+        let pieces = us
+            & if balance.abs() >= 8 {
+                self.kings | self.queens | self.rooks
+            } else {
+                !self.pawns
+            };
         let zone = attacks::king_attacks(square(them & self.kings)).0;
         if pieces & (zone | pawn_attacks(pawns, !white)) != 0 {
             return None;
@@ -182,13 +194,11 @@ impl EvalBoard {
                 return None;
             }
         }
-        if self.queens != 0 && balance.abs() >= 7 {
-            Some(crate::EvaluatorId::QueenConversion)
-        } else if self.queens == 0 {
-            Some(crate::EvaluatorId::RookConversion)
+        Some(if self.queens != 0 {
+            crate::EvaluatorId::QueenConversion
         } else {
-            None
-        }
+            crate::EvaluatorId::RookConversion
+        })
     }
 }
 
@@ -375,10 +385,15 @@ mod tests {
     #[test]
     fn quiet_conversions_favor_the_side_with_the_material_edge() {
         for (fen, id, white) in [
+            ("6k1/8/8/8/8/p7/8/R2QK3", QueenConversion, true),
+            ("6k1/8/8/8/8/8/8/R2QK3", QueenConversion, true),
             ("6k1/8/8/8/8/8/P7/3QK3", QueenConversion, true),
             ("3qk3/p7/8/8/8/8/8/6K1", QueenConversion, false),
             ("6k1/8/8/8/8/8/P7/3RK3", RookConversion, true),
             ("3rk3/p7/8/8/8/8/8/6K1", RookConversion, false),
+            ("6k1/p7/8/8/8/8/P7/3RK3", RookConversion, true),
+            ("6k1/pppppppp/8/8/8/8/PPPPPPPP/3RK3", RookConversion, true),
+            ("6k1/8/8/8/2p5/3B4/P7/3RK3", RookConversion, true),
         ] {
             let b = board(fen);
             assert_eq!(b.evaluator_id(), id);
@@ -391,13 +406,14 @@ mod tests {
     #[test]
     fn counterplay_keeps_the_full_evaluator() {
         for fen in [
-            "6k1/8/8/8/8/8/p7/3QK3",     // promotion
-            "6k1/8/8/8/2p5/3Q4/8/4K3",   // pawn attacks the queen
-            "6k1/8/8/8/8/2n5/P7/3QK3",   // knight fork
-            "6k1/8/8/8/6b1/8/P7/3QK3",   // bishop attacks the queen
-            "4r1k1/8/8/8/8/8/PPP5/3QK3", // check
-            "q5k1/8/8/8/8/8/PP6/R2QK3",  // queen counterplay
-            "6k1/p7/8/8/8/8/P7/3RK3",    // only a rook ahead
+            "6k1/8/8/8/8/8/p7/3QK3",      // promotion
+            "6k1/8/8/8/2p5/3Q4/8/4K3",    // pawn attacks the queen
+            "6k1/8/8/8/8/2n5/P7/3QK3",    // knight fork
+            "6k1/8/8/8/6b1/8/P7/3QK3",    // bishop attacks the queen
+            "4r1k1/8/8/8/8/8/PPP5/3QK3",  // check
+            "q5k1/8/8/8/8/8/PP6/R2QK3",   // queen counterplay
+            "6k1/pp6/8/8/8/8/P7/3RK3",    // less than a rook ahead
+            "6k1/7p/8/8/2p5/3B4/P7/3RK3", // losing the bishop cuts the lead below five
         ] {
             assert!(
                 !matches!(board(fen).evaluator_id(), QueenConversion | RookConversion),

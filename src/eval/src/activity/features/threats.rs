@@ -3,7 +3,7 @@ use super::*;
 impl Side {
     // Look past the first blocker on each ray. A friendly blocker is pinned,
     // an enemy blocker is a potential discovered check.
-    fn blockers(&self, board: &EvalBoard, them: &Side) -> u64 {
+    fn blockers<L: Layout>(&self, board: &EvalBoard, them: &Side) -> u64 {
         let occupied = self.own | them.own;
         let diagonal = (board.bishops | board.queens) & them.own;
         let straight = (board.rooks | board.queens) & them.own;
@@ -21,8 +21,19 @@ impl Side {
             t
         };
         let (diags, ranks) = RAYS[self.king as usize];
+        let sliders = (diagonal & diags) | (straight & ranks);
+        if L::DUEL {
+            // There is only one non-pawn piece. Avoid a branch on its alignment.
+            let piece = square(them.own & !(board.kings | board.pawns));
+            let between = attacks::between(self.king, piece).0 & occupied;
+            return if sliders != 0 && between.is_power_of_two() {
+                between
+            } else {
+                0
+            };
+        }
         let mut mask = 0;
-        for slider in Bitboard((diagonal & diags) | (straight & ranks)) {
+        for slider in Bitboard(sliders) {
             let between = attacks::between(self.king, slider).0 & occupied;
             if between.is_power_of_two() {
                 mask |= between;
@@ -31,9 +42,17 @@ impl Side {
         mask
     }
 
-    fn checkers(&self, board: &EvalBoard, them: &Side) -> u64 {
+    fn checkers<L: Layout>(&self, board: &EvalBoard, them: &Side) -> u64 {
         if them.all & self.own & board.kings == 0 {
             return 0;
+        }
+        if L::DUEL {
+            let king = board.kings & self.own;
+            let mut attackers = pawn_attacks(king, self.white) & them.pawns;
+            if king & (them.moves[1] | them.moves[2] | them.moves[3]) != 0 {
+                attackers |= them.own & !(board.kings | board.pawns);
+            }
+            return attackers;
         }
         let occupied = Bitboard(self.own | them.own);
         let attackers = attacks::bishop_attacks(self.king, occupied).0
@@ -46,14 +65,16 @@ impl Side {
 
     // Pawn, minor, rook, queen, or king. Callers handle undefended squares.
     #[inline(always)]
-    fn cheapest(&self, bit: u64) -> usize {
+    fn cheapest<L: Layout>(&self, sq: Square) -> usize {
         let [p, n, b, r, q, _] = self.moves;
-        let minor = p | n | b;
-        let major = minor | r;
-        usize::from(bit & p == 0)
-            + usize::from(bit & minor == 0)
-            + usize::from(bit & major == 0)
-            + usize::from(bit & (major | q) == 0)
+        if L::DUEL {
+            let bit = 1u64 << sq as u32;
+            let piece = if L::MINORS { n | b } else { r };
+            let value = 1 + usize::from(L::ROOKS);
+            return value * usize::from(bit & p == 0)
+                + (4 - value) * usize::from(bit & (piece | p) == 0);
+        }
+        mask_bits(sq, [p, n | b, r, q, u64::MAX, 0]).trailing_zeros() as usize
     }
 
     // Store the cheapest attacker and the defenders of each threatened piece.
@@ -64,25 +85,30 @@ impl Side {
         let major = board.queens | board.rooks;
         // Pawn=1, bishop=2, knight=3, queen=4, rook=5.
         let piece = |bit| {
+            if L::ROOKS {
+                return 1 + 4 * usize::from(bit & board.rooks != 0);
+            }
+            if L::MINORS {
+                return 1 + usize::from(bit & minor != 0) + usize::from(bit & board.knights != 0);
+            }
             usize::from(bit & low != 0)
                 + 2 * usize::from(bit & minor != 0)
                 + 4 * usize::from(bit & major != 0)
         };
         for square in Bitboard(self.own & them.all & !board.kings) {
             let bit = 1u64 << square as u32;
-            let attacker = them.cheapest(bit);
+            let attacker = them.cheapest::<L>(square);
             if L::LINKS {
-                let defender = self.cheapest(bit) + usize::from(bit & self.all == 0);
-                let contest = usize::from(bit & self.twice != 0)
-                    | (usize::from(bit & them.twice != 0) << 1)
-                    | (usize::from(bit & pinned != 0) << 2);
-                let exchange = ((piece(bit) - 1) * 5 + attacker) * 6 + defender;
+                let defender = self.cheapest::<L>(square) + usize::from(bit & self.all == 0);
+                let flags = mask_bits(square, [self.twice, them.twice, pinned, low, minor, major]);
+                let contest = flags & 7;
+                let exchange = (((flags >> 3) - 1) * 5 + attacker) * 6 + defender;
                 rows.push(EXCHANGES.row(exchange * 8 + contest));
             } else {
-                let flags = usize::from(bit & self.all != 0)
-                    | (usize::from(bit & self.twice != 0) << 1)
-                    | (usize::from(bit & them.twice != 0) << 2)
-                    | (usize::from(bit & self.moves[0] != 0) << 3);
+                let flags = mask_bits(
+                    square,
+                    [self.all, self.twice, them.twice, self.moves[0], 0, 0],
+                );
                 rows.push(ATTACKED.row(piece(bit) * 80 + attacker * 16 + flags));
             }
         }
@@ -102,9 +128,9 @@ impl Side {
         let pinned = if L::OPENING {
             0
         } else {
-            self.blockers(board, them)
+            self.blockers::<L>(board, them)
         };
-        let checkers = self.checkers(board, them);
+        let checkers = self.checkers::<L>(board, them);
         let [_, n, b, r, q, king] = self.moves;
         let mut targets = self.all & them.own & !board.kings;
         if checkers != 0 {

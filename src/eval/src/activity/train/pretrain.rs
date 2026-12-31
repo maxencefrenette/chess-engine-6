@@ -53,10 +53,10 @@ fn prepare(
     rngs: &mut [Random],
     batch: usize,
     limit: i32,
-) -> (Vec<Data>, Vec<u64>) {
+) -> (Vec<Vec<Data>>, Vec<u64>) {
     let mut counts = vec![0; lookup.len()];
     let mut buckets = vec![Vec::new(); profiles.len()];
-    for s in samples {
+    for s in &samples {
         let id = s.board.evaluator_id().index();
         if let Some(group) = lookup[id] {
             counts[id] += 1;
@@ -72,23 +72,63 @@ fn prepare(
             }
         }
     }
+    // A single pooled group can dominate a window. Keep batch boundaries
+    // intact and collect in shuffle order regardless of the worker count.
+    let chunk = 16_384usize.div_ceil(batch) * batch;
     let data = buckets
         .into_par_iter()
         .zip(profiles)
         .map(|(rows, &profile)| {
-            let mut f = Features::default();
-            let mut data = Data {
-                items: Vec::with_capacity(rows.len()),
-                ids: Vec::with_capacity(rows.len() * 100),
-            };
-            for s in &rows {
-                data.push(&mut f, s, profile, limit);
-            }
-            assert!(data.ids.iter().all(|&id| usize::from(id) < profile.rows()));
-            data
+            rows.par_chunks(chunk)
+                .map(|rows| {
+                    let mut f = Features::default();
+                    let mut data = Data {
+                        items: Vec::with_capacity(rows.len()),
+                        ids: Vec::with_capacity(rows.len() * 100),
+                    };
+                    for &s in rows {
+                        data.push(&mut f, s, profile, limit);
+                    }
+                    assert!(data.ids.iter().all(|&id| usize::from(id) < profile.rows()));
+                    data
+                })
+                .collect()
         })
         .collect();
     (data, counts)
+}
+
+// Different inference widths can participate in the same training pass.
+trait Seed {
+    fn profile(&self) -> Profile;
+    fn encode(&self) -> Vec<u8>;
+    fn network(&self, seed: u64) -> Network;
+    fn update(&mut self, net: &Network) -> Result<()>;
+}
+
+impl<const W: usize> Seed for Model<W> {
+    fn profile(&self) -> Profile {
+        self.profile
+    }
+
+    fn encode(&self) -> Vec<u8> {
+        self.encode()
+    }
+
+    fn network(&self, seed: u64) -> Network {
+        if !self.table.is_empty() {
+            return Network::from_model(self);
+        }
+        // Start unseen feature rows at zero so they stay out of the checkpoint.
+        let mut network = Network::zero(self.profile.rows());
+        network.initialize_dense::<W>(&mut Random(seed));
+        network
+    }
+
+    fn update(&mut self, net: &Network) -> Result<()> {
+        *self = net.quantize(self.profile, matches!(self.head, Readout::Compact(_)))?;
+        Ok(())
+    }
 }
 
 struct Group {
@@ -100,10 +140,9 @@ impl Group {
     fn finish(&self, state: &mut EvalState, trainer: Trainer) -> Result<()> {
         let mut net = Network::zero(self.profile.rows());
         trainer.finish(&mut net)?;
-        let bytes = net.quantize(self.profile)?.encode();
         for &id in &self.members {
             let model = state.activity_mut(id).unwrap();
-            *model = Activity::decode(model.profile, &bytes)?;
+            model.update(&net)?;
         }
         Ok(())
     }
@@ -127,7 +166,11 @@ fn batch_len(groups: &[Group], mut available: usize) -> Result<usize> {
 
 fn full(profile: Profile) -> Profile {
     match profile {
-        Profile::Opening | Profile::Minors | Profile::Rooks => profile,
+        Profile::Pawns
+        | Profile::RookPawns
+        | Profile::Opening
+        | Profile::Minors
+        | Profile::Rooks => profile,
         Profile::Queenless | Profile::TwoEach | Profile::ThreeEach => Profile::Queenless,
         _ => Profile::Attack,
     }
@@ -144,8 +187,9 @@ impl EvalState {
         state
     }
 
-    fn activity_mut(&mut self, id: EvaluatorId) -> Option<&mut Activity> {
+    fn activity_mut(&mut self, id: EvaluatorId) -> Option<&mut dyn Seed> {
         match id {
+            EvaluatorId::Narrow(i) => Some(&mut self.narrow[i as usize]),
             EvaluatorId::General(i) => Some(&mut self.general[i as usize]),
             EvaluatorId::Queenless(i) => Some(&mut self.queenless[i as usize]),
             _ => None,
@@ -158,7 +202,7 @@ impl EvalState {
         let cfg = &config.pretraining;
         for &id in ids {
             let model = self.activity_mut(id).unwrap();
-            let profile = model.profile;
+            let profile = model.profile();
             let key = cfg
                 .groups
                 .iter()
@@ -166,7 +210,7 @@ impl EvalState {
                 .unwrap_or(cfg.groups.len() + id.index());
             // Never merge independently fine-tuned checkpoints.
             let matching = keys.iter().enumerate().find(|&(i, k)| {
-                if *k != key {
+                if *k != key || groups[i].profile != profile {
                     return false;
                 }
                 let first = groups[i].members[0];
@@ -193,9 +237,10 @@ impl EvalState {
     pub fn pretrain<I>(
         &mut self,
         selected: Option<impl Fn(EvaluatorId) -> bool>,
-        open_stream: impl Fn() -> Result<I>,
+        open_stream: impl Fn(&[EvaluatorId]) -> Result<I>,
         limit: i32,
         config: &TrainingConfig,
+        cold: bool,
     ) -> Result<Vec<u64>>
     where
         I: ExactSizeIterator<Item = Result<Vec<Sample>>> + Send,
@@ -208,13 +253,13 @@ impl EvalState {
             .collect();
         let mut counts = vec![0u64; EvaluatorId::all().count()];
         anyhow::ensure!(!ids.is_empty(), "select at least one activity evaluator");
-        anyhow::ensure!(
-            ids.iter()
-                .all(|&id| !self.activity_mut(id).unwrap().table.is_empty()),
-            "pretraining requires a seed"
-        );
         let groups = self.groups(&ids, config);
-        let mut gpu = Gpu::new(config, limit)?;
+        let schedule = if cold {
+            config.pretraining.cold
+        } else {
+            config.pretraining.warm
+        };
+        let mut gpu = Gpu::new(schedule, limit)?;
         let mut remaining = groups.as_slice();
         while !remaining.is_empty() {
             let n = if selected.is_none() {
@@ -229,7 +274,18 @@ impl EvalState {
                 groups.len() - rest.len(),
                 groups.len()
             );
-            self.train_groups(batch, &mut gpu, open_stream()?, limit, config, &mut counts)?;
+            let ids: Vec<_> = batch
+                .iter()
+                .flat_map(|g| g.members.iter().copied())
+                .collect();
+            self.train_groups(
+                batch,
+                &mut gpu,
+                open_stream(&ids)?,
+                limit,
+                config.activity.seed,
+                &mut counts,
+            )?;
             remaining = rest;
         }
         Ok(counts)
@@ -241,21 +297,20 @@ impl EvalState {
         gpu: &mut Gpu,
         stream: impl ExactSizeIterator<Item = Result<Vec<Sample>>> + Send,
         limit: i32,
-        config: &TrainingConfig,
+        seed: u64,
         counts: &mut [u64],
     ) -> Result<()> {
         let windows = stream.len();
         anyhow::ensure!(windows > 0, "empty pretraining stream");
-        let cfg = &config.pretraining;
+        let cfg = gpu.schedule;
         let mut trainers = groups
             .iter()
             .map(|g| {
                 let model = self.activity_mut(g.members[0]).unwrap();
-                Trainer::new(gpu, &Network::from_model(model))
+                Trainer::new(gpu, &model.network(seed))
             })
             .collect::<Result<Vec<_>>>()?;
         // Each group's shuffle must be independent of how many groups fit.
-        let seed = config.activity.seed;
         let mut rngs: Vec<_> = groups
             .iter()
             .map(|g| Random(seed.wrapping_add(g.members[0].index() as u64)))
@@ -289,7 +344,7 @@ impl EvalState {
                     fitted += n;
                 }
                 let progress = (step + 1) as f32 / windows as f32;
-                let lr = cfg.resume_rate * (0.025 + 1.75 * (1. - progress)).min(1.);
+                let lr = cfg.rate * (0.025 + 1.75 * (1. - progress)).min(1.);
                 for (trainer, rows) in trainers.iter_mut().zip(&data) {
                     gpu.train(trainer, rows, lr)?;
                 }
@@ -319,7 +374,7 @@ fn pooled_routes_have_compatible_feature_layouts() {
             let id = EvaluatorId::trainable()
                 .find(|id| id.name() == name)
                 .unwrap_or_else(|| panic!("unknown pretraining route {name}"));
-            state.activity_mut(id).unwrap().profile
+            state.activity_mut(id).unwrap().profile()
         });
         let first = layouts.next().unwrap();
         assert!(layouts.all(|size| size == first), "{group:?}");
@@ -345,4 +400,54 @@ fn batches_use_actual_group_sizes_and_keep_shared_models_together() {
     assert_eq!(batch_len(&groups, first).unwrap(), 1);
     assert_eq!(batch_len(&groups, both - 1).unwrap(), 1);
     assert_eq!(batch_len(&groups, both).unwrap(), 2);
+}
+
+#[test]
+fn cold_pretraining_seeds_only_the_dense_layer() {
+    let mut model = Model::<NARROW_WIDTH>::new(Profile::Pawns);
+    let mut cold = model.network(4);
+    assert!(cold.table.iter().flatten().all(|&v| v == 0.));
+    assert!(cold.dense.output.iter().any(|&v| v != 0.));
+    cold.table[0][0] = 0.25;
+    model.update(&cold).unwrap();
+    let warm = model.network(17);
+    assert_eq!(warm.table[0][0], 0.25);
+    assert_eq!(cold.dense.output, warm.dense.output);
+}
+
+#[test]
+fn parallel_feature_extraction_preserves_shuffled_batches() {
+    let mut lookup = vec![None; EvaluatorId::all().count()];
+    let mut sample = Sample::test("8/2p4p/3k4/1pPP4/1P3P2/P3K3/8/8 w", 0);
+    let id = sample.board.evaluator_id().index();
+    lookup[id] = Some(0);
+    let batch = 300;
+    let rows: Vec<_> = (0..60 * batch + 1)
+        .map(|i| {
+            sample.search_cp = (i % 601) as i32 - 300;
+            sample
+        })
+        .collect();
+    let mut expected: Vec<_> = rows.iter().map(|s| s.search_cp as f32).collect();
+    Random(77).shuffle(&mut expected);
+    expected.pop();
+    let (groups, counts) = prepare(
+        rows,
+        &lookup,
+        &[Profile::Pawns],
+        &mut [Random(77)],
+        batch,
+        300,
+    );
+    assert_eq!(counts[id] as usize, expected.len());
+    assert!(groups[0].len() > 1);
+    assert!(
+        groups[0]
+            .iter()
+            .all(|chunk| chunk.items.len().is_multiple_of(batch))
+    );
+    let targets = groups[0]
+        .iter()
+        .flat_map(|chunk| chunk.items.iter().map(|s| s.target));
+    assert!(targets.eq(expected));
 }

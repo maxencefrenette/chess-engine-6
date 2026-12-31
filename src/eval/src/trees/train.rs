@@ -129,6 +129,7 @@ impl<const N: usize, const TREES: usize> Ensemble<N, TREES> {
             }
             *v = last;
         }
+        candidate.pack_splits();
         candidate
     }
 }

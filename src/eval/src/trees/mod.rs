@@ -1,6 +1,8 @@
 //! Symmetric boosted trees. A single split per level lets us use the
 //! comparisons as the bits of a leaf index.
 mod binary;
+#[cfg(all(target_arch = "x86_64", target_feature = "avx2"))]
+mod simd;
 #[cfg(feature = "training")]
 mod train;
 
@@ -30,6 +32,8 @@ impl Tree {
 #[derive(Clone)]
 pub(crate) struct Ensemble<const N: usize, const TREES: usize> {
     trees: Box<[Tree]>,
+    #[cfg(all(target_arch = "x86_64", target_feature = "avx2"))]
+    packed: Option<Box<simd::Splits>>,
     curve: [i16; BINS],
 }
 
@@ -43,6 +47,8 @@ impl<const N: usize, const TREES: usize> Default for Ensemble<N, TREES> {
             values: [0; LEAVES],
         };
         Self {
+            #[cfg(all(target_arch = "x86_64", target_feature = "avx2"))]
+            packed: None,
             trees: vec![tree; TREES].into_boxed_slice(),
             curve: [0; BINS],
         }
@@ -50,7 +56,24 @@ impl<const N: usize, const TREES: usize> Default for Ensemble<N, TREES> {
 }
 
 impl<const N: usize, const TREES: usize> Ensemble<N, TREES> {
+    fn pack_splits(&mut self) {
+        #[cfg(all(target_arch = "x86_64", target_feature = "avx2"))]
+        {
+            self.packed = simd::Splits::new::<N>(&self.trees);
+        }
+    }
+
     fn raw(&self, x: &[i8; N]) -> i32 {
+        #[cfg(all(target_arch = "x86_64", target_feature = "avx2"))]
+        if let Some(pack) = &self.packed {
+            let indices = pack.leaves(x);
+            return self
+                .trees
+                .iter()
+                .zip(indices)
+                .map(|(tree, i)| i32::from(tree.values[usize::from(i)]))
+                .sum();
+        }
         self.trees
             .iter()
             .map(|tree| i32::from(tree.values[tree.leaf(x)]))

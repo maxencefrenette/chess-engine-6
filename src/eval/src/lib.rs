@@ -14,7 +14,6 @@ pub use packed::TrainingMetadata;
 pub use packed::uncompressed_weight_bytes;
 #[cfg(feature = "training")]
 pub use persistence::Checkpoint;
-mod pawns;
 mod persistence;
 mod registry;
 mod rook_minor;
@@ -37,7 +36,7 @@ pub use sample::{Sample, wdl_cross_entropy, win_rate_params};
 pub use sample::{boards, samples};
 
 use activity::Activity;
-pub use registry::{EvaluatorId, GeneralId, PawnId, QueenlessId, SinglePawnId};
+pub use registry::{EvaluatorId, GeneralId, NarrowId, QueenlessId, SinglePawnId};
 use std::sync::LazyLock;
 
 /// Opaque to C++. Rust owns the evaluator instances for the process lifetime.
@@ -47,7 +46,7 @@ pub struct EvalState {
     queenless: Box<[Activity]>,
     rvb: rook_minor::RookMinor,
     rvn: rook_minor::RookMinor,
-    pawns: Box<[pawns::Pawns]>,
+    narrow: Box<[activity::Narrow]>,
     single_pawn: Box<[single_pawn::SinglePawn]>,
 }
 
@@ -81,6 +80,15 @@ pub trait Evaluator: Send + Sync {
         })
     }
 
+    #[cfg(feature = "training")]
+    fn distill(
+        &mut self,
+        _samples: &polars_core::prelude::DataFrame,
+        _limit: i32,
+    ) -> anyhow::Result<TrainingLoss> {
+        anyhow::bail!("distillation requires an activity evaluator")
+    }
+
     #[cfg(any(test, feature = "runtime-weights"))]
     fn load(&mut self, path: &std::path::Path) -> anyhow::Result<TrainingMetadata> {
         use anyhow::Context;
@@ -93,8 +101,14 @@ pub trait Evaluator: Send + Sync {
         anyhow::bail!("evaluator has no weights")
     }
 
+    /// Restrict a final checkpoint to its route. Pooled pretraining seeds
+    /// pass None so all members can still use their original features.
     #[cfg(feature = "training")]
-    fn prepare(&self, _path: &std::path::Path) -> anyhow::Result<Checkpoint> {
+    fn prepare(
+        &self,
+        _path: &std::path::Path,
+        _route: Option<crate::EvaluatorId>,
+    ) -> anyhow::Result<Checkpoint> {
         anyhow::bail!("evaluator has no weights")
     }
 }
@@ -107,7 +121,7 @@ impl EvalState {
             EvaluatorId::KRvKB => &self.rvb,
             EvaluatorId::KRvKN => &self.rvn,
             EvaluatorId::SinglePawn(id) => &self.single_pawn[id as usize],
-            EvaluatorId::Pawns(id) => &self.pawns[id as usize],
+            EvaluatorId::Narrow(id) => &self.narrow[id as usize],
             EvaluatorId::KRvK => &endgame::LoneMajor::<false>,
             EvaluatorId::KQvK => &endgame::LoneMajor::<true>,
             EvaluatorId::KRvKR => &endgame::MajorDuel::<false>,

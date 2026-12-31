@@ -28,7 +28,11 @@ macro_rules! weight_io {
         }
 
         #[cfg(feature = "training")]
-        fn prepare(&self, path: &std::path::Path) -> anyhow::Result<$crate::Checkpoint> {
+        fn prepare(
+            &self,
+            path: &std::path::Path,
+            _route: Option<crate::EvaluatorId>,
+        ) -> anyhow::Result<$crate::Checkpoint> {
             $crate::Checkpoint::prepare(&self.encode(), path)
         }
     };
@@ -71,8 +75,7 @@ mod tests {
     use super::*;
     use crate::{
         Evaluator,
-        activity::{Activity, Profile},
-        pawns::Pawns,
+        activity::{Activity, Narrow, Profile},
         rook_minor::RookMinor,
     };
 
@@ -87,7 +90,7 @@ mod tests {
         let dir = tempfile::tempdir().unwrap();
         let path = dir.path().join("endgame/model.bin");
         let first = Activity::new(Profile::Attack);
-        first.prepare(&path).unwrap().publish(META).unwrap();
+        first.prepare(&path, None).unwrap().publish(META).unwrap();
         let original = fs::read(&path).unwrap();
         assert!(original.len() < first.encode().len());
         assert_eq!(
@@ -100,8 +103,8 @@ mod tests {
             (META, first.encode())
         );
 
-        let next = Pawns::default();
-        assert!(next.prepare(&path).unwrap().publish(META).is_err());
+        let next = Narrow::new(Profile::Pawns);
+        assert!(next.prepare(&path, None).unwrap().publish(META).is_err());
         assert_eq!(fs::read(&path).unwrap(), original);
         assert_eq!(fs::read_dir(path.parent().unwrap()).unwrap().count(), 1);
     }
@@ -129,7 +132,7 @@ mod tests {
         let path = dir.path().join("rook.bin");
         let mut model = RookMinor::default();
         let raw = model.encode();
-        model.prepare(&path).unwrap().publish(META).unwrap();
+        model.prepare(&path, None).unwrap().publish(META).unwrap();
         let mut packed = fs::read(path).unwrap();
         assert_eq!(crate::TrainingMetadata::read(&packed).unwrap(), META);
         assert!(crate::TrainingMetadata::read(&packed[..20]).is_err());

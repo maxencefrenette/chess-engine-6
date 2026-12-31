@@ -2,7 +2,7 @@
 use crate::{
     EvalBoard, EvaluatorId,
     GeneralId::{self, *},
-    PawnId,
+    NarrowId,
     QueenlessId::{self, *},
     SinglePawnId, draw,
 };
@@ -21,8 +21,7 @@ impl EvalBoard {
         }
         let balance = self.material_balance();
         let gap = balance.unsigned_abs();
-        if count <= 16
-            && gap >= 6
+        if gap >= 5
             && let Some(id) = self.conversion(balance)
         {
             return id;
@@ -139,15 +138,9 @@ impl EvalBoard {
             if count == 3 {
                 return Some(EvaluatorId::KPvK);
             }
-            return Some(EvaluatorId::Pawns(match count - 2 {
-                2 => PawnId::Two,
-                3 => PawnId::Three,
-                4 => PawnId::Four,
-                5 => PawnId::Five,
-                6 => PawnId::Six,
-                7 | 8 => PawnId::SevenEight,
-                _ => PawnId::NinePlus,
-            }));
+            return Some(EvaluatorId::Narrow(
+                NarrowId::pawns(self.pawn_counts()).unwrap_or(NarrowId::Pawns),
+            ));
         } else if count <= 16
             && minors.count_ones() == 4
             && (self.rooks == 0 || self.one_each(self.rooks))
@@ -158,7 +151,11 @@ impl EvalBoard {
                 if count == 5 && self.rook_fortress() {
                     return Some(EvaluatorId::RookFortress);
                 }
-                self.rook_ending()
+                let counts = self.pawn_counts();
+                if let Some(id) = NarrowId::rooks(counts) {
+                    return Some(EvaluatorId::Narrow(id));
+                }
+                Self::rook_ending(counts)
             } else if self.one_each(minors) {
                 self.rook_and_minor()?
             } else {
@@ -256,8 +253,7 @@ impl EvalBoard {
         (white.max(black), white.min(black))
     }
 
-    fn rook_ending(&self) -> QueenlessId {
-        let pawns = self.pawn_counts();
+    fn rook_ending(pawns: (u32, u32)) -> QueenlessId {
         QueenlessId::rooks(pawns).unwrap_or_else(|| match pawns.0 + pawns.1 {
             5 => Rooks5P,
             6 => Rooks6P,

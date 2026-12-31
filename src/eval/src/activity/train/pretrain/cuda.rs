@@ -1,5 +1,6 @@
 //! One stream and shared scratch buffers. Only Adam and EMA state persist per group.
 use super::*;
+use crate::training::Schedule;
 use cudarc::{
     cublas::{
         CudaBlas, Gemm, GemmConfig,
@@ -80,9 +81,8 @@ pub(super) struct Gpu {
     dx: Buffer,
     projection: Buffer,
     scores: Buffer,
-    batch: usize,
+    pub schedule: Schedule,
     limit: f32,
-    epsilon: f32,
 }
 
 // cuBLAS uses column-major leading dimensions before transposition.
@@ -122,7 +122,7 @@ impl Gpu {
         Ok(free.saturating_sub((free / 10).max(256 << 20)))
     }
 
-    pub fn new(config: &TrainingConfig, limit: i32) -> Result<Self> {
+    pub fn new(schedule: Schedule, limit: i32) -> Result<Self> {
         // Probe before cudarc's lazy symbol lookup, which panics on a missing library.
         anyhow::ensure!(
             unsafe {
@@ -142,7 +142,7 @@ impl Gpu {
             },
         )?;
         let module = ctx.load_module(ptx)?;
-        let batch = config.pretraining.batch_size;
+        let batch = schedule.batch_size;
         let scratch = |width| stream.alloc_zeros(batch * width);
         let len = Profile::Attack.rows() * WIDTH + DENSE;
         Ok(Self {
@@ -165,8 +165,7 @@ impl Gpu {
             scores: scratch(1)?,
             blas: CudaBlas::new(stream.clone())?,
             stream,
-            batch,
-            epsilon: config.pretraining.epsilon,
+            schedule,
             limit: limit as f32 / 100.,
         })
     }
@@ -188,14 +187,14 @@ impl Gpu {
             &mut t.second,
             &table,
             &alpha,
-            &self.epsilon,
+            &self.schedule.epsilon,
             &inv
         );
         Ok(())
     }
 
-    pub fn train(&mut self, t: &mut Trainer, data: &Data, lr: f32) -> Result<()> {
-        if !data.items.is_empty() {
+    pub fn train(&mut self, t: &mut Trainer, chunks: &[Data], lr: f32) -> Result<()> {
+        for data in chunks {
             self.batches(t, data, lr)?;
         }
         // EMA advances once per window, even for groups with no full batch.
@@ -216,8 +215,9 @@ impl Gpu {
         launch!(self, bound, len, &mut t.weights, &mut self.rounded, &table);
         let start = table as usize + 2 * WIDTH;
         let range = start..start + 2 * WIDTH * HIDDEN;
-        for i in (0..items.len()).step_by(self.batch) {
-            let end = (i + self.batch).min(items.len());
+        let batch = self.schedule.batch_size;
+        for i in (0..items.len()).step_by(batch) {
+            let end = (i + batch).min(items.len());
             let data = items.slice(i..end);
             let n = (end - i) as i32;
             let w = 2 * WIDTH as i32;
@@ -300,18 +300,47 @@ impl Gpu {
 #[test]
 #[ignore = "requires NVIDIA GPU, NVRTC and cuBLAS"]
 fn cuda_projection_agrees_with_integer_evaluation() -> Result<()> {
-    let profile = Profile::Opening;
+    let mut gpu = Gpu::new(TrainingConfig::test().pretraining.warm, 300)?;
+    for compact in [false, true] {
+        check_projection::<WIDTH>(
+            &mut gpu,
+            Profile::Opening,
+            compact,
+            &[
+                "rnbqkbnr/pppppppp/8/8/8/8/PPPPPPPP/RNBQKBNR",
+                "4k3/ppp5/3r4/5p2/4P3/8/PPP5/4K3",
+            ],
+        )?;
+        check_projection::<NARROW_WIDTH>(
+            &mut gpu,
+            Profile::Pawns,
+            compact,
+            &["3k4/7p/P7/8/8/8/8/K7", "8/2p4p/3k4/1pPP4/1P3P2/P3K3/8/8"],
+        )?;
+        check_projection::<NARROW_WIDTH>(
+            &mut gpu,
+            Profile::RookPawns,
+            compact,
+            &["1r5k/3p4/8/8/4P3/8/5K2/R7", "7k/2P5/8/3K4/2r5/8/8/R7"],
+        )?;
+    }
+    Ok(())
+}
+
+#[cfg(test)]
+fn check_projection<const W: usize>(
+    gpu: &mut Gpu,
+    profile: Profile,
+    compact: bool,
+    positions: &[&str],
+) -> Result<()> {
     let mut network = Network::zero(profile.rows());
-    network.initialize(&mut Random(233));
-    let model = network.quantize(profile)?;
-    let mut gpu = Gpu::new(&TrainingConfig::test(), 300)?;
-    let mut trainer = Trainer::new(&gpu, &Network::from_model(&model))?;
+    network.initialize::<W>(&mut Random(233));
+    let model = network.quantize::<W>(profile, compact)?;
+    let mut trainer = Trainer::new(gpu, &Network::from_model(&model))?;
     let mut data = Data::default();
     let mut expected = Vec::new();
-    for fen in [
-        "rnbqkbnr/pppppppp/8/8/8/8/PPPPPPPP/RNBQKBNR",
-        "4k3/ppp5/3r4/5p2/4P3/8/PPP5/4K3",
-    ] {
+    for fen in positions {
         let board = crate::bitboard::board(fen);
         for white in [true, false] {
             let s = Sample::from_units(board, white, 0, 300.);
@@ -319,7 +348,7 @@ fn cuda_projection_agrees_with_integer_evaluation() -> Result<()> {
             expected.push(model.eval(&board, white));
         }
     }
-    gpu.train(&mut trainer, &data, 0.000057)?;
+    gpu.train(&mut trainer, &[data], gpu.schedule.rate)?;
     let scores = gpu.stream.clone_dtoh(&gpu.scores)?;
     for (value, score) in scores.into_iter().zip(expected) {
         assert_eq!((value * UNITS).round() as i32, score);

@@ -86,11 +86,10 @@ impl Score {
         ensure!(
             self.parquet == old.parquet
                 && self.test_positions == old.test_positions
-                && self.trace_blake3 == old.trace_blake3
                 && self.train_positions == old.train_positions
                 && self.limit_cp == old.limit_cp
                 && self.validation_positions == old.validation_positions,
-            "baseline uses a different validation sample, latency trace or WDL limit"
+            "baseline uses a different validation sample or WDL limit"
         );
         Ok(self.wdl_nats - old.wdl_nats)
     }
@@ -144,7 +143,7 @@ fn weighted_mib(rows: &[Summary], sizes: &[usize], n: usize) -> f64 {
 
 struct Measurements {
     rows: Vec<Summary>,
-    // Preserve scan order for overall latency. Per-model indices point here.
+    // Preserve validation order when a replay is not available.
     boards: Vec<(EvalBoard, bool)>,
     selected: selection::Models,
 }
@@ -154,7 +153,6 @@ fn score(
     targets: &Targets,
     state: &EvalState,
     trace: bool,
-    breakdown: bool,
     hash_samples: bool,
 ) -> Result<Measurements> {
     let models: Vec<_> = EvaluatorId::all().map(|id| state.evaluator(id)).collect();
@@ -183,10 +181,7 @@ fn score(
                     .update(&[sample.white_to_move as u8])
                     .update(&sample.search_cp.to_le_bytes());
             }
-            if breakdown {
-                row.indices.push(boards.len());
-            }
-            if !trace || breakdown {
+            if !trace {
                 boards.push((sample.board, sample.white_to_move));
             }
         }
@@ -205,7 +200,7 @@ fn score(
 fn breakdown_rows(rows: &[Summary]) -> Vec<(EvaluatorId, &Summary)> {
     let mut groups: Vec<_> = EvaluatorId::all()
         .zip(rows)
-        .filter(|(_, row)| row.validation.count > 0)
+        .filter(|(_, row)| row.validation.count > 0 || !row.indices.is_empty())
         .collect();
     groups.sort_unstable_by(|(a, x), (b, y)| {
         y.validation
@@ -234,19 +229,28 @@ fn report_breakdown(
         "\nValidation by evaluator (contribution to selected WDL, latency measured separately)"
     );
     println!(
-        "{:<width$} {:>9} {:>8} {:>10} {:>9} {:>15}",
-        "Evaluator", "Positions", "Share", "WDL (nats)", "ns/eval", "Contribution"
+        "{:<width$} {:>9} {:>8} {:>10} {:>9} {:>15} {:>10}",
+        "Evaluator", "Positions", "Share", "WDL (nats)", "ns/eval", "Contribution", "Timed"
     );
     for (id, row) in groups {
         let name = id.name();
         let group: Vec<_> = row.indices.iter().map(|&j| boards[j]).collect();
         let Total { count, error } = row.validation;
         let share = count as f64 * 100. / n as f64;
-        let wdl = error / count as f64;
+        let wdl = if count == 0 {
+            "n/a".to_owned()
+        } else {
+            format!("{:.7}", error / count as f64)
+        };
         let contribution = error / n as f64;
-        let ns = latency(state, &group, fast).median;
+        let calls = group.len();
+        let ns = if calls == 0 {
+            "n/a".to_owned()
+        } else {
+            format!("{:.1}", latency(state, &group, fast).median)
+        };
         println!(
-            "{name:<width$} {count:>9} {share:>7.3}% {wdl:>10.7} {ns:>9.1} {contribution:>15.9}"
+            "{name:<width$} {count:>9} {share:>7.3}% {wdl:>10} {ns:>9} {contribution:>15.9} {calls:>10}"
         );
     }
 }
@@ -445,7 +449,7 @@ fn run(args: Args, targets: Targets, full: bool) -> Result<()> {
     let limit = config.wdl.limit_cp;
     let comparing = !save && !fast && fs::exists(BASELINE)?;
     let Measurements {
-        rows,
+        mut rows,
         boards,
         selected,
     } = score(
@@ -453,7 +457,6 @@ fn run(args: Args, targets: Targets, full: bool) -> Result<()> {
         &targets,
         &state,
         trace,
-        breakdown,
         save || (comparing && !full),
     )?;
     println!("WDL cross-entropy (±{limit} cp)");
@@ -491,7 +494,10 @@ fn run(args: Args, targets: Targets, full: bool) -> Result<()> {
         save_baseline(current, provenance, selected, files, dir)?;
     }
     if breakdown {
-        report_breakdown(&state, &rows, &boards, validation_positions, fast);
+        for (i, (board, _)) in timed.iter().enumerate() {
+            rows[board.evaluator_id().index()].indices.push(i);
+        }
+        report_breakdown(&state, &rows, timed, validation_positions, fast);
     }
     Ok(())
 }
@@ -587,6 +593,16 @@ fn compare(
             time_share * 100.
         );
     }
+    // The baseline stores model costs and validation loss. Both timing
+    // workers receive the same positions from the current run.
+    if current.trace_blake3 != old.score.trace_blake3 {
+        let source = if trace_count > 0 {
+            "on the current search trace"
+        } else {
+            "in validation order"
+        };
+        println!("Timing both builds {source}");
+    }
     let delta = timing::paired(weights, timed, p, selected)?;
     current.costs.compare(
         &old.score.costs,
@@ -623,6 +639,15 @@ mod tests {
         }
         assert!(Args::try_parse_from(["benchmark", "endgame", "--save-baseline"]).is_err());
         assert!(Args::try_parse_from(["benchmark", "--save-baseline", "--breakdown"]).is_ok());
+    }
+
+    #[test]
+    fn breakdown_includes_evaluators_seen_only_in_the_replay() {
+        let mut rows = [Summary::default(), Summary::default()];
+        rows[0].indices.push(3);
+        let groups = breakdown_rows(&rows);
+        assert_eq!(groups.len(), 1);
+        assert_eq!(groups[0].1.indices, [3]);
     }
 
     #[test]
@@ -678,8 +703,7 @@ mod tests {
         assert!(new.change(&old).is_err());
         new.test_positions = 0;
         new.trace_blake3 = Some("trace".into());
-        assert!(new.change(&old).is_err());
-        new.trace_blake3 = None;
+        assert_eq!(new.change(&old).unwrap(), -0.125);
         new.train_positions += 1;
         assert!(new.change(&old).is_err());
         new.train_positions = old.train_positions;

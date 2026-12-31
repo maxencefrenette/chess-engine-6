@@ -419,6 +419,7 @@ dependencies = [
  "clap",
  "rustix",
  "serde",
+ "shakmaty",
  "tempfile",
  "toml",
 ]
@@ -466,7 +467,6 @@ name = "chess-eval"
 version = "0.1.0"
 dependencies = [
  "anyhow",
- "arrayvec",
  "bytemuck",
  "cudarc",
  "memmap2",

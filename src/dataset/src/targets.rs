@@ -95,14 +95,8 @@ impl Targets {
     }
 
     pub(super) fn material_predicate(&self) -> Expr {
-        let Some(first) = self.0.first() else {
-            return lit(true);
-        };
-        let keys = first.material_keys();
-        if self.0.iter().any(|id| id.material_keys() != keys) {
-            return lit(true);
-        }
-        keys.iter()
+        super::selected_material(&self.0)
+            .iter()
             .map(|&key| col("material").eq(lit(i64::from(key))))
             .reduce(Expr::or)
             .unwrap_or_else(|| lit(true))
@@ -113,8 +107,9 @@ impl Targets {
 mod tests {
     use super::*;
     use chess_eval::{
-        EvaluatorId::{General, Queenless},
+        EvaluatorId::{General, Narrow, Queenless},
         GeneralId::*,
+        NarrowId,
         QueenlessId::*,
     };
     use polars::prelude::*;
@@ -136,16 +131,16 @@ mod tests {
     fn phases_select_only_their_own_weight_files() {
         let available: Vec<_> = EvaluatorId::trainable().collect();
         let endgames = Targets::resolve("endgame", &available).unwrap();
-        assert!(endgames.contains(&Queenless(KRPvKR)));
+        assert!(endgames.contains(&Narrow(NarrowId::KRPvKR)));
         assert!(endgames.contains(&Queenless(End9To10CloseQueenless)));
         assert!(!endgames.contains(&General(Mid17To18CloseTwoQueens)));
         assert_eq!(
             Targets::resolve("endgame/rooks/KRPvKR", &available).unwrap(),
-            [Queenless(KRPvKR)]
+            [Narrow(NarrowId::KRPvKR)]
         );
         assert_eq!(
             Targets::resolve("KRPvKR", &available).unwrap(),
-            [Queenless(KRPvKR)]
+            [Narrow(NarrowId::KRPvKR)]
         );
         let rooks = Targets::resolve("endgame/rooks", &available).unwrap();
         assert!(rooks.contains(&Queenless(Rooks8PlusP)));
@@ -198,6 +193,19 @@ mod tests {
                 expected
             );
         }
+    }
+
+    #[test]
+    fn material_filter_uses_the_union_until_a_route_is_unrestricted() {
+        use crate::selected_material;
+        let mut ids = vec![
+            Queenless(KRPPvKRP),
+            General(KQPvKQ),
+            Narrow(NarrowId::KRPvKR),
+        ];
+        assert_eq!(selected_material(&ids), [0x0100_0100, 0x1000_1000]);
+        ids.push(General(OpeningEqualPawns));
+        assert!(selected_material(&ids).is_empty());
     }
 
     #[test]

@@ -376,8 +376,9 @@ fn routes_material_endings_by_pawns_queens_and_minors() {
             "4k1n1/8/8/8/8/8/8/3QK3",
             "endgame/equal-gap4plus-minor-0-1pq",
         ),
+        ("4k1n1/p7/8/8/8/8/P7/3QK3", "endgame/queen-conversion"),
         (
-            "4k1n1/p7/8/8/8/8/P7/3QK3",
+            "4k3/p7/8/8/8/2n5/P7/3QK3",
             "endgame/equal-gap4plus-minor-2pluspq",
         ),
     ] {
@@ -468,7 +469,10 @@ fn cached_training_improves_the_actual_score() {
 #[test]
 fn requires_one_rook_each_and_at_least_one_pawn() {
     for (fen, expected) in [
-        ("4k2r/8/8/8/8/8/P7/R3K3", EvaluatorId::Queenless(KRPvKR)),
+        (
+            "4k2r/8/8/8/8/8/P7/R3K3",
+            EvaluatorId::Narrow(NarrowId::KRPvKR),
+        ),
         (
             "4k2r/pppppppp/8/8/8/8/PPPPPPPP/R3K3",
             EvaluatorId::Queenless(Rooks8PlusP),
@@ -494,10 +498,19 @@ fn color_reversal_preserves_rooks_scores() {
 #[test]
 fn routes_only_multi_pawn_endings() {
     for (fen, expected) in [
-        ("7k/8/8/8/8/8/PP6/K7", EvaluatorId::Pawns(PawnId::Two)),
+        ("7k/4p3/8/8/8/8/P7/K7", EvaluatorId::Narrow(NarrowId::KPvKP)),
+        (
+            "7k/4p3/8/8/8/8/PP6/K7",
+            EvaluatorId::Narrow(NarrowId::KPPvKP),
+        ),
+        (
+            "7k/4pp2/8/8/8/8/P7/K7",
+            EvaluatorId::Narrow(NarrowId::KPPvKP),
+        ),
+        ("7k/8/8/8/8/8/PP6/K7", EvaluatorId::Narrow(NarrowId::KPPvK)),
         (
             "7k/pppppppp/8/8/8/8/PPPPPPPP/K7",
-            EvaluatorId::Pawns(PawnId::NinePlus),
+            EvaluatorId::Narrow(NarrowId::Pawns),
         ),
         ("7k/8/8/8/8/8/P7/K7", EvaluatorId::KPvK),
         ("7k/8/8/8/8/8/PP6/KN6", Route(UnequalWideRookless2P)),

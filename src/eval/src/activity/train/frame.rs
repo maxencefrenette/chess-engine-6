@@ -3,8 +3,8 @@
 use super::*;
 use polars_core::prelude::*;
 
-pub(super) fn prepare(
-    model: &Activity,
+pub(super) fn prepare<const W: usize>(
+    model: &Model<W>,
     samples: &polars_core::prelude::DataFrame,
     limit: i32,
 ) -> Result<(DataFrame, f64)> {

@@ -47,7 +47,7 @@ pub fn play(
         .args(["-rounds", &pairs.to_string(), "-games", "2"])
         .args(["-concurrency", &cpus.len().to_string()])
         .args(["-use-affinity", &cpus.join(",")])
-        .args(["-pgnout", "file=games.pgn"])
+        .args(["-pgnout", "file=games.pgn", "nodes=true"])
         .args(["-ratinginterval", "20", "-report", "penta=true"])
         .stdout(writer.try_clone()?)
         .stderr(writer)

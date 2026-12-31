@@ -2,13 +2,14 @@
 //! candidate after evaluating the same integer path used in search.
 mod frame;
 mod pretrain;
+mod shrink;
 
 use super::*;
 use crate::{TrainingLoss, total_error};
 use anyhow::Result;
 use bytemuck::{Pod, Zeroable};
 
-impl Activity {
+impl<const W: usize> Model<W> {
     pub(super) fn fit(
         &mut self,
         samples: &polars_core::prelude::DataFrame,
@@ -22,14 +23,14 @@ impl Activity {
                 after: before,
             });
         }
-        let cold = self.output.iter().all(|&x| x == 0.0);
         let mut rng = Random(config.seed);
         let mut network = Network::from_model(self);
+        let cold = network.dense.output.iter().all(|&x| x == 0.0);
         if cold {
-            network.initialize(&mut rng);
+            network.initialize::<W>(&mut rng);
         }
         frame::optimize(&mut network, &data, limit, cold, &mut rng, config)?;
-        let candidate = network.quantize(self.profile)?;
+        let candidate = network.quantize(self.profile, matches!(self.head, Readout::Compact(_)))?;
         let after = total_error(&candidate, samples, limit)?;
         if after < before {
             *self = candidate;
@@ -67,61 +68,108 @@ impl Network {
         }
     }
 
-    fn from_model(model: &Activity) -> Self {
+    // CPU and CUDA share one training layout. Narrow models use the first
+    // W/2 channels of each half, preserving the opposite-side pairing.
+    // Padded channels have zero activations and therefore zero gradients.
+    fn channel<const W: usize>(i: usize) -> usize {
+        i / (W / 2) * (WIDTH / 2) + i % (W / 2)
+    }
+
+    fn from_model<const W: usize>(model: &Model<W>) -> Self {
         let input = |x: i16| f32::from(x) / INPUT_SCALE as f32;
         let weight = |x: i16| f32::from(x) / WEIGHT_SCALE as f32;
         let mut net = Self::zero(model.profile.rows());
         for (row, fixed) in net.table.iter_mut().zip(model.table.iter()) {
-            *row = fixed.0.map(|x| input(i16::from(x)));
+            for (i, x) in fixed.0.into_iter().enumerate() {
+                row[Self::channel::<W>(i)] = input(i16::from(x));
+            }
         }
-        net.dense.bias = model.bias.0.map(input);
-        net.dense.cross = model.cross.0.map(weight);
-        for (i, row) in net.dense.hidden.as_flattened_mut().iter_mut().enumerate() {
-            *row = model.hidden[i / 2].map(|pair| weight(pair[i % 2]));
+        for i in 0..W {
+            let lane = Self::channel::<W>(i);
+            net.dense.bias[lane] = input(model.bias.0[i]);
+            net.dense.cross[lane] = weight(model.cross.0[i]);
         }
-        net.dense.hidden_bias = model.hidden_bias;
-        net.dense.output = model.output;
+        match &model.head {
+            Readout::Full(head) => net.load_head(head),
+            Readout::Compact(head) => net.load_head(head),
+        }
         net.dense.offset = model.offset;
         net.dense.base = model.base;
         net
     }
 
-    fn quantize(&self, profile: Profile) -> Result<Activity> {
-        let input = |x: f32| (x * INPUT_SCALE as f32).round() as i16;
+    fn load_head<const W: usize, const H: usize>(&mut self, head: &Head<W, H>) {
+        for (side, hidden) in self.dense.hidden.iter_mut().enumerate() {
+            for i in 0..W {
+                let row = head.weights[(side * W + i) / 2]
+                    .map(|p| f32::from(p[i % 2]) / WEIGHT_SCALE as f32);
+                hidden[Self::channel::<W>(i)][..H].copy_from_slice(&row);
+            }
+        }
+        self.dense.hidden_bias[..H].copy_from_slice(&head.bias);
+        self.dense.output[..H].copy_from_slice(&head.output);
+    }
+
+    fn quantized_head<const W: usize, const H: usize>(&self) -> Box<Head<W, H>> {
         let weight = |x: f32| (x * WEIGHT_SCALE as f32).round() as i16;
         let hidden = self.dense.hidden.as_flattened();
-        Ok(Activity {
-            profile,
-            table: Rows::from_rows(
-                self.table
-                    .iter()
-                    .map(|row| FeatureRow(row.map(|x| (x * INPUT_SCALE as f32).round() as i8))),
-            )?,
-            material: Box::default(),
-            bias: Row(self.dense.bias.map(input)),
-            cross: Row(self.dense.cross.map(weight)),
-            hidden: std::array::from_fn(|i| {
-                std::array::from_fn(|j| [weight(hidden[2 * i][j]), weight(hidden[2 * i + 1][j])])
+        Box::new(Head {
+            weights: std::array::from_fn(|i| {
+                std::array::from_fn(|j| {
+                    std::array::from_fn(|k| weight(hidden[Self::channel::<W>(2 * i + k)][j]))
+                })
             }),
-            hidden_bias: self.dense.hidden_bias,
-            output: self.dense.output,
+            bias: std::array::from_fn(|j| self.dense.hidden_bias[j]),
+            output: std::array::from_fn(|j| self.dense.output[j]),
+        })
+    }
+
+    fn quantize<const W: usize>(&self, profile: Profile, compact: bool) -> Result<Model<W>> {
+        let input = |x: f32| (x * INPUT_SCALE as f32).round() as i16;
+        let weight = |x: f32| (x * WEIGHT_SCALE as f32).round() as i16;
+        let lane = Self::channel::<W>;
+        Ok(Model {
+            profile,
+            table: Rows::from_rows(self.table.iter().map(|row| {
+                FeatureRow(std::array::from_fn(|i| {
+                    (row[lane(i)] * INPUT_SCALE as f32).round() as i8
+                }))
+            }))?,
+            material: Box::default(),
+            bias: Row(std::array::from_fn(|i| input(self.dense.bias[lane(i)]))),
+            cross: Row(std::array::from_fn(|i| weight(self.dense.cross[lane(i)]))),
+            head: if compact {
+                Readout::Compact(self.quantized_head())
+            } else {
+                Readout::Full(self.quantized_head())
+            },
             offset: self.dense.offset,
             base: self.dense.base,
         })
     }
 
-    fn initialize(&mut self, rng: &mut Random) {
-        self.table
-            .as_flattened_mut()
-            .fill_with(|| rng.uniform(0.06));
+    fn initialize<const W: usize>(&mut self, rng: &mut Random) {
+        let lane = Self::channel::<W>;
+        for row in &mut self.table {
+            for i in 0..W {
+                row[lane(i)] = rng.uniform(0.06);
+            }
+        }
+        self.initialize_dense::<W>(rng);
+    }
+
+    fn initialize_dense<const W: usize>(&mut self, rng: &mut Random) {
+        let lane = Self::channel::<W>;
         self.dense.base = INITIAL_BASE;
-        self.dense.bias.fill(0.3);
-        self.dense.cross.fill_with(|| rng.uniform(0.7));
-        self.dense
-            .hidden
-            .as_flattened_mut()
-            .as_flattened_mut()
-            .fill_with(|| rng.uniform(1. / (2. * WIDTH as f32).sqrt()));
+        for i in 0..W {
+            self.dense.bias[lane(i)] = 0.3;
+            self.dense.cross[lane(i)] = rng.uniform(0.7);
+        }
+        for side in &mut self.dense.hidden {
+            for i in 0..W {
+                side[lane(i)].fill_with(|| rng.uniform(1. / (2. * W as f32).sqrt()));
+            }
+        }
         self.dense
             .output
             .fill_with(|| rng.uniform(1. / (HIDDEN as f32).sqrt()));
@@ -322,7 +370,7 @@ mod tests {
         net.table[0][..4].copy_from_slice(&[-2., -0.25, 0.5, 2.]);
         net.dense.bias[0] = 2.;
 
-        let model = net.quantize(profile).unwrap();
+        let model = net.quantize::<WIDTH>(profile, false).unwrap();
         let row = [
             i8::MIN,
             -(INPUT_SCALE / 4) as i8,
@@ -413,10 +461,18 @@ mod tests {
 
     #[test]
     fn unmodified_weights_survive_training_conversion() {
-        let mut net = Network::zero(Profile::Queenless.rows());
-        net.initialize(&mut Random(10));
-        let model = net.quantize(Profile::Queenless).unwrap();
-        let copied = Network::from_model(&model).quantize(model.profile).unwrap();
-        assert_eq!(model.encode(), copied.encode());
+        fn check<const W: usize>(profile: Profile, compact: bool) {
+            let mut net = Network::zero(profile.rows());
+            net.initialize::<W>(&mut Random(10));
+            let model = net.quantize::<W>(profile, compact).unwrap();
+            let loaded = Model::<W>::decode(profile, &model.encode()).unwrap();
+            let copied = Network::from_model(&loaded)
+                .quantize::<W>(profile, compact)
+                .unwrap();
+            assert_eq!(model.encode(), copied.encode());
+        }
+        check::<WIDTH>(Profile::Queenless, false);
+        check::<WIDTH>(Profile::Opening, true);
+        check::<NARROW_WIDTH>(Profile::Pawns, false);
     }
 }

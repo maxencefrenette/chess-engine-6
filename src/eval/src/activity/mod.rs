@@ -13,39 +13,43 @@ use features::Features;
 pub(super) use features::Profile;
 
 const WIDTH: usize = 64;
+const NARROW_WIDTH: usize = 32;
+pub(super) type Activity = Model<WIDTH>;
+pub(super) type Narrow = Model<NARROW_WIDTH>;
 const HIDDEN: usize = 16;
+const COMPACT: usize = 8;
 const INPUT_SCALE: i32 = 128;
 const WEIGHT_SCALE: i32 = 4096;
 const UNITS: f32 = 300.0;
 const INITIAL_BASE: [f32; 2] = [1.0, 0.75];
 
-// One cache line per feature. Sums, biases and dense weights remain i16.
+// At most one cache line per feature. Sums, biases and dense weights remain i16.
 #[derive(Clone, Copy, bytemuck::Zeroable, bytemuck::Pod)]
-#[repr(C, align(64))]
-struct FeatureRow([i8; WIDTH]);
+#[repr(transparent)]
+struct FeatureRow<const W: usize = WIDTH>([i8; W]);
 
-#[derive(Clone, Copy, bytemuck::Zeroable, bytemuck::Pod)]
+#[derive(Clone, Copy)]
 #[repr(C, align(64))]
-struct Row([i16; WIDTH]);
+struct Row<const W: usize = WIDTH>([i16; W]);
 
 // Each evaluator owns a zero-filled anonymous mapping. Only pages touched
 // while loading weights need physical storage. Row IDs remain direct offsets.
 #[derive(Default)]
-struct Rows(Option<memmap2::MmapMut>);
+struct Rows<const W: usize = WIDTH>(Option<memmap2::MmapMut>);
 
-impl Rows {
+impl<const W: usize> Rows<W> {
     fn zeroed(len: usize) -> std::io::Result<Self> {
         if len == 0 {
             return Ok(Self::default());
         }
-        let bytes = memmap2::MmapMut::map_anon(len * size_of::<FeatureRow>())?;
+        let bytes = memmap2::MmapMut::map_anon(len * size_of::<FeatureRow<W>>())?;
         Ok(Self(Some(bytes)))
     }
 
-    fn from_rows(rows: impl ExactSizeIterator<Item = FeatureRow>) -> std::io::Result<Self> {
+    fn from_rows(rows: impl ExactSizeIterator<Item = FeatureRow<W>>) -> std::io::Result<Self> {
         let mut table = Self::zeroed(rows.len())?;
         for (dst, row) in table.iter_mut().zip(rows) {
-            if row.0 != [0; WIDTH] {
+            if row.0 != [0; W] {
                 *dst = row;
             }
         }
@@ -53,78 +57,100 @@ impl Rows {
     }
 }
 
-impl std::ops::Deref for Rows {
-    type Target = [FeatureRow];
+impl<const W: usize> std::ops::Deref for Rows<W> {
+    type Target = [FeatureRow<W>];
 
     #[inline]
-    fn deref(&self) -> &[FeatureRow] {
+    fn deref(&self) -> &[FeatureRow<W>] {
         self.0.as_deref().map_or(&[], bytemuck::cast_slice)
     }
 }
 
-impl std::ops::DerefMut for Rows {
-    fn deref_mut(&mut self) -> &mut [FeatureRow] {
+impl<const W: usize> std::ops::DerefMut for Rows<W> {
+    fn deref_mut(&mut self) -> &mut [FeatureRow<W>] {
         self.0
             .as_deref_mut()
             .map_or(&mut [], bytemuck::cast_slice_mut)
     }
 }
 
-impl Clone for Rows {
+impl<const W: usize> Clone for Rows<W> {
     fn clone(&self) -> Self {
         Self::from_rows(self.iter().copied()).expect("allocating activity rows")
     }
 }
 
+// Consecutive inputs share a multiply-add. The two views have W/2
+// pairs each, with the moving player's pairs first.
+#[derive(Clone)]
+#[repr(align(64))]
+struct Head<const W: usize, const H: usize> {
+    weights: [[[i16; 2]; H]; W],
+    bias: [f32; H],
+    output: [f32; H],
+}
+
+impl<const W: usize, const H: usize> Head<W, H> {
+    fn eval(&self, inputs: &[[i16; W]; 2], offset: f32) -> f32 {
+        let hidden = layer::apply(inputs, &self.weights);
+        layer::readout(&hidden, &self.bias, &self.output, offset)
+    }
+}
+
+#[derive(Clone)]
+enum Readout<const W: usize> {
+    Full(Box<Head<W, HIDDEN>>),
+    Compact(Box<Head<W, COMPACT>>),
+}
+
 #[derive(Clone)]
 #[repr(align(128))]
-pub(super) struct Activity {
+pub(super) struct Model<const W: usize> {
     profile: Profile,
-    table: Rows,
+    table: Rows<W>,
     // Precomputed sums of the fixed material features by pawn count.
-    material: Box<[Row]>,
-    bias: Row,
-    cross: Row,
-    // Consecutive inputs share a multiply-add instruction. The two views
-    // have WIDTH / 2 pairs each, with the moving player's pairs first.
-    hidden: [[[i16; 2]; HIDDEN]; WIDTH],
-    hidden_bias: [f32; HIDDEN],
-    output: [f32; HIDDEN],
+    material: Box<[Row<W>]>,
+    bias: Row<W>,
+    cross: Row<W>,
+    head: Readout<W>,
     offset: f32,
     // Direct contributions of material balance and the best available capture.
     base: [f32; 2],
 }
 
-impl Activity {
+impl<const W: usize> Model<W> {
     pub(crate) fn new(profile: Profile) -> Self {
+        const { assert!(W == WIDTH || W == NARROW_WIDTH) };
         Self {
             profile,
             // An empty table represents all zeros until this route is loaded or trained.
             table: Rows::default(),
             material: Box::default(),
-            bias: Row([0; WIDTH]),
-            cross: Row([0; WIDTH]),
-            hidden: [[[0; 2]; HIDDEN]; WIDTH],
-            hidden_bias: [0.0; HIDDEN],
-            output: [0.0; HIDDEN],
+            bias: Row([0; W]),
+            cross: Row([0; W]),
+            head: Readout::Full(Box::new(Head {
+                weights: [[[0; 2]; HIDDEN]; W],
+                bias: [0.; HIDDEN],
+                output: [0.; HIDDEN],
+            })),
             offset: 0.0,
             base: INITIAL_BASE,
         }
     }
 
-    fn residual(&self, features: &Features) -> f32 {
+    fn projected(&self, features: &Features) -> [[i16; W]; 2] {
         // Validate the mapped slice once, outside the accumulation loop.
-        let table: &[FeatureRow] = &self.table;
+        let table: &[FeatureRow<W>] = &self.table;
         #[cfg(any(test, feature = "runtime-weights"))]
         if table.is_empty() {
-            return 0.;
+            return [[0; W]; 2];
         }
         let accumulate = |side: &features::Indices<'_>| {
             let mut sum = self
                 .material
                 .get(side.material)
                 .copied()
-                .unwrap_or(Row([0; WIDTH]));
+                .unwrap_or(Row([0; W]));
             for &id in side.as_slice() {
                 let weights = &table[usize::from(id)].0;
                 for (x, &w) in sum.0.iter_mut().zip(weights) {
@@ -135,21 +161,15 @@ impl Activity {
         };
         let [us, them] = &features.sides;
         let sums = [accumulate(us), accumulate(them)];
-        let inputs = layer::inputs(&sums, &self.bias, &self.cross);
-        let hidden = layer::apply(&inputs, &self.hidden);
-        let scale = (INPUT_SCALE * WEIGHT_SCALE) as f32;
-        // Keep eight independent partial sums through the readout.
-        let mut terms = [0.0; HIDDEN];
-        for i in 0..HIDDEN {
-            terms[i] = (hidden[i] as f32 / scale + self.hidden_bias[i]).max(0.0) * self.output[i];
+        layer::inputs(&sums, &self.bias, &self.cross)
+    }
+
+    fn residual(&self, features: &Features) -> f32 {
+        let inputs = self.projected(features);
+        match &self.head {
+            Readout::Full(head) => head.eval(&inputs, self.offset),
+            Readout::Compact(head) => head.eval(&inputs, self.offset),
         }
-        let mut lanes = [0.0; 8];
-        for group in terms.as_chunks::<8>().0 {
-            for i in 0..8 {
-                lanes[i] += group[i];
-            }
-        }
-        lanes.into_iter().fold(self.offset, |a, b| a + b)
     }
 
     fn score(&self, features: &Features, out: f32) -> i32 {
@@ -159,7 +179,7 @@ impl Activity {
     }
 }
 
-impl Evaluator for Activity {
+impl<const W: usize> Evaluator for Model<W> {
     fn eval(&self, board: &EvalBoard, white: bool) -> i32 {
         let mut features = Features::new(&self.table);
         features.fill(board, white, self.profile);
@@ -176,6 +196,18 @@ impl Evaluator for Activity {
         self.fit(samples, limit, &config.activity)
     }
 
+    #[cfg(feature = "training")]
+    fn distill(
+        &mut self,
+        samples: &polars_core::prelude::DataFrame,
+        limit: i32,
+    ) -> anyhow::Result<crate::TrainingLoss> {
+        let before = crate::total_error(self, samples, limit)?;
+        self.shrink(samples)?;
+        let after = crate::total_error(self, samples, limit)?;
+        Ok(crate::TrainingLoss { before, after })
+    }
+
     fn load_bytes(&mut self, bytes: &[u8]) -> anyhow::Result<crate::TrainingMetadata> {
         let (metadata, payload) = crate::packed::unpack(bytes)?;
         *self = Self::decode(self.profile, &payload)?;
@@ -183,8 +215,12 @@ impl Evaluator for Activity {
     }
 
     #[cfg(feature = "training")]
-    fn prepare(&self, path: &std::path::Path) -> anyhow::Result<crate::Checkpoint> {
-        crate::Checkpoint::prepare(&self.encode(), path)
+    fn prepare(
+        &self,
+        path: &std::path::Path,
+        route: Option<crate::EvaluatorId>,
+    ) -> anyhow::Result<crate::Checkpoint> {
+        crate::Checkpoint::prepare(&self.encode_for(route), path)
     }
 }
 
@@ -198,10 +234,13 @@ mod tests {
         let mut model = Activity::new(Profile::Attack);
         model.table = Rows::zeroed(model.profile.rows()).unwrap();
         model.table[layout::BISHOPS.row(2)].0[0] = (INPUT_SCALE / 2) as i8;
-        model.hidden[0][0][0] = 2 * WEIGHT_SCALE as i16;
-        model.hidden[WIDTH / 2][0][0] = -2 * WEIGHT_SCALE as i16;
-        model.hidden_bias[0] = 1.0;
-        model.output[0] = 1.0;
+        let Readout::Full(head) = &mut model.head else {
+            unreachable!()
+        };
+        head.weights[0][0][0] = 2 * WEIGHT_SCALE as i16;
+        head.weights[WIDTH / 2][0][0] = -2 * WEIGHT_SCALE as i16;
+        head.bias[0] = 1.0;
+        head.output[0] = 1.0;
         model.offset = -1.0;
         model
     }

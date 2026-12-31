@@ -20,6 +20,7 @@ impl<const N: usize, const TREES: usize> Ensemble<N, TREES> {
             }
             tree.values = std::array::from_fn(|_| i16::from_le_bytes(words.next().unwrap()));
         }
+        model.pack_splits();
         Ok(model)
     }
 
