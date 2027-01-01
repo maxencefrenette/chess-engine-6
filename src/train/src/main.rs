@@ -1,8 +1,8 @@
 use anyhow::{Context, Result, ensure};
 use chess_dataset::{Config, Targets, Task, parquet::Partition};
 use chess_eval::{
-    Artifact, EvalState, Evaluator, EvaluatorId, Pretraining, TrainingConfig, TrainingLoss,
-    TrainingStep, total_error,
+    Artifact, EvalState, Evaluator, EvaluatorId, TrainingConfig, TrainingLoss, TrainingStep,
+    total_error,
 };
 use clap::Parser;
 use rayon::prelude::*;
@@ -45,20 +45,10 @@ fn fit(
     model: &mut dyn Evaluator,
     limit: i32,
     config: &TrainingConfig,
-    distill: bool,
 ) -> Result<(TrainingLoss, TrainingLoss)> {
     let before = total_error(model, &data.validation, limit)?;
-    let loss = if data.training.height() == 0 {
-        TrainingLoss {
-            before: 0.,
-            after: 0.,
-        }
-    } else if distill {
-        model.distill(&data.training, limit)?
-    } else {
-        model.train(&data.training, limit, config)?
-    };
-    let after = if distill || loss.after != loss.before {
+    let loss = model.train_cpu(&data.training, limit, config)?;
+    let after = if loss.after != loss.before {
         total_error(model, &data.validation, limit)?
     } else {
         before
@@ -69,37 +59,19 @@ fn fit(
 #[derive(Parser)]
 #[command(about = "Fit evaluator weights without overwriting existing files")]
 struct Args {
-    /// Train activity models on the GPU using the full Parquet training split unless capped.
-    #[arg(long, requires = "source", conflicts_with = "test_positions")]
-    pretrain: bool,
     /// Initialize from scratch even if weights/ contains a trained model.
-    #[arg(long, group = "source", conflicts_with_all = ["init_from", "distill"])]
+    #[arg(long, group = "source", conflicts_with = "init_from")]
     cold: bool,
-    /// Compress the selected activity readouts from 16 to 8 units.
-    #[arg(long, requires_all = ["from", "evaluators"], conflicts_with = "pretrain")]
-    distill: bool,
-    /// Re-encode existing checkpoints without changing their training history.
-    #[arg(
-        long,
-        requires = "from",
-        conflicts_with_all = ["distill", "pretrain", "init_from", "train_positions", "test_positions"]
-    )]
+    /// Re-encode existing checkpoints without fitting.
+    #[arg(long, requires="from", conflicts_with_all=["init_from","train_positions","test_positions","start"])]
     repack: bool,
-    /// Skip N training positions before evaluator selection.
-    #[arg(long, requires = "pretrain")]
+    /// Skip N positions in the neural training stream before sampling.
+    #[arg(long)]
     start: Option<usize>,
-    /// Use every Nth position within each piece count, before evaluator selection.
-    #[arg(long, requires = "pretrain")]
-    stride: Option<std::num::NonZeroUsize>,
-    /// Output directory for new files. Pretraining defaults to build/pretrained.
-    #[arg(
-        long,
-        default_value = "weights",
-        default_value_if("pretrain", "true", "build/pretrained"),
-        value_name = "DIR"
-    )]
+    /// Output directory for new files.
+    #[arg(long, default_value = "weights", value_name = "DIR")]
     weights: std::path::PathBuf,
-    /// Require weights from this directory. Only fine-tuning auto-loads weights/.
+    /// Require existing weights in this directory for every selected evaluator.
     #[arg(long, group = "source", value_name = "DIR")]
     from: Option<std::path::PathBuf>,
     /// Initialize selected targets from one compatible evaluator in the source directory.
@@ -108,7 +80,7 @@ struct Args {
     /// Training positions to sample before evaluator selection.
     #[arg(long)]
     train_positions: Option<usize>,
-    /// Test positions to sample before evaluator selection.
+    /// CPU validation positions to sample before evaluator selection.
     #[arg(long)]
     test_positions: Option<usize>,
     /// Print available evaluator names and exit.
@@ -121,11 +93,7 @@ struct Args {
 fn initialize(targets: &Targets, args: &Args) -> Result<(EvalState, Vec<Option<Artifact>>)> {
     // Check the entire selection before scanning Parquet. The final save also
     // refuses existing files in case two runs race for the same destination.
-    let mut state = if args.pretrain {
-        EvalState::for_pretraining()
-    } else {
-        EvalState::empty()
-    };
+    let mut state = EvalState::for_training();
     let seed = args.init_from.as_deref().map(Targets::source).transpose()?;
     let dir = args.from.as_deref().unwrap_or(Path::new("weights"));
     let mut inputs = Vec::new();
@@ -166,114 +134,6 @@ fn initialize(targets: &Targets, args: &Args) -> Result<(EvalState, Vec<Option<A
     Ok((state, history))
 }
 
-fn score_fixed(
-    state: &EvalState,
-    partitions: &[Partition],
-    limit: i32,
-) -> Result<(Totals, Totals)> {
-    let mut training = Totals::default();
-    let mut validation = Totals::default();
-    for &id in EvaluatorId::FIXED {
-        let group = &partitions[id.index()];
-        for (frame, metric) in [
-            (&group.training, &mut training),
-            (&group.validation, &mut validation),
-        ] {
-            let value = total_error(state.evaluator(id), frame, limit)?;
-            metric.add(
-                frame.height(),
-                TrainingLoss {
-                    before: value,
-                    after: value,
-                },
-            );
-        }
-    }
-    Ok((training, validation))
-}
-
-fn save_seeds(
-    state: &mut EvalState,
-    history: &[Option<Artifact>],
-    results: &mut [Pretraining],
-    output: &Path,
-    started: Instant,
-) -> Result<()> {
-    let checkpoints = state
-        .instances()
-        .filter_map(|(id, model)| {
-            let prior = history[id.index()].clone();
-            (prior.is_some() || results[id.index()].step.is_some()).then_some((id, model, prior))
-        })
-        .collect::<Vec<_>>()
-        .into_par_iter()
-        .map(|(id, model, prior)| {
-            // Pooled seeds need the union of their siblings' features. Specialize
-            // only when saving the individual fine-tuned checkpoints.
-            let checkpoint = model.prepare(&id.weight_path(output), None)?;
-            Ok((checkpoint, prior, id))
-        })
-        .collect::<Result<Vec<_>>>()?;
-    let elapsed = started.elapsed();
-    let positions = results.iter().map(|r| r.positions).sum::<u64>();
-    ensure!(
-        positions > 0,
-        "no training positions for selected evaluators"
-    );
-    let mut budget = Budget {
-        wall_ns: elapsed.as_nanos() as u64,
-        work_ns: positions.into(),
-    };
-    let mut total = Duration::ZERO;
-    for (checkpoint, prior, id) in checkpoints {
-        let result = &mut results[id.index()];
-        let n = result.positions;
-        let fitted = result
-            .step
-            .as_ref()
-            .and_then(|step| step.data.group_positions)
-            .unwrap_or(n);
-        let artifact = match result.step.take() {
-            Some(step) => Artifact::fit(prior, id, step, n, budget.allocate(n.into())),
-            None => prior.context("missing pass-through weights")?.repack(id),
-        };
-        let metadata = checkpoint.publish(artifact)?;
-        total += Duration::from_nanos(metadata.elapsed_ns);
-        println!(
-            "{}: {fitted} fitted positions, {} tracked total",
-            id.name(),
-            metadata.positions
-        );
-    }
-    report_time(elapsed, positions, total);
-    Ok(())
-}
-
-fn report_fit(
-    id: EvaluatorId,
-    n: usize,
-    loss: TrainingLoss,
-    meta: chess_eval::TrainingMetadata,
-    distilled: bool,
-) {
-    println!(
-        "{} ({n} positions, {} tracked total): {:.7} -> {:.7} nats  {}",
-        id.name(),
-        meta.positions,
-        loss.before / n as f64,
-        loss.after / n as f64,
-        if distilled {
-            "distilled"
-        } else if !meta.warm {
-            "initialized"
-        } else if loss.after < loss.before {
-            "saved"
-        } else {
-            "saved unchanged"
-        }
-    );
-}
-
 fn report_time(elapsed: Duration, positions: u64, total: Duration) {
     println!(
         "Training run: {:.3} s, {positions} fitted positions",
@@ -300,144 +160,200 @@ fn repack(state: &mut EvalState, history: &[Option<Artifact>], output: &Path) ->
         })
 }
 
-fn pretrain(
+struct Pending {
+    id: EvaluatorId,
+    positions: u64,
+    step: TrainingStep,
+    checkpoint: chess_eval::Checkpoint,
+    work: u128,
+}
+
+fn gpu(
     state: &mut EvalState,
-    selected: Option<impl Fn(EvaluatorId) -> bool>,
+    ids: &[EvaluatorId],
+    stride: usize,
+    cold: bool,
     config: &Config,
     settings: &TrainingConfig,
     args: &Args,
-) -> Result<Vec<Pretraining>> {
+) -> Result<Vec<Pending>> {
     let start = args.start.unwrap_or_default();
     let stream = config
         .dataset
         .training_stream(start, args.train_positions)?;
-    let path = &config.dataset.parquet;
     let count = stream.count;
-    let stride = args.stride.map_or(1, std::num::NonZeroUsize::get);
     let window = chess_dataset::parquet::TrainingStream::WINDOW;
     eprintln!(
-        "Parquet training positions {start}..{} with stride {stride} before evaluator selection",
+        "{} networks, Parquet rows {start}..{}, stride {stride}",
+        ids.len(),
         start + count
     );
-    let mut results = state.pretrain(
-        selected,
+    let mut fits = state.train_gpu(
+        ids,
         |batch| stream.windows(batch, stride),
         config.wdl.limit_cp,
         settings,
-        args.cold,
-        &path.to_string_lossy(),
+        cold,
+        &config.dataset.parquet.to_string_lossy(),
     )?;
-    for step in results.iter_mut().filter_map(|r| r.step.as_mut()) {
-        step.data.selection.extend(toml::toml! {
-            start = (start)
-            stride = (stride)
-            train_positions = (count)
-            window_positions = (window)
-            split = "train"
-        });
+    let jobs = state
+        .instances()
+        .filter_map(|(id, model)| {
+            let fit = &mut fits[id.index()];
+            Some((id, model, fit.positions, fit.step.take()?))
+        })
+        .collect::<Vec<_>>();
+    jobs.into_par_iter()
+        .map(|(id, model, positions, mut step)| {
+            step.data.selection = toml::toml! {
+                split = "train"
+                start = (start)
+                stride = (stride)
+                train_positions = (count)
+                window_positions = (window)
+            };
+            let checkpoint = model.prepare(&id.weight_path(&args.weights), Some(id))?;
+            Ok(Pending {
+                id,
+                positions,
+                step,
+                checkpoint,
+                work: positions.into(),
+            })
+        })
+        .collect()
+}
+
+fn cpu(
+    state: &mut EvalState,
+    ids: Vec<EvaluatorId>,
+    config: &Config,
+    settings: &TrainingConfig,
+    output: &Path,
+) -> Result<Vec<Pending>> {
+    let limit = config.wdl.limit_cp;
+    let partitions = config.partitions(&Targets::exact(ids))?;
+    let jobs = state
+        .instances()
+        .filter_map(|(id, model)| {
+            let data = &partitions[id.index()];
+            (data.training.height() > 0).then_some((id, model, data))
+        })
+        .collect::<Vec<_>>();
+    let mut training = Totals::default();
+    let mut validation = Totals::default();
+    let results = jobs
+        .into_par_iter()
+        .map(|(id, model, data)| {
+            let timer = Instant::now();
+            let mut step = TrainingStep::cpu(
+                model,
+                &data.training,
+                &config.dataset.parquet.to_string_lossy(),
+                settings,
+                limit,
+            )?;
+            step.data.selection = toml::toml! {
+                split = "train"
+                train_positions = (config.dataset.train_positions)
+            };
+            let (loss, valid) = fit(data, model, limit, settings)?;
+            let checkpoint = model.prepare(&id.weight_path(output), Some(id))?;
+            let pending = Pending {
+                id,
+                positions: data.training.height() as u64,
+                step,
+                checkpoint,
+                work: timer.elapsed().as_nanos(),
+            };
+            Ok((pending, loss, valid, data.validation.height()))
+        })
+        .collect::<Result<Vec<_>>>()?;
+    let mut pending = Vec::new();
+    for (job, loss, valid, count) in results {
+        training.add(job.positions as usize, loss);
+        validation.add(count, valid);
+        pending.push(job);
     }
-    Ok(results)
+    training.report("CPU training");
+    validation.report("CPU validation");
+    Ok(pending)
 }
 
 fn main() -> Result<()> {
     let mut args = Args::parse();
-    let output = &args.weights;
     let started = Instant::now();
-    let evaluators = std::mem::take(&mut args.evaluators);
-    let train_all = evaluators.is_empty();
-    let task = if args.pretrain {
-        Task::Pretrain
-    } else {
-        Task::Train
-    };
-    let Some(targets) = Targets::select(task, evaluators, args.list)? else {
+    let Some(targets) =
+        Targets::select(Task::Train, std::mem::take(&mut args.evaluators), args.list)?
+    else {
         return Ok(());
     };
     let (mut state, mut history) = initialize(&targets, &args)?;
     if args.repack {
-        return repack(&mut state, &history, output);
+        return repack(&mut state, &history, &args.weights);
     }
-    let config = Config::sample(args.train_positions, args.test_positions)?;
-    let limit = config.wdl.limit_cp;
     let settings = TrainingConfig::load(Path::new("config/train.toml"))?;
-    if args.pretrain {
-        let selected = (!train_all).then_some(|id| targets.matches(id));
-        let mut results = pretrain(&mut state, selected, &config, &settings, &args)?;
-        return save_seeds(&mut state, &history, &mut results, output, started);
+    let config = Config::sample(
+        args.train_positions.or(Some(settings.cpu.train_positions)),
+        args.test_positions,
+    )?;
+    let mut batches = std::collections::BTreeMap::<_, Vec<_>>::new();
+    let mut cpu_ids = Vec::new();
+    for id in EvaluatorId::trainable().filter(|&id| targets.matches(id)) {
+        if let Some(stride) = settings.stride(id) {
+            let cold = history[id.index()].is_none();
+            batches.entry((stride, cold)).or_default().push(id);
+        } else {
+            cpu_ids.push(id);
+        }
     }
-    let partitions = config.partitions(&targets)?;
-    let (mut training, mut validation) = score_fixed(&state, &partitions, limit)?;
-    let results = state
-        .instances()
-        .filter_map(|(id, model)| {
-            let data = &partitions[id.index()];
-            (data.training.height() + data.validation.height() > 0).then_some((model, data))
-        })
-        .collect::<Vec<_>>()
-        .into_par_iter()
-        .map(|(model, data)| {
-            let timer = Instant::now();
-            let step = if data.training.height() > 0 {
-                let mut step = TrainingStep::cpu(
-                    model,
-                    &data.training,
-                    &config.dataset.parquet.to_string_lossy(),
-                    &settings,
-                    limit,
-                    args.distill,
-                )?;
-                step.data.selection = toml::toml! {
-                    train_positions = (config.dataset.train_positions)
-                    split = "train"
-                };
-                Some(step)
-            } else {
-                None
-            };
-            let (loss, valid) = fit(data, model, limit, &settings, args.distill)?;
-            let checkpoint = step
-                .map(|step| {
-                    let path = data.evaluator.weight_path(output);
-                    model
-                        .prepare(&path, Some(data.evaluator))
-                        .with_context(|| format!("preparing {}", path.display()))
-                        .map(|c| (c, step))
-                })
-                .transpose()?;
-            Ok((data, loss, valid, checkpoint, timer.elapsed().as_nanos()))
-        })
-        .collect::<Result<Vec<_>>>()?;
-    let elapsed = started.elapsed();
-    let mut budget = Budget {
-        wall_ns: elapsed.as_nanos() as u64,
-        work_ns: results
-            .iter()
-            .filter_map(|(_, _, _, checkpoint, ns)| checkpoint.as_ref().map(|_| *ns))
-            .sum(),
+    ensure!(
+        args.start.is_none() || cpu_ids.is_empty(),
+        "--start requires neural evaluators only"
+    );
+    let mut last = started;
+    let mut pending = Vec::new();
+    let mut record = |jobs: Vec<Pending>| {
+        let now = Instant::now();
+        let mut budget = Budget {
+            wall_ns: (now - last).as_nanos() as u64,
+            work_ns: jobs.iter().map(|j| j.work).sum(),
+        };
+        last = now;
+        for job in jobs {
+            let cost = budget.allocate(job.work);
+            let prior = history[job.id.index()].take();
+            let artifact = Artifact::fit(prior, job.id, job.step, job.positions, cost);
+            pending.push((job.id, job.positions, job.checkpoint, artifact));
+        }
     };
+    for ((stride, cold), ids) in batches {
+        record(gpu(
+            &mut state, &ids, stride, cold, &config, &settings, &args,
+        )?);
+    }
+    if !cpu_ids.is_empty() {
+        record(cpu(&mut state, cpu_ids, &config, &settings, &args.weights)?);
+    }
+    ensure!(
+        !pending.is_empty(),
+        "no training positions for the selected evaluators"
+    );
     let mut positions = 0;
     let mut total = Duration::ZERO;
-    for (group, loss, valid, checkpoint, work) in results {
-        let id = group.evaluator;
-        validation.add(group.validation.height(), valid);
-        let n = group.training.height();
-        let Some((checkpoint, step)) = checkpoint else {
-            continue;
-        };
-        let previous = history[id.index()].take();
-        positions += n as u64;
-        let artifact = Artifact::fit(previous, id, step, n as u64, budget.allocate(work));
+    for (id, n, checkpoint, artifact) in pending {
         let metadata = checkpoint
             .publish(artifact)
             .with_context(|| format!("saving {}", id.name()))?;
+        positions += n;
         total += Duration::from_nanos(metadata.elapsed_ns);
-        training.add(n, loss);
-        report_fit(id, n, loss, metadata, args.distill);
+        println!(
+            "{}: {n} fitted positions, {} tracked total",
+            id.name(),
+            metadata.positions
+        );
     }
-    println!("WDL cross-entropy (±{limit} cp)");
-    training.report("Training");
-    validation.report("Validation");
-    report_time(elapsed, positions, total);
+    report_time(last - started, positions, total);
     Ok(())
 }
 
@@ -485,42 +401,15 @@ fn directory_flags_require_unique_values() {
 }
 
 #[test]
-fn pretraining_does_not_target_engine_weights_by_default() {
-    assert!(Args::try_parse_from(["train", "--pretrain"]).is_err());
-    let args = Args::try_parse_from(["train", "--pretrain", "--cold"]).unwrap();
-    assert_eq!(args.weights, Path::new("build/pretrained"));
-    assert!(Args::try_parse_from(["train", "--pretrain", "--cold", "--from", "seed"]).is_err());
-    let args = Args::try_parse_from(["train", "--pretrain", "--from", "seed"]).unwrap();
-    assert_eq!(args.weights, Path::new("build/pretrained"));
-    let args = Args::try_parse_from(["train"]).unwrap();
-    assert_eq!(args.weights, Path::new("weights"));
-}
-
-#[test]
-fn stride_requires_pretraining_and_a_positive_step() {
-    assert!(Args::try_parse_from(["train", "--stride", "2"]).is_err());
-    let parse = |step| Args::try_parse_from(["train", "--pretrain", "--cold", "--stride", step]);
-    assert!(parse("0").is_err());
-    assert_eq!(parse("16").unwrap().stride.unwrap().get(), 16);
-}
-
-#[test]
-fn distillation_requires_a_source_and_selected_models() {
+fn conflicting_sources_are_rejected() {
     for args in [
-        "--repack",
-        "--repack --from seed --pretrain",
-        "--repack --from seed --distill openings",
-        "--distill openings",
-        "--distill --from seed",
-        "--distill --from seed --pretrain openings",
-        "--distill --from seed --cold openings",
         "--cold --from seed",
         "--cold --init-from source openings",
+        "--repack",
+        "--repack --from seed --train-positions 10",
     ] {
         assert!(
             Args::try_parse_from(std::iter::once("train").chain(args.split_whitespace())).is_err()
         );
     }
-    let args = Args::try_parse_from(["train", "--distill", "--from", "seed", "openings"]).unwrap();
-    assert!(args.distill);
 }

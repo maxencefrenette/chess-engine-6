@@ -1,19 +1,33 @@
 [activity]
 seed = 624
-cold_epochs = 16
-cold_rate = 0.002
-warm_epochs = 1
-warm_rate = 0.00065
-warm_dense_multiplier = 0.04
-warm_table_epsilon = 0.0025
-warm_min_occurrences = 128
-# Fraction of the starting learning rate removed linearly over a warm run.
-warm_decay = 0.95
-# Batch size is the route's training row count divided by this target, then clamped.
-cold_batches = 8
-warm_batches = 24
-min_batch = 128
-max_batch = 8192
+
+[activity.stride]
+openings = 14
+middlegame = 14
+endgame = 24
+
+[activity.cold]
+batch_size = 256
+target_batches = 32
+rate = 0.00054
+dense_multiplier = 4.0
+epsilon = 0.0000125
+beta1 = 0.8
+beta2 = 0.95
+table_decay = 0.10
+
+[activity.warm]
+batch_size = 3072
+target_batches = 1
+rate = 0.000057
+dense_multiplier = 1.0
+epsilon = 0.00032
+beta1 = 0.9
+beta2 = 0.995
+table_decay = 0.0
+
+[cpu]
+train_positions = 27000000
 
 [trees]
 learning_rate = 0.28
@@ -24,27 +38,3 @@ min_bin_samples = 20
 
 [rook_minor]
 min_cell_samples = 10
-
-[pretraining]
-# Each material class trains independently. Only group identical seeds.
-groups = []
-
-[pretraining.cold]
-batch_size = 256
-target_batches = 32
-rate = 0.00054
-dense_multiplier = 4.0
-epsilon = 0.0000125
-beta1 = 0.8
-beta2 = 0.95
-table_decay = 0.10
-
-[pretraining.warm]
-batch_size = 3072
-target_batches = 1
-rate = 0.000057
-dense_multiplier = 1.0
-epsilon = 0.00032
-beta1 = 0.9
-beta2 = 0.995
-table_decay = 0.0

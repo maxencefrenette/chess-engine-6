@@ -4,7 +4,7 @@ use super::layout::{
     ALL, CONTACTS, KING_PIECE_SQUARE, PAWN_DISTANCE_ROWS, PAWN_FILE_DISTANCE, PAWN_RANK_DISTANCE,
     PAWN_STATE, pawn_state,
 };
-use super::{COMPACT, FeatureRow, HIDDEN, Head, Model, Profile, Readout, Row, Rows};
+use super::{FeatureRow, HIDDEN, Head, Model, Profile, Row, Rows};
 #[cfg(any(test, feature = "training"))]
 use crate::EvaluatorId;
 use anyhow::{Result, ensure};
@@ -112,7 +112,7 @@ impl Profile {
         cache.into_boxed_slice()
     }
 
-    fn header<const W: usize>(self, units: usize) -> [u8; 8] {
+    fn header<const W: usize>(self) -> [u8; 8] {
         let kind = match self {
             Self::Pawns => b'P',
             Self::RookPawns => b'D',
@@ -129,7 +129,7 @@ impl Profile {
             b'5',
             kind,
             W as u8,
-            units as u8,
+            HIDDEN as u8,
             super::INPUT_SCALE as u8,
         ]
     }
@@ -137,9 +137,8 @@ impl Profile {
 
 impl<const W: usize> Model<W> {
     pub(crate) fn decode(profile: Profile, bytes: &[u8]) -> Result<Self> {
-        let units = usize::from(bytes.get(6).copied().unwrap_or(0));
         ensure!(
-            matches!(units, COMPACT | HIDDEN) && bytes.starts_with(&profile.header::<W>(units)),
+            bytes.starts_with(&profile.header::<W>()),
             "incompatible activity weights"
         );
         let bitmap_len = profile.full_rows().div_ceil(8);
@@ -147,8 +146,8 @@ impl<const W: usize> Model<W> {
         let (bitmap, data) = bytes[8..].split_at(bitmap_len);
         let count: usize = bitmap.iter().map(|v| v.count_ones() as usize).sum();
         let row_bytes = count * size_of::<FeatureRow<W>>();
-        let fixed_bytes = row_bytes + (2 + 2 * units) * size_of::<[i16; W]>();
-        let size = fixed_bytes + 4 * (2 * units + 3);
+        let fixed_bytes = row_bytes + (2 + 2 * HIDDEN) * size_of::<[i16; W]>();
+        let size = fixed_bytes + 4 * (2 * HIDDEN + 3);
         ensure!(data.len() == size, "incorrect activity weights length");
         let (fixed, floats) = data.split_at(fixed_bytes);
         let (rows, fixed) = fixed.split_at(row_bytes);
@@ -198,23 +197,13 @@ impl<const W: usize> Model<W> {
             "non-finite activity weights"
         );
         let mut read = || floats.next().unwrap();
-        fn head<const W: usize, const H: usize>(
-            fixed: &mut impl Iterator<Item = i16>,
-            read: &mut impl FnMut() -> f32,
-        ) -> Box<Head<W, H>> {
-            Box::new(Head {
-                weights: std::array::from_fn(|_| {
-                    std::array::from_fn(|_| std::array::from_fn(|_| fixed.next().unwrap()))
-                }),
-                bias: std::array::from_fn(|_| read()),
-                output: std::array::from_fn(|_| read()),
-            })
-        }
-        let head = if units == COMPACT {
-            Readout::Compact(head(&mut fixed, &mut read))
-        } else {
-            Readout::Full(head(&mut fixed, &mut read))
-        };
+        let head = Box::new(Head {
+            weights: std::array::from_fn(|_| {
+                std::array::from_fn(|_| std::array::from_fn(|_| fixed.next().unwrap()))
+            }),
+            bias: std::array::from_fn(|_| read()),
+            output: std::array::from_fn(|_| read()),
+        });
         Ok(Self {
             profile,
             table,
@@ -227,26 +216,15 @@ impl<const W: usize> Model<W> {
         })
     }
 
-    #[cfg(any(test, feature = "training"))]
+    #[cfg(test)]
     pub(crate) fn encode(&self) -> Vec<u8> {
         self.encode_for(None)
     }
 
     #[cfg(any(test, feature = "training"))]
     pub(super) fn encode_for(&self, route: Option<EvaluatorId>) -> Vec<u8> {
-        match &self.head {
-            Readout::Full(head) => self.encode_head(head, route),
-            Readout::Compact(head) => self.encode_head(head, route),
-        }
-    }
-
-    #[cfg(any(test, feature = "training"))]
-    fn encode_head<const H: usize>(
-        &self,
-        head: &Head<W, H>,
-        route: Option<EvaluatorId>,
-    ) -> Vec<u8> {
-        let mut bytes = self.profile.header::<W>(H).to_vec();
+        let head = &self.head;
+        let mut bytes = self.profile.header::<W>().to_vec();
         bytes.resize(8 + self.profile.full_rows().div_ceil(8), 0);
         let keep = filter::checkpoint_rows(self.profile, route);
         for (id, slot) in self.profile.slots().take(self.table.len()) {

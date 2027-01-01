@@ -45,11 +45,8 @@ enum Action {
 #[derive(Clone, Serialize, Deserialize)]
 pub struct TrainingData {
     pub source: String,
-    /// Ordered inputs and labels, shared across the group for pooled fits.
+    /// Ordered training inputs and labels.
     pub samples_blake3: String,
-    /// Every member receives the same network trained on the entire group.
-    #[serde(skip_serializing_if = "Option::is_none")]
-    pub group_positions: Option<u64>,
     #[serde(flatten)]
     pub selection: toml::Table,
 }
@@ -72,7 +69,7 @@ impl Artifact {
         Ok(artifact)
     }
 
-    /// Count every fit from initialization, including the full cost of pooled data.
+    /// Count every fit from initialization.
     pub fn training(&self) -> Result<TrainingMetadata> {
         ensure!(
             self.history
@@ -99,16 +96,11 @@ impl Artifact {
             ensure!(training.warm == (i != 0), "inconsistent warm start");
             ensure!(!data.source.is_empty(), "missing training source");
             blake3::Hash::from_hex(&data.samples_blake3).context("invalid sample fingerprint")?;
-            let fitted = data.group_positions.unwrap_or(training.positions);
-            ensure!(fitted > 0, "empty training step");
-            ensure!(
-                fitted >= training.positions,
-                "group smaller than route contribution"
-            );
+            ensure!(training.positions > 0, "empty training step");
             total.warm = training.warm;
             total.positions = total
                 .positions
-                .checked_add(fitted)
+                .checked_add(training.positions)
                 .context("cumulative training positions overflow")?;
             total.elapsed_ns = total
                 .elapsed_ns
@@ -142,7 +134,6 @@ impl TrainingData {
         Ok(Self {
             source: source.into(),
             samples_blake3: hash.finalize().to_hex().to_string(),
-            group_positions: None,
             selection: toml::Table::new(),
         })
     }
@@ -217,10 +208,9 @@ impl TrainingStep {
         source: &str,
         config: &crate::TrainingConfig,
         limit: i32,
-        distill: bool,
     ) -> Result<Self> {
         let data = TrainingData::from_frame(source, frame)?;
-        let mut parameters = model.training_parameters(config, frame.height(), distill)?;
+        let mut parameters = model.training_parameters(config)?;
         parameters.insert("limit_cp".into(), limit.into());
         Ok(Self { data, parameters })
     }
@@ -244,7 +234,6 @@ mod tests {
             "positions",
             &TrainingConfig::test(),
             300,
-            false,
         )
         .unwrap()
     }
@@ -268,21 +257,6 @@ mod tests {
             let total = parent.training().unwrap();
             assert_eq!(total.positions, 1 + 2 * n);
             assert_eq!(total.elapsed_ns, 50 + 7 * n);
-        }
-    }
-
-    #[test]
-    fn each_pooled_checkpoint_counts_the_rows_that_trained_its_network() {
-        for contribution in [0, 1, 2] {
-            let mut pooled = step(&[10, 20]);
-            pooled.data.group_positions = Some(2);
-            let mut model = Artifact::fit(None, KRvKB, pooled, contribution, 1);
-            model.hash = blake3::hash(b"pooled").to_string();
-            let saved = toml::to_string(&model).unwrap();
-            let model: Artifact = toml::from_str(&saved).unwrap();
-            assert_eq!(model.training().unwrap().positions, 2);
-            let tuned = Artifact::fit(Some(model), KRvKB, step(&[30]), 1, 1);
-            assert_eq!(tuned.training().unwrap().positions, 3);
         }
     }
 

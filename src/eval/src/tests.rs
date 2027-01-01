@@ -60,19 +60,6 @@ fn king_placement_refines_some_opening_centers() {
     }
 }
 
-#[cfg(feature = "training")]
-#[test]
-fn opening_training_reduces_clipped_error() {
-    let mut opening = Activity::new(activity::Profile::Opening);
-    let samples =
-        crate::sample::test_frame("rnbqkbnr/pppppppp/8/8/4P3/8/PPPP1PPP/RNBQKBNR b", &[50]);
-    let before = total_error(&opening, &samples, 300).unwrap();
-    opening
-        .train(&samples, 300, &crate::TrainingConfig::test())
-        .unwrap();
-    assert!(total_error(&opening, &samples, 300).unwrap() < before);
-}
-
 #[test]
 fn routes_general_by_count_and_material() {
     let state = test_state();
@@ -449,21 +436,6 @@ fn color_reversal_preserves_minor_scores() {
     for white in [true, false] {
         assert_eq!(state.eval(&a, white), state.eval(&b, !white));
     }
-}
-
-#[cfg(feature = "training")]
-#[test]
-fn cached_training_improves_the_actual_score() {
-    use crate::total_error;
-    let mut minor = Activity::new(activity::Profile::Queenless);
-    let samples = crate::sample::test_frame("1n5k/8/8/8/8/8/PP6/1N2K3 w", &[150]);
-    let initial = total_error(&minor, &samples, 300).unwrap();
-    let loss = minor
-        .train(&samples, 300, &crate::TrainingConfig::test())
-        .unwrap();
-    assert_eq!(loss.before, initial);
-    assert_eq!(loss.after, total_error(&minor, &samples, 300).unwrap());
-    assert!(loss.after < initial);
 }
 
 #[test]

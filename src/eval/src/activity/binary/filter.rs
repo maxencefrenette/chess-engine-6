@@ -220,7 +220,7 @@ mod tests {
     }
 
     #[test]
-    fn a_pooled_seed_keeps_rows_omitted_from_a_specialist() {
+    fn unfiltered_encoding_keeps_rows_omitted_from_a_specialist() {
         let profile = Profile::Queenless;
         let mut model = Activity::new(profile);
         model.table = Rows::zeroed(profile.rows()).unwrap();

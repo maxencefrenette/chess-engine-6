@@ -2,7 +2,7 @@
 
 mod activity;
 #[cfg(feature = "training")]
-pub use activity::Pretraining;
+pub use activity::GpuFit;
 #[cfg(feature = "metadata")]
 mod artifact;
 mod bitboard;
@@ -74,36 +74,18 @@ pub trait Evaluator: Send + Sync {
     fn eval(&self, board: &EvalBoard, white_to_move: bool) -> i32;
 
     #[cfg(feature = "training")]
-    fn training_parameters(
-        &self,
-        _config: &TrainingConfig,
-        _positions: usize,
-        _distill: bool,
-    ) -> anyhow::Result<toml::Table> {
+    fn training_parameters(&self, _config: &TrainingConfig) -> anyhow::Result<toml::Table> {
         anyhow::bail!("evaluator has no training recipe")
     }
 
     #[cfg(feature = "training")]
-    fn train(
-        &mut self,
-        samples: &polars_core::prelude::DataFrame,
-        limit: i32,
-        _config: &TrainingConfig,
-    ) -> anyhow::Result<TrainingLoss> {
-        let before = total_error(self, samples, limit)?;
-        Ok(TrainingLoss {
-            before,
-            after: before,
-        })
-    }
-
-    #[cfg(feature = "training")]
-    fn distill(
+    fn train_cpu(
         &mut self,
         _samples: &polars_core::prelude::DataFrame,
         _limit: i32,
+        _config: &TrainingConfig,
     ) -> anyhow::Result<TrainingLoss> {
-        anyhow::bail!("distillation requires an activity evaluator")
+        anyhow::bail!("evaluator has no CPU training recipe")
     }
 
     #[cfg(any(test, feature = "runtime-weights"))]
@@ -118,8 +100,6 @@ pub trait Evaluator: Send + Sync {
         anyhow::bail!("evaluator has no weights")
     }
 
-    /// Restrict a final checkpoint to its route. Pooled pretraining seeds
-    /// pass None so all members can still use their original features.
     #[cfg(feature = "training")]
     fn prepare(
         &self,

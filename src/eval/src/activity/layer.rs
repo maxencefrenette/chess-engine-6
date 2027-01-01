@@ -1,20 +1,17 @@
 //! Dense integer layer. Inputs in [0, 128] times 128 signed 16-bit weights
 //! fit exactly in an i32, even at the two extremes.
-use super::{INPUT_SCALE, Row, WEIGHT_SCALE};
+use super::{HIDDEN, INPUT_SCALE, Row, WEIGHT_SCALE};
 
 type Inputs<const W: usize> = [[i16; W]; 2];
-type Weights<const W: usize, const H: usize> = [[[i16; 2]; H]; W];
+type Weights<const W: usize> = [[[i16; 2]; HIDDEN]; W];
 
 #[cfg(not(all(target_arch = "x86_64", target_feature = "avx2")))]
 pub(super) use scalar as apply;
 
 #[cfg(any(test, not(all(target_arch = "x86_64", target_feature = "avx2"))))]
 #[inline]
-pub(super) fn scalar<const W: usize, const H: usize>(
-    inputs: &Inputs<W>,
-    weights: &Weights<W, H>,
-) -> [i32; H] {
-    let mut sums = [0; H];
+pub(super) fn scalar<const W: usize>(inputs: &Inputs<W>, weights: &Weights<W>) -> [i32; HIDDEN] {
+    let mut sums = [0; HIDDEN];
     for (pair, row) in inputs.as_flattened().as_chunks::<2>().0.iter().zip(weights) {
         for (sum, &[a, b]) in sums.iter_mut().zip(row) {
             *sum += i32::from(pair[0]) * i32::from(a) + i32::from(pair[1]) * i32::from(b);
@@ -25,11 +22,7 @@ pub(super) fn scalar<const W: usize, const H: usize>(
 
 #[cfg(all(target_arch = "x86_64", target_feature = "avx2"))]
 #[inline]
-pub(super) fn apply<const W: usize, const H: usize>(
-    inputs: &Inputs<W>,
-    weights: &Weights<W, H>,
-) -> [i32; H] {
-    use super::HIDDEN;
+pub(super) fn apply<const W: usize>(inputs: &Inputs<W>, weights: &Weights<W>) -> [i32; HIDDEN] {
     use std::arch::x86_64::*;
     // These instructions are only compiled into builds targeting AVX2.
     // Cast whole arrays by value so no alignment assumptions are necessary.
@@ -37,41 +30,33 @@ pub(super) fn apply<const W: usize, const H: usize>(
         // Independent partial sums keep consecutive multiply-adds off
         // each other's dependency chain.
         const LANES: usize = 4;
-        const { assert!(W.is_multiple_of(LANES) && matches!(H, 8 | 16)) };
-        let mut partial = [[_mm256_setzero_si256(); HIDDEN / 8]; LANES];
+        const { assert!(W.is_multiple_of(LANES)) };
+        let mut partial = [_mm256_setzero_si256(); LANES];
         let inputs = inputs.as_flattened().as_chunks::<{ 2 * LANES }>().0;
         for (pairs, rows) in inputs.iter().zip(weights.as_chunks::<LANES>().0) {
-            for ((&pair, row), sums) in pairs.as_chunks::<2>().0.iter().zip(rows).zip(&mut partial)
-            {
+            for ((&pair, row), sum) in pairs.as_chunks::<2>().0.iter().zip(rows).zip(&mut partial) {
                 let x = _mm256_set1_epi32(bytemuck::cast(pair));
-                for (sum, &block) in sums.iter_mut().zip(row.as_chunks::<8>().0) {
-                    let product = _mm256_madd_epi16(x, bytemuck::cast(block));
-                    *sum = _mm256_add_epi32(*sum, product);
-                }
+                let product = _mm256_madd_epi16(x, bytemuck::cast(*row));
+                *sum = _mm256_add_epi32(*sum, product);
             }
         }
-        let mut sums = partial[0];
-        for more in &partial[1..] {
-            for (sum, &v) in sums.iter_mut().zip(more) {
-                *sum = _mm256_add_epi32(*sum, v);
-            }
-        }
-        let result: [i32; HIDDEN] = bytemuck::cast(sums);
-        std::array::from_fn(|i| result[i])
+        let [a, b, c, d] = partial;
+        bytemuck::cast(_mm256_add_epi32(
+            _mm256_add_epi32(a, b),
+            _mm256_add_epi32(c, d),
+        ))
     }
 }
 
 #[cfg(test)]
 #[test]
 fn integer_layer_matches_scalar_at_the_limits() {
-    check_layer::<32, 8>();
-    check_layer::<32, 16>();
-    check_layer::<64, 8>();
-    check_layer::<64, 16>();
+    check_layer::<32>();
+    check_layer::<64>();
 }
 
 #[cfg(test)]
-fn check_layer<const WIDTH: usize, const HIDDEN: usize>() {
+fn check_layer<const WIDTH: usize>() {
     let inputs = [[super::INPUT_SCALE as i16; WIDTH]; 2];
     for weight in [i16::MIN, i16::MAX] {
         let weights = [[[weight; 2]; HIDDEN]; WIDTH];
@@ -81,7 +66,7 @@ fn check_layer<const WIDTH: usize, const HIDDEN: usize>() {
     }
     let inputs: Inputs<WIDTH> =
         std::array::from_fn(|s| std::array::from_fn(|i| (s * WIDTH + i) as i16));
-    let weights: Weights<WIDTH, HIDDEN> =
+    let weights: Weights<WIDTH> =
         std::array::from_fn(|i| std::array::from_fn(|j| [i as i16, -(j as i16)]));
     assert_eq!(apply(&inputs, &weights), scalar(&inputs, &weights));
 }
@@ -187,7 +172,7 @@ fn check_inputs<const WIDTH: usize>() {
 }
 
 #[inline]
-pub(super) fn readout<const HIDDEN: usize>(
+pub(super) fn readout(
     hidden: &[i32; HIDDEN],
     bias: &[f32; HIDDEN],
     output: &[f32; HIDDEN],

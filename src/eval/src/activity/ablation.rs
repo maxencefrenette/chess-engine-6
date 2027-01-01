@@ -63,11 +63,7 @@ impl<const W: usize> Model<W> {
             Ablation::Scale => {
                 self.base.iter_mut().for_each(|x| *x *= factor);
                 self.offset *= factor;
-                let output: &mut [f32] = match &mut self.head {
-                    super::Readout::Full(head) => &mut head.output,
-                    super::Readout::Compact(head) => &mut head.output,
-                };
-                output.iter_mut().for_each(|x| *x *= factor);
+                self.head.output.iter_mut().for_each(|x| *x *= factor);
                 return;
             }
         };

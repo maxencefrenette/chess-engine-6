@@ -3,7 +3,6 @@ use chess_eval::EvaluatorId;
 use polars::prelude::{Expr, col, lit};
 
 pub enum Task {
-    Pretrain,
     Train,
     Benchmark,
 }
@@ -23,21 +22,14 @@ impl Targets {
 
     pub fn select(task: Task, names: Vec<String>, list: bool) -> Result<Option<Self>> {
         let mut available: Vec<_> = EvaluatorId::trainable().collect();
-        match task {
-            Task::Pretrain => available = Self::resolve("activity", &available)?,
-            Task::Train => {}
-            Task::Benchmark => available.extend(EvaluatorId::FIXED),
+        if matches!(task, Task::Benchmark) {
+            available.extend(EvaluatorId::FIXED);
         }
         if list {
             for id in available {
                 println!("{}", id.name());
             }
             return Ok(None);
-        }
-        // A GPU run must be able to resume from its own output directory,
-        // which contains no CPU-only checkpoints.
-        if matches!(task, Task::Pretrain) && names.is_empty() {
-            return Ok(Some(Self(available)));
         }
         let mut selected = Vec::new();
         for name in names {
@@ -78,9 +70,9 @@ impl Targets {
             .iter()
             .copied()
             .filter(|id| {
-                use EvaluatorId::{General, KRvKB, KRvKN, Narrow, Queenless, SinglePawn};
+                use EvaluatorId::{KRvKB, KRvKN, SinglePawn};
                 match name {
-                    "activity" => matches!(id, General(_) | Queenless(_) | Narrow(_)),
+                    "activity" => id.is_activity(),
                     "trees" => matches!(id, SinglePawn(_)),
                     "rook-minor" => matches!(id, KRvKB | KRvKN),
                     _ if name.starts_with('K') => id.name().rsplit('/').next() == Some(name),
@@ -137,26 +129,6 @@ mod tests {
         QueenlessId::*,
     };
     use polars::prelude::*;
-
-    #[test]
-    fn pretraining_loads_only_activity_seeds_even_for_an_entire_phase() {
-        let ids = EvaluatorId::trainable().collect::<Vec<_>>();
-        let activity = Targets::resolve("activity", &ids).unwrap();
-        let all = Targets::select(Task::Pretrain, vec![], false)
-            .unwrap()
-            .unwrap();
-        let endings = Targets::select(Task::Pretrain, vec!["endgame".into()], false)
-            .unwrap()
-            .unwrap();
-        for id in ids {
-            assert_eq!(all.matches(id), activity.contains(&id));
-            assert_eq!(
-                endings.matches(id),
-                activity.contains(&id) && id.name().starts_with("endgame/")
-            );
-        }
-        assert!(Targets::select(Task::Pretrain, vec!["trees".into()], false).is_err());
-    }
 
     #[test]
     fn training_recipes_cover_each_model_once() {

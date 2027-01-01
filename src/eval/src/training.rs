@@ -7,17 +7,23 @@ use std::{fs, path::Path};
 #[serde(deny_unknown_fields)]
 pub struct TrainingConfig {
     pub(crate) activity: ActivityConfig,
-    pub(crate) pretraining: PretrainingConfig,
+    pub cpu: CpuConfig,
     pub(crate) trees: TreeConfig,
     pub(crate) rook_minor: RookMinorConfig,
 }
 
 #[derive(Deserialize)]
 #[serde(deny_unknown_fields)]
-pub(crate) struct PretrainingConfig {
-    pub cold: Schedule,
-    pub warm: Schedule,
-    pub groups: Vec<Vec<String>>,
+pub struct CpuConfig {
+    pub train_positions: usize,
+}
+
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+struct Stride {
+    openings: std::num::NonZeroUsize,
+    middlegame: std::num::NonZeroUsize,
+    endgame: std::num::NonZeroUsize,
 }
 
 #[derive(Clone, Copy, Deserialize)]
@@ -37,18 +43,9 @@ pub(crate) struct Schedule {
 #[serde(deny_unknown_fields)]
 pub(crate) struct ActivityConfig {
     pub seed: u64,
-    pub cold_epochs: usize,
-    pub cold_rate: f32,
-    pub warm_epochs: usize,
-    pub warm_rate: f32,
-    pub cold_batches: usize,
-    pub warm_batches: usize,
-    pub warm_dense_multiplier: f32,
-    pub warm_table_epsilon: f32,
-    pub warm_min_occurrences: usize,
-    pub warm_decay: f32,
-    pub min_batch: usize,
-    pub max_batch: usize,
+    stride: Stride,
+    pub cold: Schedule,
+    pub warm: Schedule,
 }
 
 #[derive(Deserialize, serde::Serialize)]
@@ -67,27 +64,25 @@ pub(crate) struct RookMinorConfig {
     pub min_cell_samples: usize,
 }
 
-impl ActivityConfig {
-    pub(crate) fn schedule(&self, cold: bool, positions: usize) -> (usize, f32, usize) {
-        let (epochs, rate, batches) = if cold {
-            (self.cold_epochs, self.cold_rate, self.cold_batches)
-        } else {
-            (self.warm_epochs, self.warm_rate, self.warm_batches)
-        };
-        (
-            epochs,
-            rate,
-            (positions / batches).clamp(self.min_batch, self.max_batch),
-        )
-    }
-}
-
 impl TrainingConfig {
+    pub fn stride(&self, id: crate::EvaluatorId) -> Option<usize> {
+        if !id.is_activity() {
+            return None;
+        }
+        let stride = &self.activity.stride;
+        let value = match id.name().split('/').next() {
+            Some("openings") => stride.openings,
+            Some("middlegame") => stride.middlegame,
+            Some("endgame") => stride.endgame,
+            _ => unreachable!("unknown phase for {}", id.name()),
+        };
+        Some(value.get())
+    }
+
     #[cfg(feature = "experiment")]
-    pub fn finetune(mut self, epochs: usize, rate: f32) -> Result<Self> {
-        self.activity.warm_epochs = epochs;
-        self.activity.warm_rate = rate;
-        self.activity.warm_min_occurrences = 2;
+    pub fn finetune(mut self, rate: f32) -> Result<Self> {
+        self.activity.warm.rate = rate;
+        self.activity.warm.target_batches = 24;
         self.validate()?;
         Ok(self)
     }
@@ -105,11 +100,11 @@ impl TrainingConfig {
     }
 
     fn validate(&self) -> Result<()> {
-        let p = &self.pretraining;
+        let p = &self.activity;
         for schedule in [p.cold, p.warm] {
             ensure!(
                 (1..=16384).contains(&schedule.batch_size) && schedule.target_batches > 0,
-                "invalid pretraining batch size"
+                "invalid activity batch size"
             );
             ensure!(
                 (0.0..1.0).contains(&schedule.beta1) && (0.0..1.0).contains(&schedule.beta2),
@@ -120,29 +115,6 @@ impl TrainingConfig {
                 "table decay must be in [0, 1]"
             );
         }
-        let mut names = std::collections::HashSet::new();
-        for group in &p.groups {
-            ensure!(
-                group.len() > 1 && group.iter().all(|name| names.insert(name)),
-                "invalid or duplicate pretraining group member"
-            );
-        }
-        let a = &self.activity;
-        ensure!(
-            a.min_batch > 0
-                && a.max_batch >= a.min_batch
-                && a.cold_batches > 0
-                && a.warm_batches > 0,
-            "invalid activity batch sizes"
-        );
-        ensure!(
-            a.cold_epochs > 0 && a.warm_epochs > 0,
-            "epochs must be positive"
-        );
-        ensure!(
-            (0.0..=1.0).contains(&a.warm_decay),
-            "warm decay must be between 0 and 1"
-        );
         for rate in [
             f64::from(p.cold.rate),
             f64::from(p.cold.dense_multiplier),
@@ -150,10 +122,6 @@ impl TrainingConfig {
             f64::from(p.warm.rate),
             f64::from(p.warm.dense_multiplier),
             f64::from(p.warm.epsilon),
-            f64::from(a.cold_rate),
-            f64::from(a.warm_rate),
-            f64::from(a.warm_dense_multiplier),
-            f64::from(a.warm_table_epsilon),
             self.trees.learning_rate,
         ] {
             ensure!(
@@ -163,7 +131,7 @@ impl TrainingConfig {
         }
         let p = &self.trees;
         ensure!(
-            a.warm_min_occurrences > 0
+            self.cpu.train_positions > 0
                 && p.split_sample > 0
                 && p.split_regularization > 0
                 && p.leaf_regularization > 0
@@ -183,30 +151,52 @@ impl TrainingConfig {
 #[test]
 fn invalid_batch_sizes_fail_before_training() {
     let mut config = TrainingConfig::test();
-    config.activity.min_batch = 0;
+    config.cpu.train_positions = 0;
     assert!(config.validate().is_err());
     let mut config = TrainingConfig::test();
-    config.pretraining.cold.batch_size = 0;
+    config.activity.cold.batch_size = 0;
     assert!(config.validate().is_err());
     let mut config = TrainingConfig::test();
-    config.pretraining.warm.batch_size = 16385;
+    config.activity.warm.batch_size = 16385;
     assert!(config.validate().is_err());
     let mut config = TrainingConfig::test();
-    config.pretraining.cold.target_batches = 0;
+    config.activity.cold.target_batches = 0;
     assert!(config.validate().is_err());
 }
 
 #[test]
 fn invalid_optimizer_settings_fail_before_training() {
     let mut config = TrainingConfig::test();
-    config.pretraining.cold.beta1 = 1.;
+    config.activity.cold.beta1 = 1.;
     assert!(config.validate().is_err());
 
     let mut config = TrainingConfig::test();
-    config.pretraining.warm.beta2 = f32::NAN;
+    config.activity.warm.beta2 = f32::NAN;
     assert!(config.validate().is_err());
 
     let mut config = TrainingConfig::test();
-    config.pretraining.cold.table_decay = -0.1;
+    config.activity.cold.table_decay = -0.1;
     assert!(config.validate().is_err());
+}
+
+#[test]
+fn sampling_uses_the_phase_of_each_neural_model() {
+    let mut config = TrainingConfig::test();
+    config.activity.stride = Stride {
+        openings: std::num::NonZeroUsize::new(2).unwrap(),
+        middlegame: std::num::NonZeroUsize::new(3).unwrap(),
+        endgame: std::num::NonZeroUsize::new(5).unwrap(),
+    };
+    for id in crate::EvaluatorId::trainable() {
+        let expected = if !id.is_activity() {
+            None
+        } else if id.name().starts_with("openings/") {
+            Some(2)
+        } else if id.name().starts_with("middlegame/") {
+            Some(3)
+        } else {
+            Some(5)
+        };
+        assert_eq!(config.stride(id), expected);
+    }
 }

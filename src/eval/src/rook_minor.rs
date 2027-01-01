@@ -87,19 +87,14 @@ impl Evaluator for RookMinor {
     }
 
     #[cfg(feature = "training")]
-    fn training_parameters(
-        &self,
-        config: &crate::TrainingConfig,
-        _positions: usize,
-        _distill: bool,
-    ) -> anyhow::Result<toml::Table> {
+    fn training_parameters(&self, config: &crate::TrainingConfig) -> anyhow::Result<toml::Table> {
         Ok(
             toml::toml! { method = "rook_minor" min_cell_samples = (config.rook_minor.min_cell_samples) },
         )
     }
 
     #[cfg(feature = "training")]
-    fn train(
+    fn train_cpu(
         &mut self,
         samples: &polars_core::prelude::DataFrame,
         limit: i32,
@@ -171,7 +166,7 @@ mod tests {
         let samples = crate::sample::test_frame("7k/4n3/8/8/8/8/R7/1K6 b", &targets);
         let board = crate::boards(&samples).unwrap().next().unwrap().0;
         let loss = table
-            .train(&samples, 300, &crate::TrainingConfig::test())
+            .train_cpu(&samples, 300, &crate::TrainingConfig::test())
             .unwrap();
         assert!(loss.after < loss.before);
         assert!(table.eval(&board, true) > 15);

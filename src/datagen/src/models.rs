@@ -159,9 +159,8 @@ impl Trial {
                     .iter()
                     .find(|d| d.name == source)
                     .context("missing fine-tuning data")?;
-                let cfg =
-                    TrainingConfig::load(Path::new("config/train.toml"))?.finetune(epochs, rate)?;
-                tune(base, tmp.path(), set, limit, &cfg)?;
+                let cfg = TrainingConfig::load(Path::new("config/train.toml"))?.finetune(rate)?;
+                tune(base, tmp.path(), set, limit, &cfg, epochs)?;
             }
         }
         fs::rename(tmp.path(), dest)?;
@@ -169,40 +168,79 @@ impl Trial {
     }
 }
 
-fn tune(base: &Path, dest: &Path, set: &Candidate, limit: i32, cfg: &TrainingConfig) -> Result<()> {
+fn tune(
+    base: &Path,
+    dest: &Path,
+    set: &Candidate,
+    limit: i32,
+    cfg: &TrainingConfig,
+    epochs: usize,
+) -> Result<()> {
     let started = Instant::now();
     let mut groups: Vec<_> = EvaluatorId::all().map(|_| Vec::new()).collect();
     for &row in &set.train {
         groups[row.board.evaluator_id().index()].push(row);
     }
-    let mut state = EvalState::empty();
-    let fitted = state
-        .instances()
-        .collect::<Vec<_>>()
-        .into_par_iter()
-        .map(|(id, model)| {
-            let src = id.weight_path(base);
-            let path = id.weight_path(dest);
+    let mut state = EvalState::for_training();
+    let mut ids = Vec::new();
+    let mut prior: Vec<_> = EvaluatorId::all().map(|_| None).collect();
+    let loss = |id: EvaluatorId, model: &dyn chess_eval::Evaluator| {
+        groups[id.index()]
+            .iter()
+            .map(|row| row.cross_entropy(model, limit))
+            .sum::<f64>()
+    };
+    for (id, model) in state.instances() {
+        if groups[id.index()].len() < 32 {
+            continue;
+        }
+        let old = Artifact::load(model, &id.weight_path(base))?;
+        prior[id.index()] = Some((old, loss(id, model)));
+        if id.is_activity() {
+            ids.push(id);
+        }
+    }
+    let mut gpu = if ids.is_empty() {
+        Vec::new()
+    } else {
+        state.train_gpu(
+            &ids,
+            |_| Ok((0..epochs).map(|_| Ok(set.train.clone()))),
+            limit,
+            cfg,
+            false,
+            set.name,
+        )?
+    };
+    let mut fitted = Vec::new();
+    for (id, model) in state.instances() {
+        let path = id.weight_path(dest);
+        if let Some((old, before)) = prior[id.index()].take() {
             let rows = &groups[id.index()];
-            if rows.len() >= 32 {
-                let old = Artifact::load(model, &src)?;
+            let (mut step, n) = if id.is_activity() {
+                let fit = &mut gpu[id.index()];
+                let mut step = fit.step.take().context("missing CUDA fit")?;
+                step.parameters
+                    .insert("epochs".into(), (epochs as i64).into());
+                (step, fit.positions)
+            } else {
                 let samples = frame(rows.iter().copied())?;
-                let mut step = TrainingStep::cpu(model, &samples, set.name, cfg, limit, false)?;
-                step.data.selection = toml::toml! { split = "train" experiment = "validation_dataset" train_positions = (set.train.len()) };
-                let loss = model.train(&samples, limit, cfg)?;
-                if loss.after < loss.before {
-                    let checkpoint = model.prepare(&path, Some(id))?;
-                    return Ok(Some((checkpoint, old, rows.len() as u64, id, step)));
-                }
+                let step = TrainingStep::cpu(model, &samples, set.name, cfg, limit)?;
+                model.train_cpu(&samples, limit, cfg)?;
+                (step, rows.len() as u64)
+            };
+            if loss(id, model) < before {
+                step.data.selection = toml::toml! { split="train" experiment="validation_dataset" train_positions=(set.train.len()) };
+                fitted.push((model.prepare(&path, Some(id))?, old, n, id, step));
+                continue;
             }
-            copy_artifact(&src, &path)?;
-            Ok(None)
-        })
-        .collect::<Result<Vec<_>>>()?;
-    let positions = fitted.iter().flatten().map(|x| x.2).sum::<u64>();
+        }
+        copy_artifact(&id.weight_path(base), &path)?;
+    }
+    let positions = fitted.iter().map(|x| x.2).sum::<u64>();
     ensure!(positions > 0, "no updated weights for {}", set.name);
     let elapsed = started.elapsed().as_nanos();
-    for (checkpoint, old, n, id, step) in fitted.into_iter().flatten() {
+    for (checkpoint, old, n, id, step) in fitted {
         let share = (elapsed * u128::from(n) / u128::from(positions)) as u64;
         checkpoint.publish(Artifact::fit(Some(old), id, step, n, share))?;
     }
@@ -227,4 +265,35 @@ fn changes_have_distinct_paths_and_disjoint_families() {
                 .all(|t| t.stage == held.stage || t.family != held.family)
         );
     }
+}
+
+#[test]
+#[ignore = "requires local weights and CUDA"]
+fn validation_trial_uses_the_gpu_and_keeps_the_parent_history() -> Result<()> {
+    let setup = "rnbqkbnr/pppppppp/8/8/4P3/8/PPPP1PPP/RNBQKBNR b - -"
+        .parse::<shakmaty::fen::Fen>()?
+        .into_setup();
+    let row = chess_eval::Sample {
+        board: chess_eval::EvalBoard::from(&setup.board),
+        white_to_move: false,
+        search_cp: 200,
+        units_per_pawn: 300.,
+    };
+    let set = Candidate {
+        name: "test",
+        train: vec![row; 512],
+        test: vec![],
+    };
+    let tmp = tempfile::tempdir()?;
+    let root = Path::new(env!("CARGO_MANIFEST_DIR")).join("../..");
+    let cfg = TrainingConfig::load(&root.join("config/train.toml"))?.finetune(0.0015)?;
+    let base = root.join("weights");
+    tune(&base, tmp.path(), &set, 300, &cfg, 2)?;
+    let id = row.board.evaluator_id();
+    let count = |dir: &Path| -> Result<u64> {
+        let p = id.weight_path(dir);
+        Ok(Artifact::read(&p, &fs::read(&p)?)?.training()?.positions)
+    };
+    assert_eq!(count(tmp.path())?, count(&base)? + 1024);
+    Ok(())
 }

@@ -83,7 +83,7 @@ pub fn wdl_cross_entropy(target: i32, prediction: i32, scale: f64) -> f64 {
 
 // Slope and curvature of cross-entropy with respect to the prediction in pawns.
 // As in wdl_cross_entropy, the two input scores are in centipawns.
-#[cfg(feature = "training")]
+#[cfg(all(test, feature = "training"))]
 pub(crate) fn derivatives(target: f64, prediction: f64, scale: f64) -> (f64, f64) {
     wdl_derivatives(wdl(target, scale), prediction, scale)
 }

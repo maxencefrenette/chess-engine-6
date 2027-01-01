@@ -1,7 +1,7 @@
-// ACT5 uses a 64-channel feature table and a 16-unit hidden layer.
-constexpr int W = 64, H = 16;
+// ACT5 uses a 64-channel feature table and an 8-unit hidden layer.
+constexpr int W = 64, H = 8;
 static constexpr int dense = 2 * W + 2 * W * H + 2 * H + 3;
-// Matches Rust Item. Feature offsets are relative to one training group.
+// Matches Rust Item. Feature offsets are relative to one model.
 struct Item {
     unsigned int offset;
     unsigned short us, them;

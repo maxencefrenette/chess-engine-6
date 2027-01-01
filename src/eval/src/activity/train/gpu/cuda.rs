@@ -1,4 +1,4 @@
-//! One stream and shared scratch buffers. Only Adam and EMA state persist per group.
+//! One stream and shared scratch buffers. Only Adam and EMA state persist per model.
 use super::*;
 use crate::training::Schedule;
 use cudarc::{
@@ -14,7 +14,7 @@ use std::sync::Arc;
 
 const DENSE: usize = size_of::<Dense>() / 4;
 const _: () = assert!(
-    WIDTH == 64 && HIDDEN == 16 && DENSE == 2211 && INPUT_SCALE == 128 && WEIGHT_SCALE == 4096
+    WIDTH == 64 && HIDDEN == 8 && DENSE == 1171 && INPUT_SCALE == 128 && WEIGHT_SCALE == 4096
 );
 type Buffer = CudaSlice<f32>;
 
@@ -63,7 +63,7 @@ impl Trainer {
         let values = self.average.stream().clone_dtoh(&self.average)?;
         anyhow::ensure!(
             values.iter().all(|v| v.is_finite()),
-            "non-finite pretrained weights"
+            "non-finite trained weights"
         );
         let (table, dense) = values.split_at(net.table.len() * WIDTH);
         net.table.as_flattened_mut().copy_from_slice(table);
@@ -141,7 +141,7 @@ impl Gpu {
                     && cudarc::nvrtc::sys::is_culib_present()
                     && cudarc::cublas::sys::is_culib_present()
             },
-            "CUDA driver, NVRTC and cuBLAS required. Use mise run pretrain"
+            "CUDA driver, NVRTC and cuBLAS required. Use mise run train"
         );
         let ctx = CudaContext::new(0)?;
         let stream = ctx.default_stream();
@@ -215,7 +215,7 @@ impl Gpu {
         for data in chunks {
             self.batches(t, data, lr)?;
         }
-        // Average once per window, irrespective of the group size.
+        // Average once per window, regardless of sample count.
         let len = t.weights.len() as i32;
         launch!(self, average, len, &mut t.average, &t.weights, &len, &decay);
         Ok(())
@@ -229,7 +229,7 @@ impl Gpu {
         let rows = table / WIDTH as i32;
         assert!(t.weights.len() <= self.rounded.len());
         // SAFETY: signatures mirror kernels.cu. The table matches the profile
-        // used to extract ids. Scratch space covers the largest group and batch.
+        // used to extract ids. Scratch space covers the largest model and batch.
         launch!(self, bound, len, &mut t.weights, &mut self.rounded, &table);
         let start = table as usize + 2 * WIDTH;
         let range = start..start + 2 * WIDTH * HIDDEN;
@@ -314,8 +314,8 @@ impl Gpu {
 }
 
 #[test]
-fn batches_cover_even_tiny_groups_and_fit_the_scratch_buffers() {
-    let mut cfg = TrainingConfig::test().pretraining.cold;
+fn batches_cover_even_tiny_batches_and_fit_the_scratch_buffers() {
+    let mut cfg = TrainingConfig::test().activity.cold;
     cfg.target_batches = 8;
     for cap in [1, 7, 256, CHUNK] {
         cfg.batch_size = cap;
@@ -332,30 +332,26 @@ fn batches_cover_even_tiny_groups_and_fit_the_scratch_buffers() {
 #[test]
 #[ignore = "requires NVIDIA GPU, NVRTC and cuBLAS"]
 fn cuda_projection_agrees_with_integer_evaluation() -> Result<()> {
-    let mut gpu = Gpu::new(TrainingConfig::test().pretraining.warm, 300)?;
-    for compact in [false, true] {
-        check_projection::<WIDTH>(
-            &mut gpu,
-            Profile::Opening,
-            compact,
-            &[
-                "rnbqkbnr/pppppppp/8/8/8/8/PPPPPPPP/RNBQKBNR",
-                "4k3/ppp5/3r4/5p2/4P3/8/PPP5/4K3",
-            ],
-        )?;
-        check_projection::<NARROW_WIDTH>(
-            &mut gpu,
-            Profile::Pawns,
-            compact,
-            &["3k4/7p/P7/8/8/8/8/K7", "8/2p4p/3k4/1pPP4/1P3P2/P3K3/8/8"],
-        )?;
-        check_projection::<NARROW_WIDTH>(
-            &mut gpu,
-            Profile::RookPawns,
-            compact,
-            &["1r5k/3p4/8/8/4P3/8/5K2/R7", "7k/2P5/8/3K4/2r5/8/8/R7"],
-        )?;
-    }
+    let mut gpu = Gpu::new(TrainingConfig::test().activity.warm, 300)?;
+
+    check_projection::<WIDTH>(
+        &mut gpu,
+        Profile::Opening,
+        &[
+            "rnbqkbnr/pppppppp/8/8/8/8/PPPPPPPP/RNBQKBNR",
+            "4k3/ppp5/3r4/5p2/4P3/8/PPP5/4K3",
+        ],
+    )?;
+    check_projection::<NARROW_WIDTH>(
+        &mut gpu,
+        Profile::Pawns,
+        &["3k4/7p/P7/8/8/8/8/K7", "8/2p4p/3k4/1pPP4/1P3P2/P3K3/8/8"],
+    )?;
+    check_projection::<NARROW_WIDTH>(
+        &mut gpu,
+        Profile::RookPawns,
+        &["1r5k/3p4/8/8/4P3/8/5K2/R7", "7k/2P5/8/3K4/2r5/8/8/R7"],
+    )?;
     Ok(())
 }
 
@@ -363,12 +359,11 @@ fn cuda_projection_agrees_with_integer_evaluation() -> Result<()> {
 fn check_projection<const W: usize>(
     gpu: &mut Gpu,
     profile: Profile,
-    compact: bool,
     positions: &[&str],
 ) -> Result<()> {
     let mut network = Network::zero(profile.rows());
     network.initialize::<W>(&mut Random(233));
-    let model = network.quantize::<W>(profile, compact)?;
+    let model = network.quantize::<W>(profile)?;
     let mut train_net = Network::from_model(&model);
     train_net
         .table

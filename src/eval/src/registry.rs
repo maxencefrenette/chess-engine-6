@@ -788,6 +788,13 @@ impl EvaluatorId {
         Self::KBPvKB,
     ];
 
+    pub fn is_activity(self) -> bool {
+        matches!(
+            self,
+            Self::General(_) | Self::Queenless(_) | Self::Narrow(_)
+        )
+    }
+
     pub fn trainable() -> impl Iterator<Item = Self> {
         GENERAL_REGISTRY
             .iter()

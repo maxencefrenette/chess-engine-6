@@ -1,4 +1,4 @@
-//! ACT5 quantization-aware pretraining. Overlap feature extraction for the
+//! ACT5 quantization-aware training. Overlap feature extraction for the
 //! next Parquet window with the current window's CUDA updates.
 mod cuda;
 mod factors;
@@ -65,15 +65,15 @@ fn prepare(
     let mut buckets = vec![Vec::new(); profiles.len()];
     for s in &samples {
         let id = s.board.evaluator_id().index();
-        if let Some(group) = lookup[id] {
+        if let Some(route) = lookup[id] {
             counts[id] += 1;
-            buckets[group].push(s);
+            buckets[route].push(s);
         }
     }
     for (rows, rng) in buckets.iter_mut().zip(rngs) {
         rng.shuffle(rows);
     }
-    // Large groups can use multiple workers. Preserve their shuffle order.
+    // Large routes can use multiple workers. Preserve their shuffle order.
     let data = buckets
         .into_par_iter()
         .zip(profiles)
@@ -104,31 +104,20 @@ fn prepare(
 }
 
 // Different inference widths can participate in the same training pass.
-trait Seed {
+trait Trainable {
     fn profile(&self) -> Profile;
-    fn dimensions(&self) -> (usize, usize);
-    fn encode(&self) -> Vec<u8>;
+    fn width(&self) -> usize;
     fn network(&self, seed: u64) -> Network;
     fn update(&mut self, net: &Network) -> Result<()>;
 }
 
-impl<const W: usize> Seed for Model<W> {
+impl<const W: usize> Trainable for Model<W> {
     fn profile(&self) -> Profile {
         self.profile
     }
 
-    fn dimensions(&self) -> (usize, usize) {
-        (
-            W,
-            match self.head {
-                Readout::Full(_) => HIDDEN,
-                Readout::Compact(_) => COMPACT,
-            },
-        )
-    }
-
-    fn encode(&self) -> Vec<u8> {
-        self.encode()
+    fn width(&self) -> usize {
+        W
     }
 
     fn network(&self, seed: u64) -> Network {
@@ -140,13 +129,13 @@ impl<const W: usize> Seed for Model<W> {
     }
 
     fn update(&mut self, net: &Network) -> Result<()> {
-        *self = net.quantize(self.profile, matches!(self.head, Readout::Compact(_)))?;
+        *self = net.quantize(self.profile)?;
         Ok(())
     }
 }
 
 #[derive(Default)]
-pub struct Pretraining {
+pub struct GpuFit {
     pub positions: u64,
     pub step: Option<TrainingStep>,
 }
@@ -157,39 +146,35 @@ const EMA_DECAY: f32 = 0.6;
 const RATE_FLOOR: f32 = 0.025;
 const DECAY: f32 = 1.75;
 
-struct Group {
+struct Route {
     profile: Profile,
-    members: Vec<EvaluatorId>,
+    id: EvaluatorId,
 }
 
-impl Group {
+impl Route {
     fn finish(&self, state: &mut EvalState, trainer: Trainer) -> Result<()> {
         let factors = Factors::get(self.profile);
         let mut net = Network::zero(factors.rows);
         trainer.finish(&mut net)?;
         factors.fold(&mut net);
-        for &id in &self.members {
-            let model = state.activity_mut(id).unwrap();
-            model.update(&net)?;
-        }
-        Ok(())
+        state.activity_mut(self.id).unwrap().update(&net)
     }
 }
 
-fn batch_len(groups: &[Group], mut available: usize) -> Result<usize> {
-    for (i, g) in groups.iter().enumerate() {
+fn batch_len(routes: &[Route], mut available: usize) -> Result<usize> {
+    for (i, g) in routes.iter().enumerate() {
         let bytes = Trainer::bytes(g.profile);
         if bytes > available {
             anyhow::ensure!(
                 i > 0,
                 "insufficient GPU memory for {} (need {bytes} bytes, budget {available})",
-                g.members[0].name()
+                g.id.name()
             );
             return Ok(i);
         }
         available -= bytes;
     }
-    Ok(groups.len())
+    Ok(routes.len())
 }
 
 fn full(profile: Profile) -> Profile {
@@ -205,9 +190,8 @@ fn full(profile: Profile) -> Profile {
 }
 
 impl EvalState {
-    /// Keep the complete ACT5 tables until fine-tuning. Loading a seed through
-    /// a specialized layout would discard rows used by its sibling routes.
-    pub fn for_pretraining() -> Self {
+    /// Optimize the complete feature tables, then pack only reachable rows for inference.
+    pub fn for_training() -> Self {
         let mut state = Self::empty();
         for model in state.general.iter_mut().chain(&mut state.queenless) {
             model.profile = full(model.profile);
@@ -215,7 +199,7 @@ impl EvalState {
         state
     }
 
-    fn activity_mut(&mut self, id: EvaluatorId) -> Option<&mut dyn Seed> {
+    fn activity_mut(&mut self, id: EvaluatorId) -> Option<&mut dyn Trainable> {
         match id {
             EvaluatorId::Narrow(i) => Some(&mut self.narrow[i as usize]),
             EvaluatorId::General(i) => Some(&mut self.general[i as usize]),
@@ -224,90 +208,51 @@ impl EvalState {
         }
     }
 
-    fn groups(&mut self, ids: &[EvaluatorId], config: &TrainingConfig) -> Vec<Group> {
-        let mut groups: Vec<Group> = Vec::new();
-        let mut keys = Vec::new();
-        let cfg = &config.pretraining;
-        for &id in ids {
-            let model = self.activity_mut(id).unwrap();
-            let profile = model.profile();
-            let key = cfg
-                .groups
-                .iter()
-                .position(|g| g.iter().any(|name| name == id.name()))
-                .unwrap_or(cfg.groups.len() + id.index());
-            // Never merge independently fine-tuned checkpoints.
-            let matching = keys.iter().enumerate().find(|&(i, k)| {
-                if *k != key || groups[i].profile != profile {
-                    return false;
-                }
-                let first = groups[i].members[0];
-                let a = self.activity_mut(first).unwrap().encode();
-                a == self.activity_mut(id).unwrap().encode()
-            });
-            if let Some((i, _)) = matching {
-                groups[i].members.push(id);
-                continue;
-            }
-            keys.push(key);
-            groups.push(Group {
-                profile,
-                members: vec![id],
-            });
-        }
-        groups
-    }
-
-    /// Train in file order with one shuffle per group per stream window.
-    /// A full run (no selection) reopens the same stream for each GPU-sized
-    /// batch. Explicitly selected groups always train together.
-    /// Return per-route counts and the shared training history of each group.
-    pub fn pretrain<I>(
+    /// Each model has its own optimizer. Reopen the input when device memory
+    /// requires more than one batch of models.
+    pub fn train_gpu<I>(
         &mut self,
-        selected: Option<impl Fn(EvaluatorId) -> bool>,
+        ids: &[EvaluatorId],
         open_stream: impl Fn(&[EvaluatorId]) -> Result<I>,
         limit: i32,
         config: &TrainingConfig,
         cold: bool,
         source: &str,
-    ) -> Result<Vec<Pretraining>>
+    ) -> Result<Vec<GpuFit>>
     where
         I: ExactSizeIterator<Item = Result<Vec<Sample>>> + Send,
     {
-        let ids: Vec<_> = EvaluatorId::trainable()
-            .filter(|&id| {
-                selected.as_ref().is_none_or(|matches| matches(id))
-                    && self.activity_mut(id).is_some()
+        let mut results: Vec<_> = EvaluatorId::all().map(|_| GpuFit::default()).collect();
+        let routes = ids
+            .iter()
+            .map(|&id| {
+                let model = self
+                    .activity_mut(id)
+                    .ok_or_else(|| anyhow::anyhow!("{} requires CPU training", id.name()))?;
+                Ok(Route {
+                    profile: model.profile(),
+                    id,
+                })
             })
-            .collect();
-        let mut results: Vec<_> = EvaluatorId::all().map(|_| Pretraining::default()).collect();
-        anyhow::ensure!(!ids.is_empty(), "select at least one activity evaluator");
-        let groups = self.groups(&ids, config);
+            .collect::<Result<Vec<_>>>()?;
         let schedule = if cold {
-            config.pretraining.cold
+            config.activity.cold
         } else {
-            config.pretraining.warm
+            config.activity.warm
         };
         let mut gpu = Gpu::new(schedule, limit)?;
-        let mut remaining = groups.as_slice();
+        let mut remaining = routes.as_slice();
         while !remaining.is_empty() {
-            let n = if selected.is_none() {
-                batch_len(remaining, gpu.trainer_budget()?)?
-            } else {
-                remaining.len()
-            };
+            let n = batch_len(remaining, gpu.trainer_budget()?)?;
             let (batch, rest) = remaining.split_at(n);
             eprintln!(
-                "Training groups {}–{} of {}",
-                groups.len() - remaining.len() + 1,
-                groups.len() - rest.len(),
-                groups.len()
+                "Training routes {}–{} of {}",
+                routes.len() - remaining.len() + 1,
+                routes.len() - rest.len(),
+                routes.len()
             );
-            let ids: Vec<_> = batch
-                .iter()
-                .flat_map(|g| g.members.iter().copied())
-                .collect();
-            let hashes = self.train_groups(
+            let ids: Vec<_> = batch.iter().map(|r| r.id).collect();
+            let hashes = self.train_routes(
                 batch,
                 &mut gpu,
                 open_stream(&ids)?,
@@ -315,24 +260,19 @@ impl EvalState {
                 config.activity.seed,
                 &mut results,
             )?;
-            for (group, hash) in batch.iter().zip(hashes) {
-                let positions: u64 = group
-                    .members
-                    .iter()
-                    .map(|id| results[id.index()].positions)
-                    .sum();
-                if positions == 0 {
+            for (route, hash) in batch.iter().zip(hashes) {
+                let result = &mut results[route.id.index()];
+                if result.positions == 0 {
                     continue;
                 }
-                let members: Vec<_> = group.members.iter().map(|id| id.name()).collect();
                 let seed = config.activity.seed;
-                let (width, hidden) = self.activity_mut(group.members[0]).unwrap().dimensions();
+                let width = self.activity_mut(route.id).unwrap().width();
                 let mut parameters = toml::toml! {
                     format = "ACT5"
-                    profile = (format!("{:?}",group.profile))
+                    profile = (format!("{:?}",route.profile))
                     width = (width)
-                    hidden = (hidden)
-                    method = "pretrain"
+                    hidden = (HIDDEN)
+                    method = "cuda"
                     schedule = (if cold { "cold" } else { "warm" })
                     chunk_positions = (CHUNK)
                     batch_size = (schedule.batch_size)
@@ -345,7 +285,7 @@ impl EvalState {
                     ema_decay = (decimal(EMA_DECAY))
                     ema_warmup = true
                     seed = (seed)
-                    shuffle_seed = (seed.wrapping_add(group.members[0].index() as u64))
+                    shuffle_seed = (seed.wrapping_add(route.id.index() as u64))
                     limit_cp = (limit)
                     beta1 = (decimal(schedule.beta1))
                     beta2 = (decimal(schedule.beta2))
@@ -359,38 +299,32 @@ impl EvalState {
                 let data = TrainingData {
                     source: source.into(),
                     samples_blake3: hash.finalize().to_hex().to_string(),
-                    group_positions: Some(positions),
-                    selection: toml::toml! { group = (members) },
+                    selection: toml::Table::new(),
                 };
-                for id in &group.members {
-                    results[id.index()].step = Some(TrainingStep {
-                        data: data.clone(),
-                        parameters: parameters.clone(),
-                    });
-                }
+                result.step = Some(TrainingStep { data, parameters });
             }
             remaining = rest;
         }
         Ok(results)
     }
 
-    fn train_groups(
+    fn train_routes(
         &mut self,
-        groups: &[Group],
+        routes: &[Route],
         gpu: &mut Gpu,
         stream: impl ExactSizeIterator<Item = Result<Vec<Sample>>> + Send,
         limit: i32,
         seed: u64,
-        results: &mut [Pretraining],
+        results: &mut [GpuFit],
     ) -> Result<Vec<blake3::Hasher>> {
-        let mut hashes = vec![blake3::Hasher::new(); groups.len()];
+        let mut hashes = vec![blake3::Hasher::new(); routes.len()];
         let windows = stream.len();
-        anyhow::ensure!(windows > 0, "empty pretraining stream");
+        anyhow::ensure!(windows > 0, "empty training stream");
         let cfg = gpu.schedule;
-        let mut trainers = groups
+        let mut trainers = routes
             .iter()
             .map(|g| {
-                let model = self.activity_mut(g.members[0]).unwrap();
+                let model = self.activity_mut(g.id).unwrap();
                 let mut network = model.network(seed);
                 network
                     .table
@@ -398,19 +332,17 @@ impl EvalState {
                 Trainer::new(gpu, &network)
             })
             .collect::<Result<Vec<_>>>()?;
-        // Each group's shuffle must be independent of how many groups fit.
-        let mut rngs: Vec<_> = groups
+        // Each route's shuffle must be independent of how many routes fit.
+        let mut rngs: Vec<_> = routes
             .iter()
-            .map(|g| Random(seed.wrapping_add(g.members[0].index() as u64)))
+            .map(|g| Random(seed.wrapping_add(g.id.index() as u64)))
             .collect();
         let mut lookup = vec![None; results.len()];
-        for (index, group) in groups.iter().enumerate() {
-            for id in &group.members {
-                lookup[id.index()] = Some(index);
-            }
+        for (index, route) in routes.iter().enumerate() {
+            lookup[route.id.index()] = Some(index);
         }
 
-        let profiles: Vec<_> = groups.iter().map(|g| g.profile).collect();
+        let profiles: Vec<_> = routes.iter().map(|g| g.profile).collect();
         let start = Instant::now();
         let mut fitted = 0u64;
         std::thread::scope(|scope| -> Result<()> {
@@ -450,54 +382,51 @@ impl EvalState {
             }
             Ok(())
         })?;
-        for (group, trainer) in groups.iter().zip(trainers) {
-            group.finish(self, trainer)?;
+        for (route, trainer) in routes.iter().zip(trainers) {
+            route.finish(self, trainer)?;
         }
         Ok(hashes)
     }
 }
 
 #[test]
-fn pooling_requires_an_explicit_group_and_identical_seeds() {
-    use crate::NarrowId::{KPPvK, KPPvKP, KRPvKR};
-    let mut state = EvalState::for_pretraining();
-    let mut cfg = TrainingConfig::test();
-    let ids = [KPPvK, KPPvKP, KRPvKR].map(EvaluatorId::Narrow);
-    assert_eq!(state.groups(&ids, &cfg).len(), 3);
-
-    cfg.pretraining.groups = vec![ids.map(|id| id.name().to_owned()).to_vec()];
-    let groups = state.groups(&ids, &cfg);
-    assert_eq!(groups.len(), 2);
-    assert_eq!(groups[0].members, ids[..2]);
-    assert_eq!(groups[1].members, ids[2..]);
-
-    state.narrow[KPPvK as usize].offset = 0.1;
-    assert_eq!(state.groups(&ids, &cfg).len(), 3);
-}
-
-#[test]
-fn batches_use_actual_group_sizes_and_keep_shared_models_together() {
-    let ids: Vec<_> = EvaluatorId::trainable().take(3).collect();
-    let groups = [
-        Group {
-            profile: Profile::Opening,
-            members: ids[..2].to_vec(),
-        },
-        Group {
-            profile: Profile::Attack,
-            members: ids[2..].to_vec(),
-        },
-    ];
+fn batches_use_actual_model_sizes() {
+    let mut ids = EvaluatorId::trainable();
+    let routes = [Profile::Opening, Profile::Attack].map(|profile| Route {
+        profile,
+        id: ids.next().unwrap(),
+    });
     let first = Trainer::bytes(Profile::Opening);
     let both = first + Trainer::bytes(Profile::Attack);
-    assert!(batch_len(&groups, first - 1).is_err());
-    assert_eq!(batch_len(&groups, first).unwrap(), 1);
-    assert_eq!(batch_len(&groups, both - 1).unwrap(), 1);
-    assert_eq!(batch_len(&groups, both).unwrap(), 2);
+    assert!(batch_len(&routes, first - 1).is_err());
+    assert_eq!(batch_len(&routes, first).unwrap(), 1);
+    assert_eq!(batch_len(&routes, both - 1).unwrap(), 1);
+    assert_eq!(batch_len(&routes, both).unwrap(), 2);
 }
 
 #[test]
-fn cold_pretraining_seeds_only_the_dense_layer() {
+fn direct_compact_training_starts_with_four_mirrored_pairs() {
+    let mut state = EvalState::for_training();
+    for seed in [
+        &mut state.general[0] as &mut dyn Trainable,
+        &mut state.queenless[0],
+        &mut state.narrow[0],
+    ] {
+        let net = seed.network(4);
+        let h = &net.dense;
+        for j in 0..HIDDEN / 2 {
+            assert_ne!(h.output[j], 0.);
+            assert_eq!(h.output[j], -h.output[j + HIDDEN / 2]);
+            for i in 0..WIDTH {
+                assert_eq!(h.hidden[0][i][j], h.hidden[1][i][j + HIDDEN / 2]);
+            }
+        }
+        seed.update(&net).unwrap();
+    }
+}
+
+#[test]
+fn cold_training_seeds_only_the_dense_layer() {
     let mut model = Model::<NARROW_WIDTH>::new(Profile::Pawns);
     let mut cold = model.network(4);
     assert!(cold.table.iter().flatten().all(|&v| v == 0.));
@@ -530,7 +459,7 @@ fn parallel_feature_extraction_preserves_shuffled_batches() {
         row.search_cp = target as i32;
         TrainingData::hash_sample(&mut expected_hash, &row);
     }
-    let (groups, counts) = prepare(
+    let (routes, counts) = prepare(
         rows,
         &lookup,
         &[Profile::Pawns],
@@ -540,11 +469,43 @@ fn parallel_feature_extraction_preserves_shuffled_batches() {
     );
     assert_eq!(hashes[0].finalize(), expected_hash.finalize());
     assert_eq!(counts[id] as usize, expected.len());
-    assert_eq!(groups[0].len(), 2);
-    assert_eq!(groups[0][0].items.len(), CHUNK);
-    assert_eq!(groups[0][1].items.len(), 1);
-    let targets = groups[0]
+    assert_eq!(routes[0].len(), 2);
+    assert_eq!(routes[0][0].items.len(), CHUNK);
+    assert_eq!(routes[0][1].items.len(), 1);
+    let targets = routes[0]
         .iter()
         .flat_map(|chunk| chunk.items.iter().map(|s| s.target));
     assert!(targets.eq(expected));
+}
+
+#[test]
+#[ignore = "requires NVIDIA GPU, NVRTC and cuBLAS"]
+fn cuda_learns_independent_opening_and_endgame_targets() -> Result<()> {
+    let examples = [
+        Sample::test("rnbqkbnr/pppppppp/8/8/4P3/8/PPPP1PPP/RNBQKBNR b", 50),
+        Sample::test("1n5k/8/8/8/8/8/PP6/1N2K3 w", 150),
+    ];
+    let ids = examples.map(|s| s.board.evaluator_id());
+    let mut state = EvalState::for_training();
+    let config = TrainingConfig::test();
+    let loss = |state: &EvalState| {
+        examples.map(|s| s.cross_entropy(state.evaluator(s.board.evaluator_id()), 300))
+    };
+    let initial = loss(&state);
+    let fits = state.train_gpu(
+        &ids,
+        |_| Ok(std::iter::once(Ok(examples.repeat(1024)))),
+        300,
+        &config,
+        true,
+        "test",
+    )?;
+    for (i, id) in ids.into_iter().enumerate() {
+        let fit = &fits[id.index()];
+        assert_eq!(fit.positions, 1024);
+        let step = fit.step.as_ref().unwrap();
+        assert_eq!(step.parameters["hidden"].as_integer(), Some(8));
+        assert!(loss(&state)[i] < initial[i]);
+    }
+    Ok(())
 }

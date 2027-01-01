@@ -10,7 +10,7 @@ mod layout;
 #[cfg(feature = "training")]
 mod train;
 #[cfg(feature = "training")]
-pub use train::Pretraining;
+pub use train::GpuFit;
 
 use crate::{EvalBoard, Evaluator};
 use features::Features;
@@ -20,8 +20,7 @@ const WIDTH: usize = 64;
 const NARROW_WIDTH: usize = 32;
 pub(super) type Activity = Model<WIDTH>;
 pub(super) type Narrow = Model<NARROW_WIDTH>;
-const HIDDEN: usize = 16;
-const COMPACT: usize = 8;
+const HIDDEN: usize = 8;
 const INPUT_SCALE: i32 = 128;
 const WEIGHT_SCALE: i32 = 4096;
 const UNITS: f32 = 300.0;
@@ -87,23 +86,17 @@ impl<const W: usize> Clone for Rows<W> {
 // pairs each, with the moving player's pairs first.
 #[derive(Clone)]
 #[repr(align(64))]
-struct Head<const W: usize, const H: usize> {
-    weights: [[[i16; 2]; H]; W],
-    bias: [f32; H],
-    output: [f32; H],
+struct Head<const W: usize> {
+    weights: [[[i16; 2]; HIDDEN]; W],
+    bias: [f32; HIDDEN],
+    output: [f32; HIDDEN],
 }
 
-impl<const W: usize, const H: usize> Head<W, H> {
+impl<const W: usize> Head<W> {
     fn eval(&self, inputs: &[[i16; W]; 2], offset: f32) -> f32 {
         let hidden = layer::apply(inputs, &self.weights);
         layer::readout(&hidden, &self.bias, &self.output, offset)
     }
-}
-
-#[derive(Clone)]
-enum Readout<const W: usize> {
-    Full(Box<Head<W, HIDDEN>>),
-    Compact(Box<Head<W, COMPACT>>),
 }
 
 #[derive(Clone)]
@@ -115,7 +108,7 @@ pub(super) struct Model<const W: usize> {
     material: Box<[Row<W>]>,
     bias: Row<W>,
     cross: Row<W>,
-    head: Readout<W>,
+    head: Box<Head<W>>,
     offset: f32,
     // Direct contributions of material balance and the best available capture.
     base: [f32; 2],
@@ -131,11 +124,11 @@ impl<const W: usize> Model<W> {
             material: Box::default(),
             bias: Row([0; W]),
             cross: Row([0; W]),
-            head: Readout::Full(Box::new(Head {
+            head: Box::new(Head {
                 weights: [[[0; 2]; HIDDEN]; W],
                 bias: [0.; HIDDEN],
                 output: [0.; HIDDEN],
-            })),
+            }),
             offset: 0.0,
             base: [1., 0.75],
         }
@@ -168,10 +161,7 @@ impl<const W: usize> Model<W> {
 
     fn residual(&self, features: &Features) -> f32 {
         let inputs = self.projected(features);
-        match &self.head {
-            Readout::Full(head) => head.eval(&inputs, self.offset),
-            Readout::Compact(head) => head.eval(&inputs, self.offset),
-        }
+        self.head.eval(&inputs, self.offset)
     }
 
     fn score(&self, features: &Features, out: f32) -> i32 {
@@ -186,38 +176,6 @@ impl<const W: usize> Evaluator for Model<W> {
         let mut features = Features::new(&self.table);
         features.fill(board, white, self.profile);
         self.score(&features, self.residual(&features))
-    }
-
-    #[cfg(feature = "training")]
-    fn training_parameters(
-        &self,
-        config: &crate::TrainingConfig,
-        positions: usize,
-        distill: bool,
-    ) -> anyhow::Result<toml::Table> {
-        Ok(self.parameters(&config.activity, positions, distill))
-    }
-
-    #[cfg(feature = "training")]
-    fn train(
-        &mut self,
-        samples: &polars_core::prelude::DataFrame,
-        limit: i32,
-        config: &crate::TrainingConfig,
-    ) -> anyhow::Result<crate::TrainingLoss> {
-        self.fit(samples, limit, &config.activity)
-    }
-
-    #[cfg(feature = "training")]
-    fn distill(
-        &mut self,
-        samples: &polars_core::prelude::DataFrame,
-        limit: i32,
-    ) -> anyhow::Result<crate::TrainingLoss> {
-        let before = crate::total_error(self, samples, limit)?;
-        self.shrink(samples, limit)?;
-        let after = crate::total_error(self, samples, limit)?;
-        Ok(crate::TrainingLoss { before, after })
     }
 
     fn load_bytes(&mut self, bytes: &[u8]) -> anyhow::Result<()> {
@@ -246,9 +204,7 @@ mod tests {
         let mut model = Activity::new(Profile::Attack);
         model.table = Rows::zeroed(model.profile.rows()).unwrap();
         model.table[layout::BISHOPS.row(2)].0[0] = (INPUT_SCALE / 2) as i8;
-        let Readout::Full(head) = &mut model.head else {
-            unreachable!()
-        };
+        let head = &mut model.head;
         head.weights[0][0][0] = 2 * WEIGHT_SCALE as i16;
         head.weights[WIDTH / 2][0][0] = -2 * WEIGHT_SCALE as i16;
         head.bias[0] = 1.0;

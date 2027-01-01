@@ -95,7 +95,6 @@ mod tests {
             data: crate::TrainingData {
                 source: "test".into(),
                 samples_blake3: blake3::hash(b"test").to_string(),
-                group_positions: None,
                 selection: Default::default(),
             },
             parameters: Default::default(),
