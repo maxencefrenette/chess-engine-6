@@ -386,7 +386,6 @@ impl Adam {
     }
 }
 
-// Reproducible initialization and shuffling without global state.
 struct Random(u64);
 
 impl Random {

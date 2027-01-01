@@ -143,7 +143,6 @@ impl<const W: usize> Model<W> {
     }
 
     fn projected(&self, features: &Features) -> [[i16; W]; 2] {
-        // Validate the mapped slice once, outside the accumulation loop.
         let table: &[FeatureRow<W>] = &self.table;
         #[cfg(any(test, feature = "runtime-weights"))]
         if table.is_empty() {

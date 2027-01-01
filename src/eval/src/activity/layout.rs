@@ -184,7 +184,6 @@ pub(super) const MATERIAL_BY_PAWNS: Table = ENEMY_PIECES.next(184);
 pub(super) const ROOK_PAWN_DISTANCE: Table = MATERIAL_BY_PAWNS.next(512);
 pub(super) const TARGETS: Table = MATERIAL_BY_PAWNS.next(2 * 5 * 5 * 64);
 
-// Shared by live feature extraction and the per-model pawn-count cache.
 #[inline]
 pub(super) fn material_rows(
     us: usize,

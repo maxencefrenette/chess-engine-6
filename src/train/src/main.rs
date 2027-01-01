@@ -282,7 +282,6 @@ fn report_time(elapsed: Duration, positions: u64, total: Duration) {
     );
 }
 
-// Reuse the normal load and save paths, including the overwrite guard.
 // This changes only the encoding. There is no training step to charge.
 fn repack(state: &mut EvalState, history: &[Option<Artifact>], output: &Path) -> Result<()> {
     state

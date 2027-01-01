@@ -671,7 +671,6 @@ impl EvalBoard {
         }
     }
 
-    // Keep routing independent of the weights being trained.
     pub(super) fn material_balance(&self) -> i32 {
         let balance = |pieces: u64| {
             (pieces & self.white).count_ones() as i32 - (pieces & self.black).count_ones() as i32

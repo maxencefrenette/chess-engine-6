@@ -1,4 +1,3 @@
-//! Standalone data files used by the validation experiments.
 use super::*;
 
 pub fn save(path: &Path, data: &mut DataFrame) -> Result<()> {

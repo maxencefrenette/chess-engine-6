@@ -71,7 +71,6 @@ macro_rules! registry {
     };
 }
 
-// Keep exact pawn counts, partition bounds and weight paths in one place.
 // Unlisted balances continue to use their family evaluator.
 macro_rules! activity_registry {
     (@name $class:ident) => { stringify!($class) };

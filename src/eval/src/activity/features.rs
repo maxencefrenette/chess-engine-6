@@ -81,8 +81,6 @@ impl Profile {
     }
 }
 
-// Dispatch once per position. Each specialization gets its feature offsets
-// and branches from the same profile used to load and train the model.
 trait Layout {
     const PROFILE: Profile;
     const MASK: u8 = Self::PROFILE.roles();
@@ -141,8 +139,6 @@ impl Indices<'_> {
         self.ids[usize::from(self.len)].write(index as u16);
         self.len += 1;
         debug_assert!(self.table.is_empty() || index < self.table.len() / W);
-        // Prefetch the row while extracting features. Accumulation
-        // still indexes the table normally, with a checked load.
         #[cfg(target_arch = "x86_64")]
         {
             use std::arch::x86_64::{_MM_HINT_T0, _mm_prefetch};
@@ -458,7 +454,6 @@ impl Squares {
     }
 }
 
-// Pawn attacks and the king zone are needed from both perspectives.
 struct Pieces {
     own: u64,
     king: Square,

@@ -1,4 +1,3 @@
-//! Filesystem policy shared by all trainable evaluators.
 use crate::EvaluatorId;
 #[cfg(feature = "training")]
 use anyhow::Result;

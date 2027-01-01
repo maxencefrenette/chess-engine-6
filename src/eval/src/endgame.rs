@@ -1,4 +1,3 @@
-//! Small endgames scored directly, without extracting general evaluation features.
 use crate::{
     EvalBoard, Evaluator,
     bitboard::{edge_distance, orient, passed_pawns, pawn_attacks, square},

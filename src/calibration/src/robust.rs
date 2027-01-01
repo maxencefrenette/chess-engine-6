@@ -1,4 +1,3 @@
-//! Theil–Sen fits for validation metrics and datasets.
 use crate::elo;
 
 // One additional draw keeps even a sweep of wins or losses finite.

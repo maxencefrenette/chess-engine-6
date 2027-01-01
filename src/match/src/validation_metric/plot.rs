@@ -1,4 +1,3 @@
-//! Small multiples with a shared Elo axis. No plotting runtime needed to refresh them.
 use super::{
     Line, MODELS, ValidationMetricExperiment,
     bootstrap::{Bootstrap, Stats},
