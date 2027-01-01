@@ -3,6 +3,8 @@ use anyhow::{Context, Result, ensure};
 use chess_eval::EvalBoard;
 use std::fs;
 
+mod calibration;
+pub use calibration::Calibration;
 pub mod search;
 
 pub const TRACE: &str = "data/search.trace";

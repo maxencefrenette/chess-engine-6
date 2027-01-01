@@ -96,7 +96,7 @@ RUSTFLAGS="-C target-cpu=native" exec cargo run --quiet --release --locked -p ch
 
 [tasks.estimate-elo]
 description = "Show Elo slopes or estimate a change [delta WDL cross-entropy in nats, delta ns/eval]"
-run = "cargo run --quiet --locked -p chess-match -- estimate"
+run = "RUSTFLAGS=\"-C target-cpu=native\" cargo run --quiet --release --locked -p chess-benchmark --bin estimate-elo --"
 
 [tasks.capture-trace]
 description = "Record evaluation calls in data/search.trace [--games <Fastchess PGN>]"

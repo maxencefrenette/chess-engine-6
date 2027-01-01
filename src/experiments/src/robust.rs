@@ -1,4 +1,4 @@
-use crate::elo;
+use crate::fit::elo;
 
 // One additional draw keeps even a sweep of wins or losses finite.
 pub fn rating(sum: f64, pairs: usize) -> f64 {

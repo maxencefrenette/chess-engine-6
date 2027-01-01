@@ -1,11 +1,6 @@
 //! The offline benchmark and estimate-elo use the same calibrated slopes.
 use anyhow::{Result, ensure};
 
-mod fit;
-mod robust;
-pub use fit::{Arm, Fit, elo, fit};
-pub use robust::{Line, rating};
-
 #[derive(serde::Deserialize)]
 pub struct Calibration {
     pub elo_per_wdl_nat: f64,

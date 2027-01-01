@@ -1,5 +1,5 @@
 use super::Point;
-use chess_calibration::Fit;
+use crate::fit::Fit;
 use std::fmt::Write;
 
 // Plot the measured delays. The band is pointwise uncertainty in mean Elo.

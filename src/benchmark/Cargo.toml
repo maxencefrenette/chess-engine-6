@@ -9,7 +9,6 @@ edition.workspace = true
 anyhow.workspace = true
 blake3.workspace = true
 bytemuck.workspace = true
-chess-calibration.workspace = true
 chess-dataset.workspace = true
 chess-eval = { workspace = true, features = ["metadata", "runtime-weights"] }
 chrono = { version = "0.4", default-features = false, features = ["std"] }

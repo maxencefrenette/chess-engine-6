@@ -18,8 +18,8 @@ local code changes. Run the full comparison for shared code, routing changes
 or close calls. `--fast` skips baseline comparison.
 
 Predicted Elo combines changes in validation WDL cross-entropy and
-[paired latency](../benchmark/src/timing.rs). Adjusted Elo also subtracts
-changes in [costs](../benchmark/src/cost.rs), including cumulative
+[paired latency](src/timing.rs). Adjusted Elo also subtracts
+changes in [costs](src/cost.rs), including cumulative
 [training costs](../eval/TRAINING.md). The reported range
 covers timing variation alone.
 

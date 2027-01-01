@@ -8,7 +8,6 @@ edition.workspace = true
 anyhow.workspace = true
 blake3.workspace = true
 chess-benchmark.workspace = true
-chess-calibration.workspace = true
 chess-datagen.workspace = true
 chess-dataset.workspace = true
 chess-eval = { workspace = true, features = ["experiment", "training"] }

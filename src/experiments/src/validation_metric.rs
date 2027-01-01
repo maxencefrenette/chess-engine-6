@@ -1,11 +1,11 @@
 //! Which test-set errors predict playing strength across different perturbations?
+use crate::robust::{Line, rating};
 use crate::{
     Experiment,
     experiment::{SWEEP, TestSample},
-    fit,
+    latency,
 };
 use anyhow::{Context, Result, ensure};
-use chess_calibration::{Line, rating};
 use serde::{Deserialize, Serialize};
 use std::{collections::BTreeMap, fs};
 
@@ -86,7 +86,7 @@ fn label(id: Experiment) -> &'static str {
 
 impl ValidationMetricExperiment {
     fn collect(dirs: &[String]) -> Result<Self> {
-        let (conditions, batches) = fit::read(dirs)?;
+        let (conditions, batches) = latency::read(dirs)?;
         let levels = Experiment::levels("validation_metric", &[])?;
         let mut groups: BTreeMap<_, _> = batches.into_iter().map(|b| (b.experiment, b)).collect();
         ensure!(
@@ -253,7 +253,7 @@ pub fn report_estimate(sample: &TestSample, wdl_nats: f64) -> Result<()> {
         .find(|t| t.kind == "control")
         .context("missing control")?;
     let change = wdl_nats - control.metric(WDL);
-    let (delta, _) = chess_calibration::Calibration::load()?.contributions(change, 0.);
+    let (delta, _) = chess_benchmark::Calibration::load()?.contributions(change, 0.);
     let delta = if delta.abs() < 0.005 { 0. } else { delta };
     println!("WDL accuracy estimate: {delta:+.2} Elo vs experiment control");
     Ok(())
@@ -266,7 +266,10 @@ pub fn report(dirs: &[String]) -> Result<()> {
         ValidationMetricExperiment::collect(dirs)?
     };
     experiment.validate()?;
-    let chart = plot::render(&experiment, &fit::recorded_clock(&experiment.conditions)?);
+    let chart = plot::render(
+        &experiment,
+        &latency::recorded_clock(&experiment.conditions)?,
+    );
     fs::create_dir_all("charts")?;
     if !dirs.is_empty() {
         let header = format!(
@@ -324,7 +327,7 @@ mod tests {
             .collect::<Vec<_>>();
         // Only rare noise changes this metric. Its fold must fall back to
         // the median of the remaining conditions, all at 0 Elo.
-        let expected = chess_calibration::elo(0.9) / 7_f64.sqrt();
+        let expected = crate::fit::elo(0.9) / 7_f64.sqrt();
         let ratings = trials.iter().map(Trial::rating).collect::<Vec<_>>();
         assert!((held_out_error(&trials, &ratings, Some(0)) - expected).abs() < 1e-9);
         assert!((held_out_error(&trials, &ratings, None) - expected).abs() < 1e-9);

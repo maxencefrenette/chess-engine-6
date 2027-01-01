@@ -77,7 +77,7 @@ impl Costs {
         }
         let rates =
             toml::from_str::<Config>(&std::fs::read_to_string("config/eval.toml")?)?.penalties;
-        let calibration = chess_calibration::Calibration::load()?;
+        let calibration = chess_benchmark::Calibration::load()?;
         let (accuracy, speed) = calibration.contributions(nats, timing.median);
         let noise = timing.mad * calibration.elo_per_eval_ns.abs();
         let mut adjusted = accuracy + speed;

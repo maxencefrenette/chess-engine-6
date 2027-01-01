@@ -412,7 +412,6 @@ dependencies = [
  "anyhow",
  "blake3",
  "bytemuck",
- "chess-calibration",
  "chess-dataset",
  "chess-eval",
  "chrono",
@@ -421,15 +420,6 @@ dependencies = [
  "serde",
  "shakmaty",
  "tempfile",
- "toml",
-]
-
-[[package]]
-name = "chess-calibration"
-version = "0.1.0"
-dependencies = [
- "anyhow",
- "serde",
  "toml",
 ]
 
@@ -505,7 +495,6 @@ dependencies = [
  "anyhow",
  "blake3",
  "chess-benchmark",
- "chess-calibration",
  "chess-datagen",
  "chess-dataset",
  "chess-eval",
@@ -525,7 +514,6 @@ name = "chess-match"
 version = "0.1.0"
 dependencies = [
  "anyhow",
- "chess-calibration",
  "serde",
  "tempfile",
  "toml",

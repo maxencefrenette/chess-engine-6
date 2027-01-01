@@ -28,4 +28,4 @@ Quote family patterns such as `'endgame/bvn/*'` or `'openings/25-32-unequal-mate
 to select descendants. Pass the exact path too to include the parent.
 
 See [training](../eval/TRAINING.md) and
-[baseline comparisons](../match/CALIBRATION.md).
+[baseline comparisons](../benchmark/CALIBRATION.md).

@@ -1,8 +1,8 @@
 //! WDL predicts *changes* in strength. Estimate a robust slope on other
 //! model families, then use the matched control as zero in each game block.
 use super::{ResultRow, Study};
+use crate::robust::{Line, rating};
 use anyhow::Result;
-use chess_calibration::{Line, rating};
 use std::fs;
 
 mod plot;

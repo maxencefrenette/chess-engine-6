@@ -1,6 +1,8 @@
 mod experiment;
 mod fit;
+mod latency;
 mod measure;
+mod robust;
 mod validation_dataset;
 mod validation_metric;
 
@@ -55,7 +57,7 @@ enum Command {
 fn main() -> Result<()> {
     match Command::parse() {
         Command::Metrics => measure::report(),
-        Command::ChartLatency { dirs } => fit::report(&dirs, true),
+        Command::ChartLatency { dirs } => latency::report(&dirs, true),
         Command::ChartValidationMetric { dirs } => validation_metric::report(&dirs),
         Command::ChartValidationDataset => validation_dataset::report::redraw(),
         Command::ValidationDataset { resume } => validation_dataset::run(resume.as_deref()),
@@ -73,7 +75,7 @@ fn main() -> Result<()> {
             let compare = levels.len() > 1 && levels.contains(&Experiment::Control);
             let dirs = play(&Evals::load()?.experiments.latency, levels)?;
             if compare {
-                fit::report(&dirs, false)?;
+                latency::report(&dirs, false)?;
             }
             Ok(())
         }
