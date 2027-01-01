@@ -207,7 +207,12 @@ fn cpu_recipes_have_separate_sample_counts() {
     config.trees.train_positions = 100;
     config.rook_minor.train_positions = 200;
     let mut state = crate::EvalState::for_training();
-    let mut ids = state.cpu_instances().map(|(id, _)| id).collect::<Vec<_>>();
+    let mut ids = state
+        .prepare_training(&crate::EvaluatorId::trainable().collect::<Vec<_>>())
+        .cpu
+        .into_iter()
+        .map(|(id, _)| id)
+        .collect::<Vec<_>>();
     for id in crate::EvaluatorId::trainable() {
         let expected = match id {
             crate::EvaluatorId::SinglePawn(_) => Some(100),

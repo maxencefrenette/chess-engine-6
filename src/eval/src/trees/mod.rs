@@ -120,6 +120,15 @@ impl<F: TreeFeatures<N>, const N: usize, const T: usize> crate::Evaluator
         self.0.score(&x) * sign
     }
 
+    #[cfg(feature = "training")]
+    fn prepare_training<'a>(
+        &'a mut self,
+        id: crate::EvaluatorId,
+        batch: &mut crate::TrainingBatch<'a>,
+    ) {
+        batch.cpu.push((id, self));
+    }
+
     crate::persistence::weight_io!();
 }
 #[cfg(feature = "training")]

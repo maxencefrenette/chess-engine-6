@@ -360,7 +360,10 @@ fn check_projection<const W: usize>(
     gpu: &mut Gpu,
     profile: Profile,
     positions: &[&str],
-) -> Result<()> {
+) -> Result<()>
+where
+    Model<W>: Evaluator,
+{
     let mut network = Network::zero(profile.rows());
     network.initialize::<W>(&mut Random(233));
     let model = network.quantize::<W>(profile)?;

@@ -111,8 +111,7 @@ fn gpu(
         ids.len(),
         start + count
     );
-    let mut fits = state.train_gpu(
-        ids,
+    let mut fits = state.prepare_training(ids).train_gpu(
         |batch| stream.windows(batch, stride),
         config.wdl.limit_cp,
         settings,
@@ -138,9 +137,11 @@ fn cpu(
     config: &Config,
     settings: &TrainingConfig,
 ) -> Result<Vec<Fit>> {
+    let batch = state.prepare_training(&ids);
     let frames = config.training_frames(&Targets::exact(ids), count)?;
-    state
-        .cpu_instances()
+    batch
+        .cpu
+        .into_iter()
         .filter(|(id, _)| frames[id.index()].height() > 0)
         .collect::<Vec<_>>()
         .into_par_iter()

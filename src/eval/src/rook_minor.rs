@@ -86,6 +86,15 @@ impl Evaluator for RookMinor {
         sign * i32::from(self.0[index])
     }
 
+    #[cfg(feature = "training")]
+    fn prepare_training<'a>(
+        &'a mut self,
+        id: crate::EvaluatorId,
+        batch: &mut crate::TrainingBatch<'a>,
+    ) {
+        batch.cpu.push((id, self));
+    }
+
     crate::persistence::weight_io!();
 }
 #[cfg(feature = "training")]

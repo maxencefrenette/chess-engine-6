@@ -177,7 +177,7 @@ fn tune(
         groups[row.board.evaluator_id().index()].push(row);
     }
     let mut state = EvalState::for_training();
-    let mut ids = Vec::new();
+    let mut batch = chess_eval::TrainingBatch::default();
     let mut prior: Vec<_> = EvaluatorId::all().map(|_| None).collect();
     let loss = |id: EvaluatorId, model: &dyn chess_eval::Evaluator| {
         groups[id.index()]
@@ -191,32 +191,23 @@ fn tune(
         }
         let old = Artifact::load(model, &id.weight_path(base))?;
         prior[id.index()] = Some((old, loss(id, model)));
-        if id.is_activity() {
-            ids.push(id);
-        }
+        model.prepare_training(id, &mut batch);
     }
-    let mut fits = if ids.is_empty() {
-        Vec::new()
-    } else {
-        state.train_gpu(
-            &ids,
-            |_| Ok((0..epochs).map(|_| Ok(set.train.clone()))),
-            limit,
-            cfg,
-            false,
-            set.name,
-        )?
-    };
+    let mut fits = batch.train_gpu(
+        |_| Ok((0..epochs).map(|_| Ok(set.train.clone()))),
+        limit,
+        cfg,
+        false,
+        set.name,
+    )?;
     for fit in &mut fits {
         fit.step
             .parameters
             .insert("epochs".into(), (epochs as i64).into());
     }
-    for (id, model) in state.cpu_instances() {
-        if prior[id.index()].is_some() {
-            let samples = frame(groups[id.index()].iter().copied())?;
-            fits.push(Fit::cpu(id, model, &samples, set.name, cfg, limit)?);
-        }
+    for (id, model) in batch.cpu {
+        let samples = frame(groups[id.index()].iter().copied())?;
+        fits.push(Fit::cpu(id, model, &samples, set.name, cfg, limit)?);
     }
     let mut fitted = Vec::new();
     let mut changed = std::collections::HashSet::new();

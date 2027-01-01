@@ -103,23 +103,7 @@ fn prepare(
     (data, counts)
 }
 
-// Different inference widths can participate in the same training pass.
-trait Trainable {
-    fn profile(&self) -> Profile;
-    fn width(&self) -> usize;
-    fn network(&self, seed: u64) -> Network;
-    fn update(&mut self, net: &Network) -> Result<()>;
-}
-
-impl<const W: usize> Trainable for Model<W> {
-    fn profile(&self) -> Profile {
-        self.profile
-    }
-
-    fn width(&self) -> usize {
-        W
-    }
-
+impl<const W: usize> Model<W> {
     fn network(&self, seed: u64) -> Network {
         if !self.table.is_empty() {
             return Network::from_model(self);
@@ -140,18 +124,33 @@ const EMA_DECAY: f32 = 0.6;
 const RATE_FLOOR: f32 = 0.025;
 const DECAY: f32 = 1.75;
 
-struct Route {
-    profile: Profile,
-    id: EvaluatorId,
+#[derive(Default)]
+pub struct TrainingBatch<'a> {
+    pub cpu: Vec<(EvaluatorId, &'a mut dyn crate::CpuTrainer)>,
+    routes: Vec<Route<'a>>,
 }
 
-impl Route {
-    fn finish(&self, state: &mut EvalState, trainer: Trainer) -> Result<()> {
+pub(in crate::activity) enum Target<'a> {
+    Wide(&'a mut Activity),
+    Narrow(&'a mut Narrow),
+}
+
+struct Route<'a> {
+    profile: Profile,
+    id: EvaluatorId,
+    target: Target<'a>,
+}
+
+impl Route<'_> {
+    fn finish(&mut self, trainer: Trainer) -> Result<()> {
         let factors = Factors::get(self.profile);
         let mut net = Network::zero(factors.rows);
         trainer.finish(&mut net)?;
         factors.fold(&mut net);
-        state.activity_mut(self.id).unwrap().update(&net)
+        match &mut self.target {
+            Target::Wide(model) => model.update(&net),
+            Target::Narrow(model) => model.update(&net),
+        }
     }
 }
 
@@ -192,21 +191,25 @@ impl EvalState {
         }
         state
     }
+}
 
-    fn activity_mut(&mut self, id: EvaluatorId) -> Option<&mut dyn Trainable> {
-        match id {
-            EvaluatorId::Narrow(i) => Some(&mut self.narrow[i as usize]),
-            EvaluatorId::General(i) => Some(&mut self.general[i as usize]),
-            EvaluatorId::Queenless(i) => Some(&mut self.queenless[i as usize]),
-            _ => None,
-        }
+impl<'a> TrainingBatch<'a> {
+    pub(in crate::activity) fn add(&mut self, id: EvaluatorId, target: Target<'a>) {
+        let profile = match &target {
+            Target::Wide(model) => model.profile,
+            Target::Narrow(model) => model.profile,
+        };
+        self.routes.push(Route {
+            id,
+            profile,
+            target,
+        });
     }
 
     /// Each model has its own optimizer. Reopen the input when device memory
     /// requires more than one batch of models.
     pub fn train_gpu<I>(
         &mut self,
-        ids: &[EvaluatorId],
         open_stream: impl Fn(&[EvaluatorId]) -> Result<I>,
         limit: i32,
         config: &TrainingConfig,
@@ -216,34 +219,28 @@ impl EvalState {
     where
         I: ExactSizeIterator<Item = Result<Vec<Sample>>> + Send,
     {
-        let mut results = Vec::with_capacity(ids.len());
+        let routes = &mut self.routes;
+        let total = routes.len();
+        if total == 0 {
+            return Ok(Vec::new());
+        }
+        let mut results = Vec::with_capacity(total);
         let mut counts = vec![0; EvaluatorId::all().count()];
-        let routes = ids
-            .iter()
-            .map(|&id| {
-                let model = self
-                    .activity_mut(id)
-                    .ok_or_else(|| anyhow::anyhow!("{} requires CPU training", id.name()))?;
-                Ok(Route {
-                    profile: model.profile(),
-                    id,
-                })
-            })
-            .collect::<Result<Vec<_>>>()?;
         let schedule = if cold { config.cold } else { config.warm };
         let mut gpu = Gpu::new(schedule, limit)?;
-        let mut remaining = routes.as_slice();
+        let mut remaining = routes.as_mut_slice();
         while !remaining.is_empty() {
             let n = batch_len(remaining, gpu.trainer_budget()?)?;
-            let (batch, rest) = remaining.split_at(n);
+            let first = total - remaining.len() + 1;
+            let (batch, rest) = remaining.split_at_mut(n);
             eprintln!(
                 "Training routes {}–{} of {}",
-                routes.len() - remaining.len() + 1,
-                routes.len() - rest.len(),
-                routes.len()
+                first,
+                total - rest.len(),
+                total
             );
             let ids: Vec<_> = batch.iter().map(|r| r.id).collect();
-            let hashes = self.train_routes(
+            let hashes = Self::train_routes(
                 batch,
                 &mut gpu,
                 open_stream(&ids)?,
@@ -257,7 +254,10 @@ impl EvalState {
                     continue;
                 }
                 let seed = config.seed;
-                let width = self.activity_mut(route.id).unwrap().width();
+                let width = match route.target {
+                    Target::Wide(_) => WIDTH,
+                    Target::Narrow(_) => NARROW_WIDTH,
+                };
                 let mut parameters = toml::toml! {
                     format = "ACT5"
                     profile = (format!("{:?}",route.profile))
@@ -305,8 +305,7 @@ impl EvalState {
     }
 
     fn train_routes(
-        &mut self,
-        routes: &[Route],
+        routes: &mut [Route],
         gpu: &mut Gpu,
         stream: impl ExactSizeIterator<Item = Result<Vec<Sample>>> + Send,
         limit: i32,
@@ -320,8 +319,10 @@ impl EvalState {
         let mut trainers = routes
             .iter()
             .map(|g| {
-                let model = self.activity_mut(g.id).unwrap();
-                let mut network = model.network(seed);
+                let mut network = match &g.target {
+                    Target::Wide(model) => model.network(seed),
+                    Target::Narrow(model) => model.network(seed),
+                };
                 network
                     .table
                     .resize(Factors::get(g.profile).rows, [0.; WIDTH]);
@@ -378,19 +379,32 @@ impl EvalState {
             }
             Ok(())
         })?;
-        for (route, trainer) in routes.iter().zip(trainers) {
-            route.finish(self, trainer)?;
+        for (route, trainer) in routes.iter_mut().zip(trainers) {
+            route.finish(trainer)?;
         }
         Ok(hashes)
     }
 }
 
 #[test]
+fn every_trainable_evaluator_registers_one_job() {
+    let mut state = EvalState::for_training();
+    let ids: Vec<_> = EvaluatorId::trainable().collect();
+    let batch = state.prepare_training(&ids);
+    let gpu = batch.routes.iter().map(|r| r.id);
+    let cpu = batch.cpu.iter().map(|(id, _)| *id);
+    assert!(gpu.eq(ids.iter().copied().filter(|id| id.is_activity())));
+    assert!(cpu.eq(ids.iter().copied().filter(|id| !id.is_activity())));
+}
+
+#[test]
 fn batches_use_actual_model_sizes() {
     let mut ids = EvaluatorId::trainable();
-    let routes = [Profile::Opening, Profile::Attack].map(|profile| Route {
-        profile,
+    let mut models = [Profile::Opening, Profile::Attack].map(Activity::new);
+    let routes = models.each_mut().map(|model| Route {
+        profile: model.profile,
         id: ids.next().unwrap(),
+        target: Target::Wide(model),
     });
     let first = Trainer::bytes(Profile::Opening);
     let both = first + Trainer::bytes(Profile::Attack);
@@ -403,11 +417,10 @@ fn batches_use_actual_model_sizes() {
 #[test]
 fn direct_compact_training_starts_with_four_mirrored_pairs() {
     let mut state = EvalState::for_training();
-    for seed in [
-        &mut state.general[0] as &mut dyn Trainable,
-        &mut state.queenless[0],
-        &mut state.narrow[0],
-    ] {
+    check(&mut state.general[0]);
+    check(&mut state.queenless[0]);
+    check(&mut state.narrow[0]);
+    fn check<const W: usize>(seed: &mut Model<W>) {
         let net = seed.network(4);
         let h = &net.dense;
         for j in 0..HIDDEN / 2 {
@@ -488,8 +501,7 @@ fn cuda_learns_independent_opening_and_endgame_targets() -> Result<()> {
         examples.map(|s| s.cross_entropy(state.evaluator(s.board.evaluator_id()), 300))
     };
     let initial = loss(&state);
-    let fits = state.train_gpu(
-        &ids,
+    let fits = state.prepare_training(&ids).train_gpu(
         |_| Ok(std::iter::once(Ok(examples.repeat(1024)))),
         300,
         &config,

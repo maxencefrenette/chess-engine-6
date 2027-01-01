@@ -30,6 +30,8 @@ mod single_pawn;
 mod training;
 mod trees;
 #[cfg(feature = "training")]
+pub use activity::TrainingBatch;
+#[cfg(feature = "training")]
 pub use training::TrainingConfig;
 
 pub use bitboard::EvalBoard;
@@ -73,6 +75,9 @@ pub trait CpuTrainer: Evaluator {
 }
 
 pub trait Evaluator: Send + Sync {
+    #[cfg(feature = "training")]
+    fn prepare_training<'a>(&'a mut self, _id: EvaluatorId, _batch: &mut TrainingBatch<'a>) {}
+
     fn eval(&self, board: &EvalBoard, white_to_move: bool) -> i32;
 
     #[cfg(any(test, feature = "runtime-weights"))]

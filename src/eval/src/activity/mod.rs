@@ -9,6 +9,8 @@ mod layer;
 mod layout;
 #[cfg(feature = "training")]
 mod train;
+#[cfg(feature = "training")]
+pub use train::gpu::TrainingBatch;
 
 use crate::{EvalBoard, Evaluator};
 use features::Features;
@@ -169,28 +171,42 @@ impl<const W: usize> Model<W> {
     }
 }
 
-impl<const W: usize> Evaluator for Model<W> {
-    fn eval(&self, board: &EvalBoard, white: bool) -> i32 {
-        let mut features = Features::new(&self.table);
-        features.fill(board, white, self.profile);
-        self.score(&features, self.residual(&features))
-    }
+macro_rules! evaluator {
+    ($model:ty, $kind:ident) => {
+        impl Evaluator for $model {
+            #[cfg(feature = "training")]
+            fn prepare_training<'a>(
+                &'a mut self,
+                id: crate::EvaluatorId,
+                batch: &mut TrainingBatch<'a>,
+            ) {
+                batch.add(id, train::gpu::Target::$kind(self));
+            }
+            fn eval(&self, board: &EvalBoard, white: bool) -> i32 {
+                let mut features = Features::new(&self.table);
+                features.fill(board, white, self.profile);
+                self.score(&features, self.residual(&features))
+            }
 
-    fn load_bytes(&mut self, bytes: &[u8]) -> anyhow::Result<()> {
-        let payload = crate::packed::unpack(bytes)?;
-        *self = Self::decode(self.profile, &payload)?;
-        Ok(())
-    }
+            fn load_bytes(&mut self, bytes: &[u8]) -> anyhow::Result<()> {
+                let payload = crate::packed::unpack(bytes)?;
+                *self = Self::decode(self.profile, &payload)?;
+                Ok(())
+            }
 
-    #[cfg(feature = "training")]
-    fn prepare(
-        &self,
-        path: &std::path::Path,
-        route: crate::EvaluatorId,
-    ) -> anyhow::Result<crate::Checkpoint> {
-        crate::Checkpoint::prepare(&self.encode_for(Some(route)), path)
-    }
+            #[cfg(feature = "training")]
+            fn prepare(
+                &self,
+                path: &std::path::Path,
+                route: crate::EvaluatorId,
+            ) -> anyhow::Result<crate::Checkpoint> {
+                crate::Checkpoint::prepare(&self.encode_for(Some(route)), path)
+            }
+        }
+    };
 }
+evaluator!(Activity, Wide);
+evaluator!(Narrow, Narrow);
 
 #[cfg(test)]
 mod tests {
