@@ -56,7 +56,6 @@ fn config(root: &Path, train_positions: usize, test_positions: usize) -> Scan {
             parquet: root.into(),
             train_positions,
             test_positions,
-            validation_only: false,
         },
         wdl: WdlConfig { limit_cp: 300 },
     }
@@ -80,7 +79,7 @@ fn capture_crosses_partitions_without_changing_split() -> Result<()> {
     let output = tmp.path().join("out");
     let bytes = fixture()?;
     fs::write(&input, &bytes)?;
-    convert(&input, &output, usize::MAX)?;
+    convert(&input, &output)?;
     assert_eq!(fs::read(&input)?, bytes);
     let config = config(&output, 26, 2);
     let mut rows = [[0; 2]; 2];
@@ -112,7 +111,7 @@ fn targeted_scan_skips_unrelated_piece_counts() -> Result<()> {
     let input = tmp.path().join("test.binpack");
     let output = tmp.path().join("out");
     fs::write(&input, fixture()?)?;
-    convert(&input, &output, usize::MAX)?;
+    convert(&input, &output)?;
     fs::remove_dir_all(output.join("piece_count=4"))?;
 
     let targets = Targets::exact(vec![Targets::source("KBPvKN")?]);
@@ -134,18 +133,17 @@ fn targeted_scan_skips_unrelated_piece_counts() -> Result<()> {
 }
 
 #[test]
-fn limit_and_sampling_keep_the_requested_splits() -> Result<()> {
+fn sampling_keeps_the_requested_splits() -> Result<()> {
     let tmp = tempfile::tempdir()?;
     let input = tmp.path().join("test.binpack");
     let output = tmp.path().join("out");
     fs::write(&input, fixture()?)?;
-    convert(&input, &output, 25)?;
-    // Cap ends halfway through sequence 13, so both of its rows are excluded.
-    assert_eq!(counts(&config(&output, 22, 2))?, [22, 2]);
-    assert!(counts(&config(&output, 23, 2)).is_err());
-    assert!(counts(&config(&output, 22, 3)).is_err());
+    convert(&input, &output)?;
+    assert_eq!(counts(&config(&output, 26, 2))?, [26, 2]);
+    assert!(counts(&config(&output, 27, 2)).is_err());
+    assert!(counts(&config(&output, 26, 3)).is_err());
     assert_eq!(counts(&config(&output, 7, 1))?, [7, 1]);
-    assert!(convert(&input, &output, 30).is_err());
+    assert!(convert(&input, &output).is_err());
     Ok(())
 }
 
@@ -156,18 +154,23 @@ fn conversion_publishes_complete_files_and_protects_existing_data() -> Result<()
     let output = tmp.path().join("out");
     let mut bytes = fixture()?.repeat(3);
     fs::write(&input, &bytes)?;
-    convert(&input, &output, usize::MAX)?;
-    let mut config = config(&output, 76, 8);
+    convert(&input, &output)?;
+    let config = config(&output, 76, 8);
     assert_eq!(counts(&config)?, [76, 8]);
-    assert!(convert(&input, &output, usize::MAX).is_err());
+    assert!(convert(&input, &output).is_err());
     fs::remove_file(output.join("piece_count=5/train.parquet"))?;
     assert!(counts(&config).is_err());
-    config.dataset.validation_only = true;
-    assert_eq!(counts(&config)?, [0, 8]);
+    let mut seen = 0;
+    config.for_each_validation_batch(&Targets::default(), |data| {
+        assert!(data.column("validation")?.bool()?.all());
+        seen += data.height();
+        Ok(())
+    })?;
+    assert_eq!(seen, 8);
     let another = tmp.path().join("other.binpack");
     bytes.pop();
     fs::write(&another, &bytes)?;
-    assert!(convert(&another, &tmp.path().join("bad"), usize::MAX).is_err());
+    assert!(convert(&another, &tmp.path().join("bad")).is_err());
     assert!(!tmp.path().join("bad").exists());
     Ok(())
 }
@@ -196,11 +199,10 @@ fn full_board_round_trips_through_six_planes() -> Result<()> {
     }
     let bytes = fs::read(&input)?;
     fs::write(&input, bytes.repeat(10))?;
-    convert(&input, &output, usize::MAX)?;
+    convert(&input, &output)?;
     let mut seen = 0;
-    let mut config = config(&output, 1, 1);
-    config.dataset.validation_only = true;
-    config.for_each_batch(&Targets::default(), |data| {
+    let config = config(&output, 1, 1);
+    config.for_each_validation_batch(&Targets::default(), |data| {
         let (b, _) = chess_eval::boards(&data)?.next().unwrap();
         assert_eq!((b.white, b.black), (0xffff, 0xffff << 48));
         assert_eq!(b.pawns, 0x00ff_0000_0000_ff00);
@@ -230,7 +232,7 @@ fn gpu_windows_resume_without_reading_other_partitions_or_test_rows() -> Result<
         data.extend(sequence(i)?);
     }
     fs::write(&input, data)?;
-    convert(&input, &output, usize::MAX)?;
+    convert(&input, &output)?;
     fs::remove_file(input)?;
     for n in [4, 5] {
         fs::remove_file(output.join(format!("piece_count={n}/test.parquet")))?;

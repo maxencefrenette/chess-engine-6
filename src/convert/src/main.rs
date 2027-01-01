@@ -10,7 +10,7 @@ use std::{
     path::{Path, PathBuf},
 };
 
-fn convert(input: &Path, output: &Path, limit: usize) -> Result<()> {
+fn convert(input: &Path, output: &Path) -> Result<()> {
     ensure!(
         !output.exists() || fs::read_dir(output)?.next().is_none(),
         "choose an empty output directory"
@@ -28,8 +28,7 @@ fn convert(input: &Path, output: &Path, limit: usize) -> Result<()> {
     let mut sequences = 0;
     let mut rows = 0;
     let t = std::time::Instant::now();
-    let mut done = false;
-    while !done {
+    loop {
         let bytes = chunks.by_ref().take(24).collect::<Result<Vec<_>>>()?;
         if bytes.is_empty() {
             break;
@@ -39,25 +38,11 @@ fn convert(input: &Path, output: &Path, limit: usize) -> Result<()> {
             .map(|b| Shard::decode(b))
             .collect::<Result<Vec<_>>>()?;
         let mut numbered = Vec::new();
-        for mut shard in shards {
-            let left = limit - rows;
-            if shard.rows.len() > left {
-                // Exclude the whole sequence containing the first omitted row.
-                let excluded = shard.rows[left].sequence;
-                shard
-                    .rows
-                    .truncate(shard.rows.partition_point(|r| r.sequence < excluded));
-                shard.sequences = excluded - 1;
-                done = true;
-            }
-            rows += shard.rows.len();
+        for shard in shards {
             let start = sequences;
             sequences += shard.sequences;
+            rows += shard.rows.len();
             numbered.push((start, shard));
-            if done || rows == limit {
-                done = true;
-                break;
-            }
         }
         // Preserve input order across chunks even when workers finish out of order.
         let groups = numbered
@@ -80,7 +65,7 @@ fn convert(input: &Path, output: &Path, limit: usize) -> Result<()> {
             t.elapsed().as_secs_f64()
         );
     }
-    ensure!(rows > 0, "no complete sequences fit in the position limit");
+    ensure!(rows > 0, "no positions in binpack");
     let mut splits = Vec::new();
     let mut pieces = Vec::new();
     let mut counts = Vec::new();
@@ -108,7 +93,6 @@ struct Config {
 }
 #[derive(serde::Deserialize)]
 struct Paths {
-    max_positions: Option<usize>,
     binpack: PathBuf,
     parquet: PathBuf,
 }
@@ -116,30 +100,23 @@ struct Paths {
 fn main() -> Result<()> {
     const USAGE: &str = "usage: chess-convert [input.binpack [output-directory]]";
     let mut args = std::env::args_os().skip(1).map(PathBuf::from);
-    let (input, output, limit) = match args.next() {
+    let (input, output) = match args.next() {
         Some(path) if path.as_os_str() == "-h" || path.as_os_str() == "--help" => {
-            println!(
-                "{USAGE}\nWith no arguments use [dataset] in config/eval.toml. Explicit paths convert the complete input."
-            );
+            println!("{USAGE}\nWith no arguments use [dataset] in config/eval.toml.");
             return Ok(());
         }
         Some(path) => (
             path,
             args.next()
                 .unwrap_or_else(|| PathBuf::from("data/positions")),
-            usize::MAX,
         ),
         None => {
             let config: Config = toml::from_str(&fs::read_to_string("config/eval.toml")?)?;
-            (
-                config.dataset.binpack,
-                config.dataset.parquet,
-                config.dataset.max_positions.unwrap_or(usize::MAX),
-            )
+            (config.dataset.binpack, config.dataset.parquet)
         }
     };
     ensure!(args.next().is_none(), "{USAGE}");
-    convert(&input, &output, limit)
+    convert(&input, &output)
         .with_context(|| format!("converting {} to {}", input.display(), output.display()))
 }
 

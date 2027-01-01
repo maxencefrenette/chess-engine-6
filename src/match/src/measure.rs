@@ -124,13 +124,12 @@ fn evaluate(
     mut metrics: BTreeMap<Experiment, Metrics>,
     inputs: &mut BTreeMap<Experiment, Measurement>,
 ) -> Result<()> {
-    let mut config = Config::load()?;
-    config.dataset.validation_only = true;
+    let config = Config::load()?;
     let limit = config.wdl.limit_cp;
     let engine = chess_init();
     let mut hash = blake3::Hasher::new();
     let mut n = 0;
-    config.for_each_batch(&Targets::default(), |frame| {
+    config.for_each_validation_batch(&Targets::default(), |frame| {
         for s in samples(&frame)? {
             let x = &s.board;
             let score = engine.eval(x, s.white_to_move);

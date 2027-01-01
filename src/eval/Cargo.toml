@@ -1,33 +1,33 @@
 [package]
 name = "chess-eval"
-version = "0.1.0"
+version.workspace = true
+publish.workspace = true
 edition.workspace = true
 
 [features]
-scoring = []
-frames = ["scoring", "dep:polars-core"]
+scoring = ["dep:polars-core"]
 experiment = []
 capture = []
 runtime-weights = []
 metadata = ["dep:serde", "dep:toml", "dep:blake3"]
-training = ["dep:cudarc", "dep:rayon", "runtime-weights", "metadata", "frames", "dep:tempfile", "polars-core/dtype-u16"]
+training = ["dep:cudarc", "dep:rayon", "runtime-weights", "metadata", "scoring", "dep:tempfile", "polars-core/dtype-u16"]
 
 [dependencies]
-blake3 = { version = "1", optional = true }
+anyhow.workspace = true
+blake3 = { workspace = true, optional = true }
+bytemuck = { workspace = true, features = ["derive", "min_const_generics", "must_cast"] }
 cudarc = { version = "0.19.10", optional = true, default-features = false, features = ["std", "cublas", "nvrtc", "dynamic-loading", "cuda-13020"] }
-rayon = { version = "1", optional = true }
-zstd = { version = "0.13", default-features = false }
-serde = { version = "1", features = ["derive"], optional = true }
-toml = { version = "0.9", default-features = false, features = ["parse", "serde", "display"], optional = true }
-tempfile = { version = "3", optional = true }
-polars-core = { version = "0.55.2", optional = true, default-features = false }
-anyhow = "1"
-bytemuck = { version = "1", features = ["derive", "must_cast", "min_const_generics"] }
 memmap2 = "0.9"
-shakmaty = "0.30"
+polars-core = { workspace = true, optional = true }
+rayon = { workspace = true, optional = true }
+serde = { workspace = true, optional = true }
+shakmaty.workspace = true
+tempfile = { workspace = true, optional = true }
+toml = { workspace = true, optional = true, features = ["display", "parse"] }
+zstd = { version = "0.13", default-features = false }
 
 [target.'cfg(target_os = "linux")'.dependencies]
-rustix = { version = "1", features = ["mm", "param"] }
+rustix = { workspace = true, features = ["mm", "param"] }
 
 [lib]
 # Rustdoc would also build the embedded engine for this crate, which has no doctests.

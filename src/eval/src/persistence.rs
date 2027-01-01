@@ -24,7 +24,7 @@ macro_rules! weight_io {
         }
 
         #[cfg(feature = "training")]
-        fn prepare(
+        fn prepare_checkpoint(
             &self,
             path: &std::path::Path,
             _route: crate::EvaluatorId,
@@ -114,7 +114,7 @@ mod tests {
         let path = dir.path().join("endgame/model.bin");
         let first = Activity::new(Profile::Attack);
         first
-            .prepare(&path, EvaluatorId::KRvKB)
+            .prepare_checkpoint(&path, EvaluatorId::KRvKB)
             .unwrap()
             .publish(artifact())
             .unwrap();
@@ -129,7 +129,7 @@ mod tests {
 
         let next = Narrow::new(Profile::Pawns);
         assert!(
-            next.prepare(&path, EvaluatorId::KRvKB)
+            next.prepare_checkpoint(&path, EvaluatorId::KRvKB)
                 .unwrap()
                 .publish(artifact())
                 .is_err()
@@ -190,7 +190,7 @@ mod tests {
         let mut model = RookMinor::default();
         let raw = model.encode();
         model
-            .prepare(&path, EvaluatorId::KRvKB)
+            .prepare_checkpoint(&path, EvaluatorId::KRvKB)
             .unwrap()
             .publish(artifact())
             .unwrap();

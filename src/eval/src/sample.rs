@@ -1,5 +1,4 @@
 use crate::{EvalBoard, Evaluator};
-#[cfg(feature = "frames")]
 use polars_core::prelude::*;
 
 #[derive(Clone, Copy)]
@@ -126,7 +125,6 @@ pub(super) fn to_cp(score: i32, units_per_pawn: f64) -> i32 {
 }
 
 /// Borrow the columns of a single contiguous position batch.
-#[cfg(feature = "frames")]
 pub fn boards(
     data: &DataFrame,
 ) -> anyhow::Result<impl ExactSizeIterator<Item = (EvalBoard, bool)> + '_> {
@@ -155,7 +153,6 @@ pub fn boards(
     }))
 }
 
-#[cfg(feature = "frames")]
 pub fn samples(data: &DataFrame) -> anyhow::Result<impl ExactSizeIterator<Item = Sample> + '_> {
     let targets = data.column("search_cp")?.i32()?.cont_slice()?;
     let units = data.column("units_per_pawn")?.f64()?.cont_slice()?;

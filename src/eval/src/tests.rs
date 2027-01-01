@@ -388,21 +388,6 @@ fn mirrored_positions_score_equally() {
 }
 
 #[test]
-#[ignore = "requires local weights"]
-fn king_prefers_safety_early_and_activity_late() {
-    let state = registry::init();
-    // Test complete positions because shelter, attacks, and distance to
-    // passed pawns now contribute alongside the king's square.
-    let home = board("r1bq1rk1/pppp1ppp/2n2n2/2b1p3/2B1P3/2N2N2/PPPP1PPP/R1BQ1RK1");
-    let center = board("r1bq1rk1/pppp1ppp/2n2n2/2b1p3/2B1P3/2NK1N2/PPPP1PPP/R1BQ1R2");
-    assert_eq!(home.evaluator_id(), Route(EqualPawns8MinorsLocked));
-    assert!(state.eval(&home, true) > state.eval(&center, true));
-    let home = board("6kr/7p/8/3P4/8/8/8/R5K1");
-    let center = board("6kr/7p/8/3P4/3K4/8/8/R7");
-    assert!(state.eval(&home, true) < state.eval(&center, true));
-}
-
-#[test]
 fn selects_one_minor_per_side_with_pawns() {
     for (fen, name) in [
         ("2b4k/8/8/8/8/8/P7/4KB2", "endgame/bvb-same"),

@@ -1,5 +1,6 @@
 //! Pass the candidate's exact sequence to the saved executable once. Only the
 //! evaluation loop is timed, never process startup, loading or pipe traffic.
+use super::baseline;
 use anyhow::{Context, Result, ensure};
 use chess_eval::{EvalBoard, EvalState, chess_evaluate};
 use std::{
@@ -87,7 +88,7 @@ pub fn worker() -> Result<()> {
     }
     if let Some(expected) = expected {
         ensure!(
-            super::fingerprint(files) == blake3::Hash::from_hex(&expected)?,
+            baseline::fingerprint(files) == blake3::Hash::from_hex(&expected)?,
             "baseline weights changed"
         );
     }
@@ -156,17 +157,17 @@ impl Drop for Worker {
 pub fn paired(
     weights: &std::path::Path,
     positions: &Positions,
-    baseline: &super::Provenance,
+    baseline: &baseline::Provenance,
     selected: &super::selection::Models,
 ) -> Result<Timing> {
-    let exe = std::path::Path::new(super::REPLAY).join("benchmark");
+    let exe = std::path::Path::new(baseline::REPLAY).join("benchmark");
     ensure!(
         blake3::hash(&std::fs::read(&exe)?) == blake3::Hash::from_hex(&baseline.executable_blake3)?,
         "baseline executable changed, refresh with --save-baseline"
     );
     let mut reference = Worker::start(
         Command::new(exe.canonicalize()?)
-            .current_dir(super::REPLAY)
+            .current_dir(baseline::REPLAY)
             .args(["--timing-worker-v1", "weights", &baseline.weights_blake3])
             .args(selected.keys()),
         positions,

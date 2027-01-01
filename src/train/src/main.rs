@@ -32,7 +32,7 @@ struct Args {
     /// Print available evaluator names and exit.
     #[arg(long, conflicts_with = "evaluators")]
     list: bool,
-    /// Evaluators, families, phases or training recipes (activity, trees, rook-minor). Defaults to all.
+    /// Exact evaluators, families (/* or -*), phases or recipes (activity, trees, rook-minor). Defaults to all.
     evaluators: Vec<String>,
 }
 
@@ -46,23 +46,16 @@ fn initialize(targets: &Targets, args: &Args) -> Result<(EvalState, Vec<Option<A
     let mut history = vec![None; EvaluatorId::all().count()];
     for (id, model) in state.instances().filter(|(id, _)| targets.matches(*id)) {
         let path = id.weight_path(&args.weights);
-        for path in [&path, &path.with_extension("toml")] {
-            ensure!(
-                !path.try_exists()? && !path.is_symlink(),
-                "refusing to overwrite {}. Use --weights <new-directory>",
-                path.display()
-            );
-        }
+        ensure!(
+            !Artifact::any_file_exists(&path)?,
+            "refusing to overwrite checkpoint {}. Use --weights <new-directory>",
+            path.display()
+        );
         if args.cold {
             continue;
         }
         let input = seed.unwrap_or(id).weight_path(dir);
-        if seed.is_some()
-            || args.from.is_some()
-            || input.try_exists()?
-            || input.is_symlink()
-            || input.with_extension("toml").try_exists()?
-        {
+        if seed.is_some() || args.from.is_some() || Artifact::any_file_exists(&input)? {
             inputs.push((id, model, input));
         }
     }
@@ -137,27 +130,18 @@ fn cpu(
     config: &Config,
     settings: &TrainingConfig,
 ) -> Result<Vec<Fit>> {
-    let batch = state.prepare_training(&ids);
+    let mut batch = state.prepare_training(&ids);
     let frames = config.training_frames(&Targets::exact(ids), count)?;
-    batch
-        .cpu
-        .into_iter()
-        .filter(|(id, _)| frames[id.index()].height() > 0)
-        .collect::<Vec<_>>()
-        .into_par_iter()
-        .map(|(id, model)| {
-            let mut fit = Fit::cpu(
-                id,
-                model,
-                &frames[id.index()],
-                &config.dataset.parquet.to_string_lossy(),
-                settings,
-                config.wdl.limit_cp,
-            )?;
-            fit.step.data.selection = toml::toml! {split="train" train_positions=(count)};
-            Ok(fit)
-        })
-        .collect()
+    let mut fits = batch.train_cpu(
+        |id| Ok(frames[id.index()].clone()),
+        config.wdl.limit_cp,
+        settings,
+        &config.dataset.parquet.to_string_lossy(),
+    )?;
+    for fit in &mut fits {
+        fit.step.data.selection = toml::toml! {split="train" train_positions=(count)};
+    }
+    Ok(fits)
 }
 
 fn main() -> Result<()> {
@@ -198,7 +182,7 @@ fn main() -> Result<()> {
                 let id = fit.id;
                 state
                     .evaluator(id)
-                    .prepare(&id.weight_path(&args.weights), id)
+                    .prepare_checkpoint(&id.weight_path(&args.weights), id)
             })
             .collect::<Result<Vec<_>>>()?;
         let now = Instant::now();

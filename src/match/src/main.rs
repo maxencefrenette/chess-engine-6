@@ -16,58 +16,60 @@ mod validation_metric;
 
 #[derive(serde::Deserialize)]
 struct Evals {
-    stockfish: Clock,
+    stockfish: MatchConfig,
     experiments: Experiments,
 }
 
 #[derive(serde::Deserialize)]
 struct Experiments {
-    latency: Clock,
-    validation_metric: ValidationMetricConfig,
+    latency: MatchConfig,
+    validation_metric: MatchConfig,
 }
 
 #[derive(serde::Deserialize)]
 #[serde(deny_unknown_fields)]
-struct Clock {
+struct MatchConfig {
     time_control: String,
-}
-
-#[derive(serde::Deserialize)]
-#[serde(deny_unknown_fields)]
-struct ValidationMetricConfig {
-    time_control: String,
-    opening_pairs: usize,
+    opening_pairs: std::num::NonZeroUsize,
 }
 
 impl Evals {
-    fn for_command(&self, command: &str) -> (&str, usize) {
-        let metric = &self.experiments.validation_metric;
+    fn load() -> Result<Self> {
+        let config = fs::read_to_string("config/eval.toml").context("reading config/eval.toml")?;
+        toml::from_str(&config).context("invalid config/eval.toml")
+    }
+
+    fn for_command(&self, command: &str) -> &MatchConfig {
         match command {
-            "validation-metric" => (&metric.time_control, metric.opening_pairs),
-            "latency" => (&self.experiments.latency.time_control, 100),
-            _ => (&self.stockfish.time_control, 100),
+            "validation-metric" => &self.experiments.validation_metric,
+            "latency" => &self.experiments.latency,
+            _ => &self.stockfish,
         }
     }
 }
 
 #[test]
-fn each_command_uses_its_configured_clock_even_for_control_games() {
+fn each_command_uses_its_own_pair_count_and_clock() {
     let config = r#"
         [stockfish]
         time_control = "1+0.01"
+        opening_pairs = 25
         [experiments.validation_metric]
         time_control = "2+0.02"
         opening_pairs = 45
         [experiments.latency]
         time_control = "3+0.03"
+        opening_pairs = 100
     "#;
     let config: Evals = toml::from_str(config).unwrap();
     for (command, clock, pairs) in [
-        ("match", "1+0.01", 100),
+        ("match", "1+0.01", 25),
         ("validation-metric", "2+0.02", 45),
         ("latency", "3+0.03", 100),
     ] {
-        assert_eq!(config.for_command(command), (clock, pairs));
+        let settings = config.for_command(command);
+        assert_eq!(settings.time_control, clock);
+        assert_eq!(settings.opening_pairs.get(), pairs);
     }
 }
 
@@ -111,14 +113,13 @@ fn main() -> Result<()> {
     let experiments = match args.as_slice() {
         #[cfg(feature = "calibration")]
         [name] if name == "metrics" => return measure::report(),
-        [name] if name == "history" => return results::history(),
         [name, changes @ ..] if name == "estimate" => return estimate(changes),
         [name, dirs @ ..] if name == "charts" => return validation_metric::report(dirs),
         [name, dirs @ ..] if name == "fit" => return fit::report(dirs, true),
         [name, values @ ..] if matches!(name.as_str(), "latency" | "validation-metric") => {
             ensure!(
                 cfg!(feature = "calibration"),
-                "run mise run match-{name} or enable the calibration feature"
+                "run mise run experiment-{name} or enable the calibration feature"
             );
             Experiment::levels(name, values)?
                 .into_iter()
@@ -127,41 +128,22 @@ fn main() -> Result<()> {
         }
         [] => vec![None],
         _ => anyhow::bail!(
-            "usage: chess-match [history | metrics | validation-metric | charts [match directories ...] | latency [ns ...] | fit [latency directories ...] | estimate [delta_wdl_nats delta_ns]]"
+            "usage: chess-match [metrics | validation-metric | charts [match directories ...] | latency [ns ...] | fit [latency directories ...] | estimate [delta_wdl_nats delta_ns]]"
         ),
     };
     play(experiments, args.first().map_or("match", String::as_str))
 }
 
-fn settings(command: &str) -> Result<(String, usize, usize)> {
-    let offset = env::var("PAIR_OFFSET")
-        .unwrap_or_else(|_| "0".into())
-        .parse()
-        .context("invalid PAIR_OFFSET")?;
-    for key in ["CONCURRENCY", "NODES", "SF_NODES", "TC", "SF_ELO"] {
-        ensure!(
-            env::var_os(key).is_none(),
-            "remove {key} to use the standard match settings"
-        );
-    }
-    let config = fs::read_to_string("config/eval.toml").context("reading config/eval.toml")?;
-    let config: Evals = toml::from_str(&config).context("invalid config/eval.toml")?;
-    let (clock, default_pairs) = config.for_command(command);
-    let clock = canonical_clock(clock).context("invalid time_control in config/eval.toml")?;
-    let pairs: usize = env::var("PAIRS")
-        .unwrap_or_else(|_| default_pairs.to_string())
-        .parse()
-        .context("invalid PAIRS")?;
-    ensure!(pairs > 0, "PAIRS must be positive");
+fn play(experiments: Vec<Option<Experiment>>, command: &str) -> Result<()> {
+    let config = Evals::load()?;
+    let settings = config.for_command(command);
+    let clock = canonical_clock(&settings.time_control)
+        .context("invalid time_control in config/eval.toml")?;
+    let pairs = settings.opening_pairs.get();
     ensure!(
         command != "validation-metric" || pairs >= 2,
         "validation-metric needs at least two opening pairs"
     );
-    Ok((clock, pairs, offset))
-}
-
-fn play(experiments: Vec<Option<Experiment>>, command: &str) -> Result<()> {
-    let (clock, pairs, offset) = settings(command)?;
     let engine = if experiments[0].is_some() {
         "build/stockfish-experiment"
     } else {
@@ -175,7 +157,7 @@ fn play(experiments: Vec<Option<Experiment>>, command: &str) -> Result<()> {
 
     let cpus = cores()?;
     let baseline = stockfish_path()?;
-    let fens = openings(pairs, offset)?;
+    let fens = openings(pairs, 0)?;
     let mut dirs = Vec::new();
     let snapshot = tempfile::tempdir_in("build")?;
     let engine_path = snapshot.path().canonicalize()?.join("Rust");
@@ -187,15 +169,7 @@ fn play(experiments: Vec<Option<Experiment>>, command: &str) -> Result<()> {
         if let Some(trial) = experiment {
             println!("Experiment {trial:?}");
         }
-        let dir = prepare(
-            &baseline,
-            &fens,
-            &cpus,
-            &clock,
-            &engine_path,
-            offset,
-            experiment,
-        )?;
+        let dir = prepare(&baseline, &fens, &cpus, &clock, &engine_path, experiment)?;
         #[cfg(feature = "calibration")]
         if let Some(trial) = experiment {
             let (noise, delay_ns) = trial.values();
@@ -203,7 +177,7 @@ fn play(experiments: Vec<Option<Experiment>>, command: &str) -> Result<()> {
                 kind: trial.kind().into(),
                 noise,
                 delay_ns,
-                offset,
+                offset: 0,
                 pairs,
                 measurement: measurements[&trial].clone(),
             };
@@ -237,7 +211,6 @@ fn prepare(
     cpus: &[String],
     clock: &str,
     engine: &Path,
-    offset: usize,
     experiment: Option<Experiment>,
 ) -> Result<PathBuf> {
     let revision = output(Command::new("git").args(["rev-parse", "HEAD"]))?;
@@ -266,7 +239,7 @@ fn prepare(
     fs::write(
         dir.join("manifest.txt"),
         format!(
-            "{revision}\n{status}\n{version}\nCPUs {list}, TC {clock}, opponent {OPPONENT}\nBook: {BOOK}, {pairs} positions at offset {offset}\n{hashes}\n"
+            "{revision}\n{status}\n{version}\nCPUs {list}, TC {clock}, opponent {OPPONENT}\nBook: {BOOK}, {pairs} positions at offset 0\n{hashes}\n"
         ),
     )?;
 

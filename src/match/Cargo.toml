@@ -1,22 +1,22 @@
 [package]
 name = "chess-match"
-version = "0.1.0"
+version.workspace = true
+publish.workspace = true
 edition.workspace = true
-publish = false
 
 [features]
 calibration = ["dep:chess-dataset", "dep:chess-eval", "dep:blake3"]
 
 [dependencies]
-tempfile = "3"
-blake3 = { version = "1", optional = true }
-chess-calibration = { path = "../calibration" }
-chess-dataset = { path = "../dataset", features = ["polars"], optional = true }
-chess-eval = { path = "../eval", features = ["experiment", "runtime-weights"], optional = true }
-anyhow = "1"
-fastrand = "2"
-serde = { version = "1", features = ["derive"] }
-toml = { version = "0.9", default-features = false, features = ["parse", "serde", "display"] }
+anyhow.workspace = true
+blake3 = { workspace = true, optional = true }
+chess-calibration.workspace = true
+chess-dataset = { workspace = true, optional = true }
+chess-eval = { workspace = true, optional = true, features = ["experiment", "runtime-weights"] }
+fastrand.workspace = true
+serde.workspace = true
+tempfile.workspace = true
+toml = { workspace = true, features = ["display", "parse"] }
 zip = { version = "9", default-features = false, features = ["deflate-flate2-zlib-rs"] }
 
 [lints]

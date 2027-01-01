@@ -58,7 +58,6 @@ pub fn visit(pgn: &str, player: &str, mut visit: impl FnMut(Root<'_>) -> Result<
     Ok(())
 }
 
-// Both trace capture and score comparisons use the same search budget.
 // Return the last scored info line for every root in order.
 pub fn replay<'a>(
     engine: &Path,

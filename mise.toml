@@ -22,21 +22,14 @@ description = "Build Stockfish with the Rust evaluator"
 depends = ["patch-stockfish"]
 run = '''
 set -eu
-features=""
-engine=stockfish-rust
-if [ "${CHESS_EVAL_CAPTURE:-0}" = 1 ]; then
-    features=capture
-    engine=stockfish-capture
-elif [ "${CHESS_EVAL_RUNTIME:-0}" = samples ]; then
-    features=runtime-weights
-    engine=stockfish-samples
-elif [ "${CHESS_EVAL_RUNTIME:-0}" = 1 ]; then
-    features=runtime-weights
-    engine=stockfish-runtime
-elif [ "${CHESS_EVAL_EXPERIMENT:-0}" = 1 ]; then
-    features=experiment
-    engine=stockfish-experiment
-fi
+case "${CHESS_EVAL_BUILD:-release}" in
+    release)    features=""; engine=stockfish-rust ;;
+    capture)    features=capture; engine=stockfish-capture ;;
+    runtime)    features=runtime-weights; engine=stockfish-runtime ;;
+    samples)    features=runtime-weights; engine=stockfish-samples ;;
+    experiment) features=experiment; engine=stockfish-experiment ;;
+    *) echo "Unknown CHESS_EVAL_BUILD mode" >&2; exit 1 ;;
+esac
 RUSTFLAGS="-C target-cpu=native" cargo build --release --locked -p chess-eval --target-dir target --features "$features"
 cbindgen --crate chess-eval --output build/chess_eval.h
 if [ "$engine" = stockfish-samples ]; then
@@ -54,9 +47,10 @@ cp "build/stockfish-src/src/$engine" "build/$engine"
 description = "Run workspace unit tests"
 run = "cargo test --workspace --all-features --locked"
 
-[tasks.test-weights]
-description = "Check locally trained models and their registered weight files"
-run = "cargo test --locked -p chess-eval --features metadata --lib -- --ignored"
+[tasks.test-gpu]
+tools = { "conda:cuda-toolkit" = "13.2.2" }
+description = "Check CUDA training and integer evaluation on synthetic positions"
+run = 'LD_LIBRARY_PATH="$(mise where conda:cuda-toolkit@13.2.2)/lib:${LD_LIBRARY_PATH:-}" cargo test --locked -p chess-eval --features training --lib cuda_ -- --ignored --test-threads=1'
 
 [tasks.lint]
 description = "Check Rust formatting and Clippy lints"
@@ -81,40 +75,40 @@ run = [
 [tasks.build-experiment]
 hide = true
 run = [
-  "CHESS_EVAL_EXPERIMENT=1 mise run build-stockfish",
+  "CHESS_EVAL_BUILD=experiment mise run build-stockfish",
   "git submodule update --init --checkout -- vendor/books",
 ]
 
-[tasks.match-validation-metric]
+[tasks.experiment-validation-metric]
 description = "Compare validation metrics with Elo across seven noise types and regenerate charts"
 depends = ["build-experiment"]
 run = "cargo run --quiet --release --locked -p chess-match --features calibration -- validation-metric"
 
-[tasks.match-metrics]
+[tasks.validation-metrics]
 description = "Measure all seven validation metrics for the current weights without playing games"
 run = "cargo run --quiet --release --locked -p chess-match --features calibration -- metrics"
 
-[tasks.match-charts]
+[tasks.chart-validation-metric]
 description = "Render the saved validation metric experiment or import a complete sweep of match directories"
 run = "cargo run --quiet --release --locked -p chess-match -- charts"
 
-[tasks.match-latency]
+[tasks.experiment-latency]
 description = "Measure Elo vs evaluation latency [delays in ns]"
 depends = ["build-experiment"]
 run = "cargo run --quiet --release --locked -p chess-match --features calibration -- latency"
 
-[tasks.match-fit]
+[tasks.chart-latency]
 description = "Redraw the saved latency fit or import matched latency directories"
 run = "cargo run --quiet --locked -p chess-match -- fit"
 
-[tasks.match-estimate]
+[tasks.estimate-elo]
 description = "Show Elo slopes or estimate a change [delta WDL cross-entropy in nats, delta ns/eval]"
 run = "cargo run --quiet --locked -p chess-match -- estimate"
 
 [tasks.capture-trace]
 description = "Record evaluation calls in data/search.trace [--games <Fastchess PGN>]"
 run = [
-  "CHESS_EVAL_CAPTURE=1 mise run build-stockfish",
+  "CHESS_EVAL_BUILD=capture mise run build-stockfish",
   'RUSTFLAGS="-C target-cpu=native" cargo run --quiet --release --locked -p chess-benchmark --bin capture --',
 ]
 
@@ -134,7 +128,7 @@ run = "cargo run --quiet --release --locked -p chess-convert --"
 [tasks.build-runtime]
 hide = true
 run = [
-  "CHESS_EVAL_RUNTIME=1 mise run build-stockfish",
+  "CHESS_EVAL_BUILD=runtime mise run build-stockfish",
   "git submodule update --init --checkout -- vendor/books",
 ]
 
@@ -143,15 +137,15 @@ description = "Generate Stockfish-labeled Parquet positions from config/datagen.
 depends = ["build-runtime"]
 run = 'RUSTFLAGS="-C target-cpu=native" cargo run --quiet --release --locked -p chess-datagen -- generate'
 
-[tasks.match-validation-dataset]
+[tasks.experiment-validation-dataset]
 tools = { "conda:cuda-toolkit" = "13.2.2" }
 description = "Generate validation candidates, fine-tune current weights, play paired matches and compare predictions"
 depends = ["build-runtime"]
 run = [
-  "CHESS_EVAL_RUNTIME=samples mise run build-stockfish",
+  "CHESS_EVAL_BUILD=samples mise run build-stockfish",
   'LD_LIBRARY_PATH="$(mise where conda:cuda-toolkit@13.2.2)/lib:${LD_LIBRARY_PATH:-}" RUSTFLAGS="-C target-cpu=native" cargo run --quiet --release --locked -p chess-datagen -- experiment',
 ]
 
-[tasks.validation-dataset-chart]
+[tasks.chart-validation-dataset]
 description = "Redraw the validation dataset comparison from saved measurements"
 run = 'RUSTFLAGS="-C target-cpu=native" cargo run --quiet --release --locked -p chess-datagen -- chart'

@@ -31,8 +31,6 @@ pub struct Dataset {
     pub parquet: PathBuf,
     pub train_positions: usize,
     pub test_positions: usize,
-    #[serde(skip)]
-    pub validation_only: bool,
 }
 
 impl Config {
@@ -63,11 +61,15 @@ impl Config {
             ("train", self.dataset.train_positions),
             ("test", self.dataset.test_positions),
         ];
-        self.visit(
-            targets,
-            &splits[usize::from(self.dataset.validation_only)..],
-            visit,
-        )
+        self.visit(targets, &splits, visit)
+    }
+
+    pub fn for_each_validation_batch(
+        &self,
+        targets: &Targets,
+        visit: impl FnMut(DataFrame) -> Result<()>,
+    ) -> Result<()> {
+        self.visit(targets, &[("test", self.dataset.test_positions)], visit)
     }
 
     fn visit(

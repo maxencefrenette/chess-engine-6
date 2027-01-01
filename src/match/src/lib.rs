@@ -62,6 +62,9 @@ pub fn openings(pairs: usize, offset: usize) -> Result<Vec<String>> {
         .skip(offset)
         .take(pairs)
         .collect::<io::Result<Vec<_>>>()?;
-    ensure!(lines.len() == pairs, "PAIRS exceeds the opening book");
+    ensure!(
+        lines.len() == pairs,
+        "requested opening slice exceeds the book"
+    );
     Ok(lines)
 }

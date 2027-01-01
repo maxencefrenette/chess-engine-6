@@ -3,7 +3,9 @@
 mod cuda;
 mod factors;
 use super::*;
-use crate::{EvalState, EvaluatorId, Fit, Sample, TrainingConfig, TrainingData, TrainingStep};
+use crate::{
+    EvalState, EvaluatorId, Fit, Sample, TrainingBatch, TrainingConfig, TrainingData, TrainingStep,
+};
 use cuda::{Gpu, Trainer};
 use factors::Factors;
 use rayon::prelude::*;
@@ -124,18 +126,12 @@ const EMA_DECAY: f32 = 0.6;
 const RATE_FLOOR: f32 = 0.025;
 const DECAY: f32 = 1.75;
 
-#[derive(Default)]
-pub struct TrainingBatch<'a> {
-    pub cpu: Vec<(EvaluatorId, &'a mut dyn crate::CpuTrainer)>,
-    routes: Vec<Route<'a>>,
-}
-
 pub(in crate::activity) enum Target<'a> {
     Wide(&'a mut Activity),
     Narrow(&'a mut Narrow),
 }
 
-struct Route<'a> {
+pub(crate) struct Route<'a> {
     profile: Profile,
     id: EvaluatorId,
     target: Target<'a>,

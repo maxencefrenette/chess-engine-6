@@ -3,9 +3,9 @@
 [Results](../../charts/validation-dataset.svg) · [Measurements](../../charts/validation-dataset.toml)
 
 ```sh
-mise run match-validation-dataset
-mise run match-validation-dataset -- --resume DIR
-mise run validation-dataset-chart
+mise run experiment-validation-dataset
+mise run experiment-validation-dataset -- --resume DIR
+mise run chart-validation-dataset
 ```
 
 The first command runs thousands of games. Set the budget in

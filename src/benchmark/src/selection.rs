@@ -1,6 +1,15 @@
 //! A full baseline keeps enough detail to compare any subset without rescoring it.
-use super::*;
+use super::{
+    Costs, Summary, Total, Training,
+    baseline::{Baseline, FILE, REPLAY, fingerprint},
+    weight_path,
+};
+use anyhow::{Context, Result, ensure};
+use chess_dataset::Targets;
 use chess_eval::Artifact;
+use chess_eval::EvaluatorId;
+use serde::{Deserialize, Serialize};
+use std::{collections::BTreeMap, fs, path::Path};
 
 #[derive(Default, Serialize, Deserialize)]
 pub struct Model {
@@ -13,10 +22,9 @@ pub struct Model {
 pub type Models = BTreeMap<String, Model>;
 
 pub fn changed(weights: &Path) -> Result<Option<Targets>> {
-    let old: Baseline = toml::from_str(
-        &fs::read_to_string(BASELINE).context("run benchmark --save-baseline first")?,
-    )
-    .context("refresh with --save-baseline first")?;
+    let old: Baseline =
+        toml::from_str(&fs::read_to_string(FILE).context("run benchmark --save-baseline first")?)
+            .context("refresh with --save-baseline first")?;
     ensure!(
         weights.is_dir(),
         "missing weights directory {}",

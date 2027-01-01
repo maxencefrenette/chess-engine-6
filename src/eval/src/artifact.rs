@@ -51,6 +51,18 @@ pub struct TrainingData {
 }
 
 impl Artifact {
+    /// Even an incomplete pair must block overwrites, fallback weights and implicit cold starts.
+    pub fn any_file_exists(path: &Path) -> std::io::Result<bool> {
+        for file in [path, &path.with_extension("toml")] {
+            match file.symlink_metadata() {
+                Ok(_) => return Ok(true),
+                Err(e) if e.kind() == std::io::ErrorKind::NotFound => (),
+                Err(e) => return Err(e),
+            }
+        }
+        Ok(false)
+    }
+
     pub fn read(path: &Path, weights: &[u8]) -> Result<Self> {
         let sidecar = path.with_extension("toml");
         let text = fs::read_to_string(&sidecar)
@@ -125,7 +137,7 @@ impl TrainingData {
             .update(&sample.units_per_pawn.to_le_bytes());
     }
 
-    pub fn from_frame(source: &str, frame: &polars_core::prelude::DataFrame) -> Result<Self> {
+    fn from_frame(source: &str, frame: &polars_core::prelude::DataFrame) -> Result<Self> {
         let mut hash = blake3::Hasher::new();
         for sample in crate::samples(frame)? {
             Self::hash_sample(&mut hash, &sample);
@@ -205,7 +217,7 @@ pub struct Fit {
 
 #[cfg(feature = "training")]
 impl Fit {
-    pub fn cpu(
+    pub(crate) fn cpu(
         id: crate::EvaluatorId,
         model: &mut dyn crate::CpuTrainer,
         frame: &polars_core::prelude::DataFrame,
@@ -251,6 +263,24 @@ mod tests {
         rook_minor::RookMinor,
         sample::test_frame,
     };
+
+    #[test]
+    fn partial_checkpoints_are_never_treated_as_missing() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("model.bin");
+        assert!(!Artifact::any_file_exists(&path).unwrap());
+        for extension in ["bin", "toml"] {
+            let file = path.with_extension(extension);
+            fs::write(&file, []).unwrap();
+            assert!(Artifact::any_file_exists(&path).unwrap());
+            fs::remove_file(file).unwrap();
+        }
+        #[cfg(unix)]
+        {
+            std::os::unix::fs::symlink("missing", path.with_extension("toml")).unwrap();
+            assert!(Artifact::any_file_exists(&path).unwrap());
+        }
+    }
 
     fn step(targets: &[i32]) -> TrainingStep {
         let frame = test_frame("4k3/8/8/8/8/8/4b3/R3K3 w - - 0 1", targets);

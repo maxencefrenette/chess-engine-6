@@ -1,3 +1,4 @@
+mod baseline;
 mod cost;
 mod selection;
 mod timing;
@@ -5,26 +6,13 @@ use anyhow::{Context, Result, ensure};
 use chess_dataset::{Config, Targets, Task};
 use chess_eval::{EvalBoard, EvalState, EvaluatorId, samples};
 use clap::Parser;
-use cost::Costs;
-use cost::Training;
+use cost::{Costs, Training};
 use serde::{Deserialize, Serialize};
 use std::{
-    collections::BTreeMap,
     fs,
     path::{Path, PathBuf},
 };
 use timing::latency;
-
-const REPLAY: &str = "results/benchmark/replay";
-const BASELINE: &str = "results/benchmark/baseline.toml";
-
-#[derive(Serialize, Deserialize)]
-struct Baseline {
-    #[serde(flatten)]
-    score: Score,
-    provenance: Provenance,
-    models: selection::Models,
-}
 
 #[derive(Serialize, Deserialize)]
 struct Score {
@@ -34,61 +22,20 @@ struct Score {
     trace_blake3: Option<String>,
     limit_cp: i32,
     validation_positions: usize,
+    validation_blake3: String,
     wdl_nats: f64,
     costs: Costs,
 }
 
-#[derive(Serialize, Deserialize)]
-struct Provenance {
-    commit: Option<String>,
-    created_utc: String,
-    weights: PathBuf,
-    weights_blake3: String,
-    executable_blake3: String,
-}
-
-fn fingerprint(files: BTreeMap<&str, blake3::Hash>) -> blake3::Hash {
-    // Stable across paths and registry reorderings.
-    let mut hash = blake3::Hasher::new();
-    for (name, digest) in files {
-        hash.update(name.as_bytes());
-        hash.update(&[0]);
-        hash.update(digest.as_bytes());
-    }
-    hash.finalize()
-}
-
-impl Provenance {
-    fn capture(
-        weights: PathBuf,
-        files: BTreeMap<&str, blake3::Hash>,
-        executable_blake3: String,
-    ) -> Self {
-        let commit = std::process::Command::new("git")
-            .args(["rev-parse", "HEAD"])
-            .output()
-            .ok()
-            .filter(|out| out.status.success())
-            .map(|out| String::from_utf8_lossy(&out.stdout).trim().to_owned());
-        Self {
-            commit,
-            created_utc: chrono::DateTime::<chrono::Utc>::from(std::time::SystemTime::now())
-                .to_rfc3339(),
-            weights,
-            weights_blake3: fingerprint(files).to_hex().to_string(),
-            executable_blake3,
-        }
-    }
-}
-
 impl Score {
-    fn change(&self, old: &Self) -> Result<f64> {
+    fn change(&self, old: &Self, full: bool) -> Result<f64> {
         ensure!(
             self.parquet == old.parquet
                 && self.test_positions == old.test_positions
                 && self.train_positions == old.train_positions
                 && self.limit_cp == old.limit_cp
-                && self.validation_positions == old.validation_positions,
+                && self.validation_positions == old.validation_positions
+                && (!full || self.validation_blake3 == old.validation_blake3),
             "baseline uses a different validation sample or WDL limit"
         );
         Ok(self.wdl_nats - old.wdl_nats)
@@ -146,6 +93,13 @@ struct Measurements {
     // Preserve validation order when a replay is not available.
     boards: Vec<(EvalBoard, bool)>,
     selected: selection::Models,
+    validation_blake3: String,
+}
+
+enum SampleSet<'a> {
+    BothSplits,
+    TestSplit,
+    File(&'a Path, Option<usize>),
 }
 
 fn score(
@@ -154,9 +108,10 @@ fn score(
     state: &EvalState,
     trace: bool,
     hash_samples: bool,
-    validation_file: Option<(&Path, Option<usize>)>,
+    sample_set: SampleSet<'_>,
 ) -> Result<Measurements> {
     let models: Vec<_> = EvaluatorId::all().map(|id| state.evaluator(id)).collect();
+    let mut validation_hash = blake3::Hasher::new();
     let mut hashes = hash_samples.then(|| vec![blake3::Hasher::new(); models.len()]);
     let mut boards = Vec::new();
     let mut rows: Vec<_> = EvaluatorId::all().map(|_| Summary::default()).collect();
@@ -177,11 +132,17 @@ fn score(
                 continue;
             }
             row.validation.add(error);
-            if let Some(hashes) = &mut hashes {
-                hashes[i]
-                    .update(bytemuck::bytes_of(&sample.board))
-                    .update(&[sample.white_to_move as u8])
-                    .update(&sample.search_cp.to_le_bytes());
+            if matches!(sample_set, SampleSet::BothSplits) {
+                let update = |h: &mut blake3::Hasher| {
+                    h.update(bytemuck::bytes_of(&sample.board))
+                        .update(&[sample.white_to_move as u8])
+                        .update(&sample.search_cp.to_le_bytes())
+                        .update(&sample.units_per_pawn.to_le_bytes());
+                };
+                update(&mut validation_hash);
+                if let Some(hashes) = &mut hashes {
+                    update(&mut hashes[i]);
+                }
             }
             if !trace {
                 boards.push((sample.board, sample.white_to_move));
@@ -189,12 +150,12 @@ fn score(
         }
         Ok(())
     };
-    if let Some((path, count)) = validation_file {
-        score_batch(chess_dataset::parquet::validation_file(
+    match sample_set {
+        SampleSet::File(path, count) => score_batch(chess_dataset::parquet::validation_file(
             path, targets, count,
-        )?)?;
-    } else {
-        config.for_each_batch(targets, score_batch)?;
+        )?)?,
+        SampleSet::TestSplit => config.for_each_validation_batch(targets, score_batch)?,
+        SampleSet::BothSplits => config.for_each_batch(targets, score_batch)?,
     }
     let selected = hashes
         .map(|hashes| selection::summary(targets, &rows, hashes))
@@ -203,6 +164,7 @@ fn score(
         rows,
         boards,
         selected,
+        validation_blake3: validation_hash.finalize().to_string(),
     })
 }
 
@@ -300,7 +262,7 @@ struct Args {
     /// Print available evaluator names and exit.
     #[arg(long, conflicts_with = "evaluators")]
     list: bool,
-    /// Evaluators, families, phases or training recipes (activity, trees, rook-minor). Defaults to all.
+    /// Exact evaluators, families (/* or -*), phases or recipes (activity, trees, rook-minor). Defaults to all.
     evaluators: Vec<String>,
 }
 
@@ -309,24 +271,22 @@ struct Models {
     sizes: Vec<usize>,
     uncompressed_bytes: u64,
     training: Option<Training>,
-    provenance: Option<Provenance>,
-    files: BTreeMap<&'static str, blake3::Hash>,
 }
 
 fn weight_path(id: EvaluatorId, weights: &Path) -> Result<PathBuf> {
     let path = id.weight_path(weights);
-    if weights != Path::new("weights")
-        && !path.try_exists()?
-        && !path.is_symlink()
-        && !path.with_extension("toml").try_exists()?
-    {
+    if weights != Path::new("weights") && !chess_eval::Artifact::any_file_exists(&path)? {
         return Ok(id.weight_path(Path::new("weights")));
     }
     Ok(path)
 }
 
-fn load_models(targets: &Targets, weights: &Path, snapshot: Option<&Path>) -> Result<Models> {
-    let defaults = std::path::Path::new("weights");
+fn load_models(
+    targets: &Targets,
+    weights: &Path,
+    mut snapshot: Option<&mut baseline::Snapshot>,
+) -> Result<Models> {
+    let defaults = Path::new("weights");
     ensure!(
         weights == defaults || weights.is_dir(),
         "missing weights directory {}",
@@ -336,7 +296,6 @@ fn load_models(targets: &Targets, weights: &Path, snapshot: Option<&Path>) -> Re
     let mut state = EvalState::empty();
     let mut uncompressed_bytes = 0;
     let mut sizes = vec![0; EvaluatorId::all().count()];
-    let mut files = BTreeMap::new();
     let mut training = Training::default();
     for (id, model) in state.instances().filter(|(id, _)| targets.matches(*id)) {
         let path = weight_path(id, weights)?;
@@ -351,12 +310,8 @@ fn load_models(targets: &Targets, weights: &Path, snapshot: Option<&Path>) -> Re
         sizes[id.index()] = bytes.len();
         uncompressed_bytes += chess_eval::uncompressed_weight_bytes(&bytes)?;
         training.add(metadata.training()?);
-        if let Some(dir) = snapshot {
-            let output = id.weight_path(&dir.join("weights"));
-            fs::create_dir_all(output.parent().unwrap())?;
-            fs::write(output.with_extension("toml"), toml::to_string(&metadata)?)?;
-            fs::write(output, &bytes)?;
-            files.insert(id.name(), blake3::Hash::from_hex(&metadata.hash)?);
+        if let Some(snapshot) = &mut snapshot {
+            snapshot.add(id, &bytes, &metadata)?;
         }
     }
     if weights != defaults {
@@ -366,25 +321,11 @@ fn load_models(targets: &Targets, weights: &Path, snapshot: Option<&Path>) -> Re
             weights.display()
         );
     }
-    let provenance = if let Some(dir) = snapshot {
-        let exe = dir.join("benchmark");
-        fs::copy(std::env::current_exe()?, &exe)?;
-        let digest = blake3::hash(&fs::read(&exe)?).to_hex().to_string();
-        Some(Provenance::capture(
-            weights.to_owned(),
-            files.clone(),
-            digest,
-        ))
-    } else {
-        None
-    };
     Ok(Models {
         state,
         sizes,
         uncompressed_bytes,
         training: training.nonempty(),
-        provenance,
-        files,
     })
 }
 
@@ -440,21 +381,19 @@ fn run(args: Args, targets: Targets, full: bool) -> Result<()> {
         validation,
         ..
     } = args;
-    let fast = fast || validation.is_some();
-    let snapshot = if save {
-        fs::create_dir_all("results/benchmark")?;
-        Some(tempfile::tempdir_in("results/benchmark")?)
-    } else {
-        None
+    let sample_set = match validation.as_deref() {
+        Some(file) => SampleSet::File(file, test_positions),
+        None if fast => SampleSet::TestSplit,
+        None => SampleSet::BothSplits,
     };
+    let fast = !matches!(sample_set, SampleSet::BothSplits);
+    let mut snapshot = save.then(baseline::Snapshot::new).transpose()?;
     let Models {
         state,
         sizes,
         uncompressed_bytes,
         training,
-        provenance,
-        files,
-    } = load_models(&targets, &weights, snapshot.as_ref().map(|d| d.path()))?;
+    } = load_models(&targets, &weights, snapshot.as_mut())?;
     let (positions, trace_blake3, trace_count) = if trace || trace_only {
         load_trace(&targets)?
     } else {
@@ -464,22 +403,22 @@ fn run(args: Args, targets: Targets, full: bool) -> Result<()> {
         measure(&state, &positions, true, fast);
         return Ok(());
     }
-    let mut config = Config::sample(train_positions, test_positions)?;
-    config.dataset.validation_only = fast;
+    let config = Config::sample(train_positions, test_positions)?;
     let limit = config.wdl.limit_cp;
-    let comparing = !save && !fast && fs::exists(BASELINE)?;
+    let comparing = !save && !fast && fs::exists(baseline::FILE)?;
     let started = std::time::Instant::now();
     let Measurements {
         mut rows,
         boards,
         selected,
+        validation_blake3,
     } = score(
         &config,
         &targets,
         &state,
         trace,
         save || (comparing && !full),
-        validation.as_deref().map(|file| (file, test_positions)),
+        sample_set,
     )?;
     if fast {
         println!(
@@ -512,14 +451,15 @@ fn run(args: Args, targets: Targets, full: bool) -> Result<()> {
         limit_cp: limit,
         test_positions: config.dataset.test_positions,
         trace_blake3,
+        validation_blake3,
         validation_positions,
         wdl_nats,
     };
-    if !comparing || !compare(&current, &weights, timed, &selected, trace_count)? {
+    if !comparing || !baseline::compare(&current, &weights, timed, &selected, trace_count)? {
         measure(&state, timed, trace, fast);
     }
-    if let (Some(dir), Some(provenance)) = (snapshot, provenance) {
-        save_baseline(current, provenance, selected, files, dir)?;
+    if let Some(snapshot) = snapshot {
+        snapshot.save(&weights, current, selected)?;
     }
     if breakdown {
         for (i, (board, _)) in timed.iter().enumerate() {
@@ -527,32 +467,6 @@ fn run(args: Args, targets: Targets, full: bool) -> Result<()> {
         }
         report_breakdown(&state, &rows, timed, validation_positions, fast);
     }
-    Ok(())
-}
-
-fn save_baseline(
-    score: Score,
-    provenance: Provenance,
-    mut models: selection::Models,
-    files: BTreeMap<&str, blake3::Hash>,
-    dir: tempfile::TempDir,
-) -> Result<()> {
-    for (name, digest) in files {
-        models.get_mut(name).unwrap().weights = Some(digest.to_hex().to_string());
-    }
-    let baseline = Baseline {
-        score,
-        provenance,
-        models,
-    };
-    let text = toml::to_string(&baseline)?;
-    let previous = tempfile::tempdir_in("results/benchmark")?;
-    if fs::exists(REPLAY)? {
-        fs::rename(REPLAY, previous.path().join("replay"))?;
-    }
-    fs::rename(dir.path(), REPLAY)?;
-    fs::write(BASELINE, text)?;
-    println!("Saved {BASELINE} and replay files");
     Ok(())
 }
 
@@ -575,72 +489,6 @@ fn load_trace(targets: &Targets) -> Result<Trace> {
     ))
 }
 
-fn compare(
-    current: &Score,
-    weights: &Path,
-    timed: &[(EvalBoard, bool)],
-    selected: &selection::Models,
-    trace_count: usize,
-) -> Result<bool> {
-    let Ok(mut old) = toml::from_str::<Baseline>(&fs::read_to_string(BASELINE)?) else {
-        println!("Skipping Elo estimate: incompatible baseline, use --save-baseline to refresh");
-        return Ok(false);
-    };
-    let mut share = 1.;
-    if !selected.is_empty() {
-        share = current.validation_positions as f64 / old.score.validation_positions as f64;
-        if let Err(reason) = old.restrict(selected) {
-            println!("Skipping Elo estimate: {reason}");
-            return Ok(false);
-        }
-    }
-    let nats = match current.change(&old.score) {
-        Ok(value) => value,
-        Err(reason) => {
-            println!("Skipping Elo estimate: {reason}");
-            return Ok(false);
-        }
-    };
-    let p = &old.provenance;
-    println!(
-        "Baseline: {} at {}, {} ({})",
-        p.commit.as_deref().unwrap_or("unknown commit"),
-        p.created_utc,
-        p.weights.display(),
-        p.weights_blake3
-    );
-    let time_share = if trace_count > 0 {
-        timed.len() as f64 / trace_count as f64
-    } else {
-        share
-    };
-    if !selected.is_empty() {
-        println!(
-            "Projected overall impact assuming unchanged behavior elsewhere ({:.4}% validation, {:.4}% timing)",
-            share * 100.,
-            time_share * 100.
-        );
-    }
-    // The baseline stores model costs and validation loss. Both timing
-    // workers receive the same positions from the current run.
-    if current.trace_blake3 != old.score.trace_blake3 {
-        let source = if trace_count > 0 {
-            "on the current search trace"
-        } else {
-            "in validation order"
-        };
-        println!("Timing both builds {source}");
-    }
-    let delta = timing::paired(weights, timed, p, selected)?;
-    current.costs.compare(
-        &old.score.costs,
-        nats * share,
-        delta.scaled(time_share),
-        share,
-    )?;
-    Ok(true)
-}
-
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -656,21 +504,6 @@ mod tests {
             parse("--test-positions=8192").unwrap().test_positions,
             Some(8192)
         );
-    }
-
-    #[test]
-    fn fingerprint_tracks_file_contents_and_ignores_directory() {
-        let capture = |dir: &str, contents: &[u8]| {
-            Provenance::capture(
-                dir.into(),
-                BTreeMap::from([("endgame/KRvKB", blake3::hash(contents))]),
-                String::new(),
-            )
-            .weights_blake3
-        };
-        let original = capture("weights", b"first");
-        assert_eq!(original, capture("results/copy", b"first"));
-        assert_ne!(original, capture("weights", b"second"));
     }
 
     #[test]
@@ -728,6 +561,7 @@ mod tests {
             trace_blake3: None,
             limit_cp: 300,
             validation_positions: 42,
+            validation_blake3: "original".into(),
             wdl_nats: 0.75,
             costs: Costs {
                 weighted_mib: 1.,
@@ -736,19 +570,23 @@ mod tests {
             },
         };
         let stored = toml::to_string(&old).unwrap();
-        assert!(toml::from_str::<Baseline>(&stored).is_err());
+        assert!(toml::from_str::<baseline::Baseline>(&stored).is_err());
         let mut new: Score = toml::from_str(&stored).unwrap();
         new.wdl_nats -= 0.125;
-        assert_eq!(new.change(&old).unwrap(), -0.125);
+        assert_eq!(new.change(&old, true).unwrap(), -0.125);
+        new.validation_blake3 = "different".into();
+        assert!(new.change(&old, true).is_err());
+        assert!(new.change(&old, false).is_ok());
+        new.validation_blake3.clone_from(&old.validation_blake3);
         new.test_positions = 1;
-        assert!(new.change(&old).is_err());
+        assert!(new.change(&old, true).is_err());
         new.test_positions = 0;
         new.trace_blake3 = Some("trace".into());
-        assert_eq!(new.change(&old).unwrap(), -0.125);
+        assert_eq!(new.change(&old, true).unwrap(), -0.125);
         new.train_positions += 1;
-        assert!(new.change(&old).is_err());
+        assert!(new.change(&old, true).is_err());
         new.train_positions = old.train_positions;
         new.limit_cp -= 1;
-        assert!(new.change(&old).is_err());
+        assert!(new.change(&old, true).is_err());
     }
 }

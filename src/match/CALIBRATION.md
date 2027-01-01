@@ -20,7 +20,7 @@ or close calls. `--fast` skips baseline comparison.
 Predicted Elo combines changes in validation WDL cross-entropy and
 [paired latency](../benchmark/src/timing.rs). Adjusted Elo also subtracts
 changes in [costs](../benchmark/src/cost.rs), including cumulative
-[training costs](../eval/TRAINING.md#weight-history). The reported range
+[training costs](../eval/TRAINING.md). The reported range
 covers timing variation alone.
 
 ## Recalibrating
@@ -30,12 +30,12 @@ Recheck the latency slope when changing hardware or time control.
 
 | Experiment | Play matches | Redraw saved data |
 | --- | --- | --- |
-| [Validation metric](../../charts/validation-metric.svg) | `mise run match-validation-metric` | `mise run match-charts` |
-| [Latency](../../charts/latency.svg) | `mise run match-latency` | `mise run match-fit` |
-| [Validation dataset](../datagen/VALIDATION.md) | `mise run match-validation-dataset` | `mise run validation-dataset-chart` |
+| [Validation metric](../../charts/validation-metric.svg) | `mise run experiment-validation-metric` | `mise run chart-validation-metric` |
+| [Latency](../../charts/latency.svg) | `mise run experiment-latency` | `mise run chart-latency` |
+| [Validation dataset](../datagen/VALIDATION.md) | `mise run experiment-validation-dataset` | `mise run chart-validation-dataset` |
 
 For a standalone estimate, pass candidate minus baseline in nats and ns per evaluation.
 
 ```sh
-mise run match-estimate -- -0.01 100
+mise run estimate-elo -- -0.01 100
 ```

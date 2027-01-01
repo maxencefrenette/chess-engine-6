@@ -20,7 +20,6 @@ fn chunk_header(file: &mut File, start: u64, len: u64) -> Result<([u8; 8], u64)>
     Ok((header, end))
 }
 
-/// Read consecutive chunks without indexing the unused tail of a capped input.
 pub fn chunks(mut file: File) -> Result<impl Iterator<Item = Result<Vec<u8>>>> {
     let len = file.metadata()?.len();
     let mut start = 0;

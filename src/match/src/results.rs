@@ -1,10 +1,6 @@
-use crate::{OPPONENT, RESULTS};
+use crate::OPPONENT;
 use anyhow::{Context, Result, ensure};
-use std::{
-    collections::{HashMap, HashSet},
-    fs,
-    path::Path,
-};
+use std::collections::{HashMap, HashSet};
 
 // Fastchess writes games in completion order. Match by round and color.
 // Return one score per opening in book order, averaged over both colors.
@@ -57,36 +53,6 @@ pub fn verify_as(pgn: &str, fens: &[String], clock: &str, player: &str) -> Resul
     }
     ensure!(seen.len() == 2 * fens.len(), "incomplete pairs");
     Ok(points)
-}
-
-pub fn history() -> Result<()> {
-    if !Path::new(RESULTS).exists() {
-        return Ok(());
-    }
-    let mut reports = Vec::new();
-    for entry in fs::read_dir(RESULTS)? {
-        let entry = entry?;
-        let report = entry.path().join("summary.txt");
-        if !entry.path().join("experiment.toml").exists()
-            && entry.file_name().to_string_lossy().ends_with("-full")
-            && report.is_file()
-        {
-            reports.push(report);
-        }
-    }
-    reports.sort();
-    for report in reports {
-        println!("{}", report.display());
-        for line in fs::read_to_string(report)?.lines() {
-            if line.starts_with("Results of ")
-                || line.starts_with("Elo:")
-                || line.starts_with("Games:")
-            {
-                println!("{line}");
-            }
-        }
-    }
-    Ok(())
 }
 
 #[cfg(test)]

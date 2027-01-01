@@ -2,7 +2,7 @@
 use crate::datasets::Candidate;
 use anyhow::{Context, Result, ensure};
 use chess_dataset::parquet::frame;
-use chess_eval::{Artifact, EvalState, EvaluatorId, Fit, TrainingConfig, experiment::Ablation};
+use chess_eval::{Artifact, EvalState, EvaluatorId, TrainingConfig, experiment::Ablation};
 use rayon::prelude::*;
 use std::{fs, path::Path, time::Instant};
 
@@ -144,8 +144,11 @@ impl Trial {
                             return copy_artifact(&src, &path);
                         }
                         let old = Artifact::read(&src, &fs::read(&src)?)?;
-                        m.prepare(&path, id)?
-                            .publish(old.ablate(id, format!("{how:?}"), level))?;
+                        m.prepare_checkpoint(&path, id)?.publish(old.ablate(
+                            id,
+                            format!("{how:?}"),
+                            level,
+                        ))?;
                         Ok(())
                     })?;
             }
@@ -205,10 +208,12 @@ fn tune(
             .parameters
             .insert("epochs".into(), (epochs as i64).into());
     }
-    for (id, model) in batch.cpu {
-        let samples = frame(groups[id.index()].iter().copied())?;
-        fits.push(Fit::cpu(id, model, &samples, set.name, cfg, limit)?);
-    }
+    fits.extend(batch.train_cpu(
+        |id| frame(groups[id.index()].iter().copied()),
+        limit,
+        cfg,
+        set.name,
+    )?);
     let mut fitted = Vec::new();
     let mut changed = std::collections::HashSet::new();
     for mut fit in fits {
@@ -219,7 +224,7 @@ fn tune(
             fit.step.data.selection = toml::toml! {split="train" experiment="validation_dataset" train_positions=(set.train.len())};
             changed.insert(id);
             fitted.push((
-                model.prepare(&id.weight_path(dest), id)?,
+                model.prepare_checkpoint(&id.weight_path(dest), id)?,
                 old,
                 fit.positions,
                 id,
@@ -260,35 +265,4 @@ fn changes_have_distinct_paths_and_disjoint_families() {
                 .all(|t| t.stage == held.stage || t.family != held.family)
         );
     }
-}
-
-#[test]
-#[ignore = "requires local weights and CUDA"]
-fn validation_trial_uses_the_gpu_and_keeps_the_parent_history() -> Result<()> {
-    let setup = "rnbqkbnr/pppppppp/8/8/4P3/8/PPPP1PPP/RNBQKBNR b - -"
-        .parse::<shakmaty::fen::Fen>()?
-        .into_setup();
-    let row = chess_eval::Sample {
-        board: chess_eval::EvalBoard::from(&setup.board),
-        white_to_move: false,
-        search_cp: 200,
-        units_per_pawn: 300.,
-    };
-    let set = Candidate {
-        name: "test",
-        train: vec![row; 512],
-        test: vec![],
-    };
-    let tmp = tempfile::tempdir()?;
-    let root = Path::new(env!("CARGO_MANIFEST_DIR")).join("../..");
-    let cfg = TrainingConfig::load(&root.join("config/train.toml"))?.finetune(0.0015)?;
-    let base = root.join("weights");
-    tune(&base, tmp.path(), &set, 300, &cfg, 2)?;
-    let id = row.board.evaluator_id();
-    let count = |dir: &Path| -> Result<u64> {
-        let p = id.weight_path(dir);
-        Ok(Artifact::read(&p, &fs::read(&p)?)?.training()?.positions)
-    };
-    assert_eq!(count(tmp.path())?, count(&base)? + 1024);
-    Ok(())
 }

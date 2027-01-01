@@ -10,7 +10,7 @@ mod layout;
 #[cfg(feature = "training")]
 mod train;
 #[cfg(feature = "training")]
-pub use train::gpu::TrainingBatch;
+pub(crate) use train::gpu::Route;
 
 use crate::{EvalBoard, Evaluator};
 use features::Features;
@@ -178,7 +178,7 @@ macro_rules! evaluator {
             fn prepare_training<'a>(
                 &'a mut self,
                 id: crate::EvaluatorId,
-                batch: &mut TrainingBatch<'a>,
+                batch: &mut crate::TrainingBatch<'a>,
             ) {
                 batch.add(id, train::gpu::Target::$kind(self));
             }
@@ -195,7 +195,7 @@ macro_rules! evaluator {
             }
 
             #[cfg(feature = "training")]
-            fn prepare(
+            fn prepare_checkpoint(
                 &self,
                 path: &std::path::Path,
                 route: crate::EvaluatorId,

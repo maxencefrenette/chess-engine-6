@@ -1,7 +1,44 @@
-//! Settings used only while fitting models. Model dimensions belong to the binary format.
+//! Batch registration and fitting settings.
+use crate::{Evaluator, EvaluatorId, Fit};
 use anyhow::{Context, Result, ensure};
+use polars_core::prelude::DataFrame;
+use rayon::prelude::*;
 use serde::Deserialize;
 use std::{fs, path::Path};
+
+pub(crate) trait CpuTrainer: Evaluator {
+    fn training_parameters(&self, config: &TrainingConfig) -> Result<toml::Table>;
+    fn train_cpu(&mut self, samples: &DataFrame, limit: i32, config: &TrainingConfig)
+    -> Result<()>;
+}
+
+#[derive(Default)]
+pub struct TrainingBatch<'a> {
+    pub(crate) cpu: Vec<(EvaluatorId, &'a mut dyn CpuTrainer)>,
+    pub(crate) routes: Vec<crate::activity::Route<'a>>,
+}
+
+impl TrainingBatch<'_> {
+    pub fn train_cpu(
+        &mut self,
+        frame: impl Fn(EvaluatorId) -> Result<DataFrame> + Sync,
+        limit: i32,
+        config: &TrainingConfig,
+        source: &str,
+    ) -> Result<Vec<Fit>> {
+        self.cpu
+            .par_iter_mut()
+            .filter_map(|(id, model)| {
+                let rows = match frame(*id) {
+                    Ok(rows) if rows.height() == 0 => return None,
+                    Ok(rows) => rows,
+                    Err(error) => return Some(Err(error)),
+                };
+                Some(Fit::cpu(*id, *model, &rows, source, config, limit))
+            })
+            .collect()
+    }
+}
 
 #[derive(Deserialize)]
 #[serde(deny_unknown_fields)]
@@ -55,8 +92,8 @@ pub(crate) struct RookMinorConfig {
 }
 
 impl TrainingConfig {
-    pub fn cpu_positions(&self, id: crate::EvaluatorId) -> Option<usize> {
-        use crate::EvaluatorId::*;
+    pub fn cpu_positions(&self, id: EvaluatorId) -> Option<usize> {
+        use EvaluatorId::*;
         match id {
             SinglePawn(_) => Some(self.trees.train_positions),
             KRvKB | KRvKN => Some(self.rook_minor.train_positions),
@@ -64,7 +101,7 @@ impl TrainingConfig {
         }
     }
 
-    pub fn stride(&self, id: crate::EvaluatorId) -> Option<usize> {
+    pub fn stride(&self, id: EvaluatorId) -> Option<usize> {
         if !id.is_activity() {
             return None;
         }
@@ -99,8 +136,7 @@ impl TrainingConfig {
     }
 
     fn validate(&self) -> Result<()> {
-        let p = self;
-        for schedule in [p.cold, p.warm] {
+        for schedule in [self.cold, self.warm] {
             ensure!(
                 (1..=16384).contains(&schedule.batch_size) && schedule.target_batches > 0,
                 "invalid activity batch size"
@@ -113,29 +149,25 @@ impl TrainingConfig {
                 (0.0..=1.0).contains(&schedule.table_decay),
                 "table decay must be in [0, 1]"
             );
-        }
-        for rate in [
-            f64::from(p.cold.rate),
-            f64::from(p.cold.dense_multiplier),
-            f64::from(p.cold.epsilon),
-            f64::from(p.warm.rate),
-            f64::from(p.warm.dense_multiplier),
-            f64::from(p.warm.epsilon),
-            self.trees.learning_rate,
-        ] {
             ensure!(
-                rate.is_finite() && rate > 0.,
+                [schedule.rate, schedule.dense_multiplier, schedule.epsilon]
+                    .into_iter()
+                    .all(|x| x.is_finite() && x > 0.),
                 "optimizer parameters must be positive and finite"
             );
         }
-        let p = &self.trees;
         ensure!(
-            self.trees.train_positions > 0
+            self.trees.learning_rate.is_finite() && self.trees.learning_rate > 0.,
+            "tree learning rate must be positive and finite"
+        );
+        let trees = &self.trees;
+        ensure!(
+            trees.train_positions > 0
                 && self.rook_minor.train_positions > 0
-                && p.split_sample > 0
-                && p.split_regularization > 0
-                && p.leaf_regularization > 0
-                && p.min_bin_samples > 0
+                && trees.split_sample > 0
+                && trees.split_regularization > 0
+                && trees.leaf_regularization > 0
+                && trees.min_bin_samples > 0
                 && self.rook_minor.min_cell_samples > 0,
             "sample counts and regularization must be positive"
         );
@@ -187,7 +219,7 @@ fn sampling_uses_the_phase_of_each_neural_model() {
         middlegame: std::num::NonZeroUsize::new(3).unwrap(),
         endgame: std::num::NonZeroUsize::new(5).unwrap(),
     };
-    for id in crate::EvaluatorId::trainable() {
+    for id in EvaluatorId::trainable() {
         let expected = if !id.is_activity() {
             None
         } else if id.name().starts_with("openings/") {
@@ -208,15 +240,15 @@ fn cpu_recipes_have_separate_sample_counts() {
     config.rook_minor.train_positions = 200;
     let mut state = crate::EvalState::for_training();
     let mut ids = state
-        .prepare_training(&crate::EvaluatorId::trainable().collect::<Vec<_>>())
+        .prepare_training(&EvaluatorId::trainable().collect::<Vec<_>>())
         .cpu
         .into_iter()
         .map(|(id, _)| id)
         .collect::<Vec<_>>();
-    for id in crate::EvaluatorId::trainable() {
+    for id in EvaluatorId::trainable() {
         let expected = match id {
-            crate::EvaluatorId::SinglePawn(_) => Some(100),
-            crate::EvaluatorId::KRvKB | crate::EvaluatorId::KRvKN => Some(200),
+            EvaluatorId::SinglePawn(_) => Some(100),
+            EvaluatorId::KRvKB | EvaluatorId::KRvKN => Some(200),
             _ => None,
         };
         assert_eq!(config.cpu_positions(id), expected);

@@ -30,17 +30,13 @@ mod single_pawn;
 mod training;
 mod trees;
 #[cfg(feature = "training")]
-pub use activity::TrainingBatch;
-#[cfg(feature = "training")]
-pub use training::TrainingConfig;
+pub use training::{TrainingBatch, TrainingConfig};
 
 pub use bitboard::EvalBoard;
 #[cfg(feature = "training")]
 pub use sample::total_error;
 #[cfg(feature = "scoring")]
-pub use sample::{Sample, wdl_cross_entropy, win_rate_params};
-#[cfg(feature = "frames")]
-pub use sample::{boards, samples};
+pub use sample::{Sample, boards, samples, wdl_cross_entropy, win_rate_params};
 
 use activity::Activity;
 pub use registry::{EvaluatorId, GeneralId, NarrowId, QueenlessId, SinglePawnId};
@@ -64,15 +60,7 @@ pub extern "C" fn chess_init() -> &'static EvalState {
 }
 
 #[cfg(feature = "training")]
-pub trait CpuTrainer: Evaluator {
-    fn training_parameters(&self, config: &TrainingConfig) -> anyhow::Result<toml::Table>;
-    fn train_cpu(
-        &mut self,
-        samples: &polars_core::prelude::DataFrame,
-        limit: i32,
-        config: &TrainingConfig,
-    ) -> anyhow::Result<()>;
-}
+use training::CpuTrainer;
 
 pub trait Evaluator: Send + Sync {
     #[cfg(feature = "training")]
@@ -93,7 +81,7 @@ pub trait Evaluator: Send + Sync {
     }
 
     #[cfg(feature = "training")]
-    fn prepare(
+    fn prepare_checkpoint(
         &self,
         _path: &std::path::Path,
         _route: crate::EvaluatorId,
@@ -144,7 +132,7 @@ impl Evaluator for EvalState {
 
 #[unsafe(no_mangle)]
 pub extern "C" fn chess_evaluate(state: &EvalState, board: &EvalBoard, white_to_move: bool) -> i32 {
-    #[cfg(all(feature = "capture", not(feature = "runtime-weights")))]
+    #[cfg(all(feature = "capture", not(any(test, feature = "runtime-weights"))))]
     {
         use std::io::{BufWriter, Write};
         thread_local! {

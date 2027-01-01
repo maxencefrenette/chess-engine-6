@@ -1,4 +1,4 @@
-//! The offline benchmark and match-estimate use the same calibrated slopes.
+//! The offline benchmark and estimate-elo use the same calibrated slopes.
 use anyhow::{Result, ensure};
 
 mod fit;

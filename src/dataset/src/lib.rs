@@ -1,14 +1,9 @@
 use chess_eval::{EvalBoard, Sample};
 
-#[cfg(feature = "polars")]
 pub mod parquet;
-#[cfg(feature = "polars")]
 mod targets;
-#[cfg(feature = "polars")]
-pub use targets::{Targets, Task};
-
-#[cfg(feature = "polars")]
 pub use parquet::Config;
+pub use targets::{Targets, Task};
 
 /// Raw evaluator inputs, before Stockfish unit conversion and clipping.
 #[derive(Clone, Copy)]
@@ -39,21 +34,4 @@ impl Position {
         let (x, y) = (side(b.white), side(b.black));
         x.max(y) << 16 | x.min(y)
     }
-}
-
-// Both readers can reject unrelated material before building samples.
-// An empty selection or any unrestricted route needs every material class.
-#[cfg(feature = "polars")]
-fn selected_material(ids: &[chess_eval::EvaluatorId]) -> Vec<u32> {
-    let mut keys = Vec::new();
-    for id in ids {
-        let class = id.material_keys();
-        if class.is_empty() {
-            return Vec::new();
-        }
-        keys.extend_from_slice(class);
-    }
-    keys.sort_unstable();
-    keys.dedup();
-    keys
 }

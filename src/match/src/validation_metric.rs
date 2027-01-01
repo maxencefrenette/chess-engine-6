@@ -86,11 +86,6 @@ fn label(id: Experiment) -> &'static str {
 
 impl ValidationMetricExperiment {
     fn collect(dirs: &[String]) -> Result<Self> {
-        let prefix = std::env::var("PAIRS")
-            .ok()
-            .map(|s| s.parse())
-            .transpose()
-            .context("invalid PAIRS")?;
         let (conditions, batches) = fit::read(dirs)?;
         let levels = Experiment::levels("validation-metric", &[])?;
         let mut groups: BTreeMap<_, _> = batches.into_iter().map(|b| (b.experiment, b)).collect();
@@ -101,11 +96,16 @@ impl ValidationMetricExperiment {
         let control = groups
             .get(&Experiment::Control)
             .context("missing control")?;
+        // Imported sweeps can include additional pairs reserved for follow-up checks.
+        let pairs = crate::Evals::load()?
+            .experiments
+            .validation_metric
+            .opening_pairs
+            .get()
+            .min(groups.values().map(|g| g.run.pairs).min().unwrap());
         for group in groups.values() {
-            let n = prefix.unwrap_or(group.run.pairs);
             ensure!(
-                n <= group.run.pairs
-                    && (group.run.pairs == n || group.run.pairs == control.run.pairs),
+                group.run.pairs == pairs || group.run.pairs == control.run.pairs,
                 "invalid opening prefix or unmatched extra openings"
             );
         }
@@ -118,7 +118,7 @@ impl ValidationMetricExperiment {
             let run = group.run;
             let current = Setup {
                 offset: run.offset,
-                pairs: prefix.unwrap_or(run.pairs),
+                pairs,
                 sample: run.measurement.sample.context("missing test sample")?,
             };
             ensure!(

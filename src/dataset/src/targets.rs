@@ -21,10 +21,10 @@ impl Targets {
     }
 
     pub fn select(task: Task, names: Vec<String>, list: bool) -> Result<Option<Self>> {
-        let mut available: Vec<_> = EvaluatorId::trainable().collect();
-        if matches!(task, Task::Benchmark) {
-            available.extend(EvaluatorId::FIXED);
-        }
+        let available: Vec<_> = match task {
+            Task::Train => EvaluatorId::trainable().collect(),
+            Task::Benchmark => EvaluatorId::all().collect(),
+        };
         if list {
             for id in available {
                 println!("{}", id.name());
@@ -53,10 +53,6 @@ impl Targets {
     }
 
     pub fn source(name: &str) -> Result<EvaluatorId> {
-        // A family can also have a trainable fallback with the same name.
-        if let Some(id) = EvaluatorId::trainable().find(|id| id.name() == name) {
-            return Ok(id);
-        }
         let ids = Self::resolve(name, &EvaluatorId::trainable().collect::<Vec<_>>())?;
         ensure!(
             ids.len() == 1,
@@ -66,21 +62,28 @@ impl Targets {
     }
 
     fn resolve(name: &str, available: &[EvaluatorId]) -> Result<Vec<EvaluatorId>> {
+        if let Some(&id) = available.iter().find(|id| id.name() == name) {
+            return Ok(vec![id]);
+        }
+        let family = name.strip_suffix('*').filter(|s| s.ends_with(['/', '-']));
         let matches: Vec<_> = available
             .iter()
             .copied()
             .filter(|id| {
                 use EvaluatorId::{KRvKB, KRvKN, SinglePawn};
+                if let Some(prefix) = family {
+                    return id.name().starts_with(prefix);
+                }
                 match name {
                     "activity" => id.is_activity(),
                     "trees" => matches!(id, SinglePawn(_)),
                     "rook-minor" => matches!(id, KRvKB | KRvKN),
                     _ if name.starts_with('K') => id.name().rsplit('/').next() == Some(name),
-                    // Phase and family names include all their subdivisions.
+                    // Bare phase and directory names remain convenient selectors.
                     _ => id
                         .name()
                         .strip_prefix(name)
-                        .is_some_and(|suffix| suffix.is_empty() || suffix.starts_with(['/', '-'])),
+                        .is_some_and(|suffix| suffix.starts_with(['/', '-'])),
                 }
             })
             .collect();
@@ -111,12 +114,28 @@ impl Targets {
     }
 
     fn material_predicate(&self) -> Expr {
-        super::selected_material(&self.0)
+        selected_material(&self.0)
             .iter()
             .map(|&key| col("material").eq(lit(i64::from(key))))
             .reduce(Expr::or)
             .unwrap_or_else(|| lit(true))
     }
+}
+
+// Both readers can reject unrelated material before building samples.
+// An empty selection or any unrestricted route needs every material class.
+fn selected_material(ids: &[EvaluatorId]) -> Vec<u32> {
+    let mut keys = Vec::new();
+    for id in ids {
+        let class = id.material_keys();
+        if class.is_empty() {
+            return Vec::new();
+        }
+        keys.extend_from_slice(class);
+    }
+    keys.sort_unstable();
+    keys.dedup();
+    keys
 }
 
 #[cfg(test)]
@@ -139,7 +158,7 @@ mod tests {
             let count = recipes.iter().filter(|ids| ids.contains(&id)).count();
             assert_eq!(
                 count,
-                usize::from(!EvaluatorId::FIXED.contains(&id)),
+                usize::from(EvaluatorId::trainable().any(|trainable| trainable == id)),
                 "{}",
                 id.name()
             );
@@ -147,11 +166,20 @@ mod tests {
     }
 
     #[test]
-    fn family_source_selects_the_fallback_while_targets_include_children() {
+    fn exact_names_select_one_evaluator_and_wildcards_select_children() {
         let available: Vec<_> = EvaluatorId::trainable().collect();
-        let family = Targets::resolve("endgame/bvn", &available).unwrap();
+        let family = Targets::resolve("endgame/bvn/*", &available).unwrap();
         assert!(family.contains(&Queenless(KNPvKB)));
-        assert!(family.contains(&Queenless(BishopKnight)));
+        assert!(!family.contains(&Queenless(BishopKnight)));
+        assert_eq!(
+            Targets::resolve("endgame/bvn", &available).unwrap(),
+            [Queenless(BishopKnight)]
+        );
+        let name = "openings/25-32-unequal-material";
+        assert_eq!(Targets::resolve(name, &available).unwrap().len(), 1);
+        let children = Targets::resolve(&format!("{name}-*"), &available).unwrap();
+        assert!(children.len() > 1);
+        assert!(children.iter().all(|id| id.name() != name));
         assert_eq!(
             Targets::source("endgame/bvn").unwrap(),
             Queenless(BishopKnight)
@@ -174,8 +202,13 @@ mod tests {
             Targets::resolve("KRPvKR", &available).unwrap(),
             [Narrow(NarrowId::KRPvKR)]
         );
-        let rooks = Targets::resolve("endgame/rooks", &available).unwrap();
-        assert!(rooks.contains(&Queenless(Rooks8PlusP)));
+        let rooks = Targets::resolve("endgame/rooks/*", &available).unwrap();
+        assert!(!rooks.contains(&Queenless(Rooks8PlusP)));
+        assert!(
+            Targets::resolve("endgame/rooks-*", &available)
+                .unwrap()
+                .contains(&Queenless(Rooks8PlusP))
+        );
         assert!(rooks.contains(&Queenless(KRPPvKRP)));
         assert!(rooks.iter().all(|id| id.material_keys() == [0x0100_0100]));
         assert!(Targets::resolve("endgame/rook", &available).is_err());
@@ -229,7 +262,6 @@ mod tests {
 
     #[test]
     fn material_filter_uses_the_union_until_a_route_is_unrestricted() {
-        use crate::selected_material;
         let mut ids = vec![
             Queenless(KRPPvKRP),
             General(KQPvKQ),

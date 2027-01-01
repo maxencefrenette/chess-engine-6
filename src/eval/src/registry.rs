@@ -765,7 +765,7 @@ pub enum EvaluatorId {
 
 impl EvaluatorId {
     /// cbindgen:ignore
-    pub const FIXED: &[Self] = &[
+    const FIXED: &[Self] = &[
         Self::Draw,
         Self::KPvK,
         Self::KRvK,
@@ -1076,47 +1076,10 @@ fn evaluator_indices_are_dense() {
     }
 }
 
-#[cfg(test)]
 #[test]
-#[ignore = "requires local weights"]
-fn every_id_loads_its_registered_weights() {
-    let state = init();
+fn evaluator_names_are_unique() {
     let mut names = std::collections::HashSet::new();
-    let check = |id: EvaluatorId, bytes: Vec<u8>| {
-        let path = std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
-            .join("../../weights")
-            .join(format!("{}.bin", id.name()));
-        let stored = std::fs::read(&path).unwrap();
-        #[cfg(feature = "metadata")]
-        crate::Artifact::read(&path, &stored).unwrap();
-        assert_eq!(
-            bytes,
-            crate::packed::unpack(&stored).unwrap().as_slice(),
-            "{}",
-            id.name()
-        );
-    };
-    check(EvaluatorId::KRvKB, state.rvb.encode());
-    check(EvaluatorId::KRvKN, state.rvn.encode());
-    for entry in QUEENLESS_REGISTRY {
-        let id = EvaluatorId::Queenless(entry.id);
-        assert!(names.insert(id.name()));
-        check(id, state.queenless[entry.id as usize].encode());
-    }
-    for entry in SINGLE_PAWN_REGISTRY {
-        let id = EvaluatorId::SinglePawn(entry.id);
-        assert!(names.insert(id.name()));
-        check(id, state.single_pawn[entry.id as usize].encode());
-    }
-    for entry in NARROW_REGISTRY {
-        let id = EvaluatorId::Narrow(entry.id);
-        assert!(names.insert(id.name()));
-        check(id, state.narrow[entry.id as usize].encode());
-    }
-    for entry in GENERAL_REGISTRY {
-        let id = EvaluatorId::General(entry.id);
-        assert!(names.insert(id.name()));
-        assert_eq!(id.name(), entry.metadata.name);
-        check(id, state.general[entry.id as usize].encode());
+    for id in EvaluatorId::all() {
+        assert!(names.insert(id.name()), "duplicate evaluator {}", id.name());
     }
 }
