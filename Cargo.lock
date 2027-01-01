@@ -449,7 +449,6 @@ dependencies = [
  "chess-dataset",
  "chess-eval",
  "chess-match",
- "openings",
  "polars",
  "serde",
  "shakmaty",
@@ -516,6 +515,7 @@ name = "chess-match"
 version = "0.1.0"
 dependencies = [
  "anyhow",
+ "blake3",
  "fastrand",
  "openings",
  "serde",

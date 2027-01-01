@@ -5,8 +5,9 @@ mod sources;
 mod tree;
 
 use anyhow::{Result, ensure};
-use chess_datagen::games::{Engines, digest, weights_hash};
+use chess_datagen::weights_hash;
 use chess_eval::{EvalState, Sample};
+use chess_match::{Challenger, Engines, digest};
 use datasets::{Candidate, Settings};
 use rayon::prelude::*;
 use serde::{Deserialize, Serialize};
@@ -220,18 +221,23 @@ fn play(
             let repeat = i == rows.len();
             let trial = &mut rows[if repeat { 0 } else { i }];
             let model = dir.join("models").join(&trial.name);
-            ensure!(
-                weights_hash(&model)? == trial.weights,
-                "changed weights for {}",
-                trial.name
-            );
+            let hash = weights_hash(&model)?;
+            ensure!(hash == trial.weights, "changed weights for {}", trial.name);
             let name = if repeat {
                 "control-repeat"
             } else {
                 &trial.name
             };
             let out = dir.join(stage).join(name).join(batch.to_string());
-            let (fens, scores) = engines.play(&out, clock, draw, Some(&model))?;
+            let chess_match::MatchResult { fens, scores, .. } = engines.play(
+                &out,
+                clock,
+                draw,
+                Challenger::Runtime {
+                    weights: &model,
+                    hash,
+                },
+            )?;
             ensure!(
                 reference.get_or_insert_with(|| fens.clone()) == &fens,
                 "different openings for {name}"

@@ -7,22 +7,6 @@ use std::{
     process::Command,
 };
 
-pub struct Player<'a> {
-    pub name: &'a str,
-    pub path: &'a Path,
-    pub weights: Option<&'a Path>,
-}
-
-impl<'a> Player<'a> {
-    pub fn rust(path: &'a Path) -> Self {
-        Self {
-            name: "Rust",
-            path,
-            weights: None,
-        }
-    }
-}
-
 #[derive(Clone, Copy)]
 pub struct Perturbation {
     pub kind: &'static str,
@@ -45,9 +29,9 @@ impl Draw {
     }
 }
 
-pub fn play(
+pub(super) fn play(
     dir: &Path,
-    engine: Player<'_>,
+    (name, engine, weights): (&str, &Path, Option<&Path>),
     baseline: &Path,
     clock: &str,
     cpus: &[String],
@@ -61,7 +45,7 @@ pub fn play(
     let mut command = Command::new("fastchess");
     // A runtime-weights build reads this once, before its first search.
     command.env_remove("CHESS_EVAL_WEIGHTS");
-    if let Some(path) = engine.weights {
+    if let Some(path) = weights {
         command.env("CHESS_EVAL_WEIGHTS", path.canonicalize()?);
     }
     command
@@ -73,8 +57,8 @@ pub fn play(
         .env("CHESS_EVAL_DELAY_NS", delay.to_string())
         .current_dir(dir)
         .arg("-engine")
-        .arg(format!("cmd={}", engine.path.display()))
-        .arg(format!("name={}", engine.name))
+        .arg(format!("cmd={}", engine.display()))
+        .arg(format!("name={name}"))
         .arg("-engine")
         .arg(format!("cmd={}", baseline.display()))
         .arg(format!("name={OPPONENT}"))

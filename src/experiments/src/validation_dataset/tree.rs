@@ -2,9 +2,10 @@
 //! search. Retain the full FEN until after relabeling (castling, ep, rule 50).
 use anyhow::{Context, Result, ensure};
 use chess_benchmark::search;
-use chess_datagen::games::{digest, weights_hash};
+use chess_datagen::weights_hash;
 use chess_dataset::parquet::{frame, key, save};
 use chess_eval::{EvalBoard, Sample, win_rate_params};
+use chess_match::digest;
 use polars::prelude::*;
 use rayon::prelude::*;
 use serde::{Deserialize, Serialize};

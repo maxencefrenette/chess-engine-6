@@ -68,8 +68,8 @@ struct Trial {
 
 #[derive(Serialize, Deserialize)]
 struct ValidationMetricExperiment {
-    book: String,
-    conditions: String,
+    #[serde(flatten)]
+    conditions: chess_match::Conditions,
     #[serde(flatten)]
     setup: Setup,
     trials: Vec<Trial>,
@@ -101,10 +101,10 @@ impl ValidationMetricExperiment {
             .validation_metric
             .opening_pairs
             .get()
-            .min(groups.values().map(|g| g.run.pairs).min().unwrap());
+            .min(groups.values().map(|g| g.scores.len()).min().unwrap());
         for group in groups.values() {
             ensure!(
-                group.run.pairs == pairs || group.run.pairs == control.run.pairs,
+                group.scores.len() == pairs || group.scores.len() == control.scores.len(),
                 "invalid opening prefix or unmatched extra openings"
             );
         }
@@ -123,11 +123,12 @@ impl ValidationMetricExperiment {
                 setup.as_ref().is_none_or(|s| *s == current),
                 "different test sample or settings for {id:?}"
             );
+            let count = group.scores.len();
             let mut games = group.fens.into_iter().zip(group.scores);
             let scores: BTreeMap<_, _> = games.by_ref().take(current.pairs).collect();
             let extra: BTreeMap<_, _> = games.collect();
             ensure!(
-                scores.len() + extra.len() == run.pairs
+                scores.len() + extra.len() == count
                     && extra.keys().all(|f| !scores.contains_key(f)),
                 "duplicate opening"
             );
@@ -145,7 +146,6 @@ impl ValidationMetricExperiment {
         }
         let setup = setup.context("empty validation metric experiment")?;
         Ok(Self {
-            book: openings::BOOK.into(),
             conditions,
             setup,
             trials,
@@ -153,6 +153,10 @@ impl ValidationMetricExperiment {
     }
 
     fn validate(&self) -> Result<()> {
+        ensure!(
+            self.conditions.opponent == crate::OPPONENT,
+            "expected full-strength Stockfish 19"
+        );
         let expected = Experiment::levels("validation_metric", &[])?;
         ensure!(
             self.trials.len() == expected.len(),
@@ -264,10 +268,7 @@ pub fn report(dirs: &[String]) -> Result<()> {
         ValidationMetricExperiment::collect(dirs)?
     };
     experiment.validate()?;
-    let chart = plot::render(
-        &experiment,
-        &latency::recorded_clock(&experiment.conditions)?,
-    );
+    let chart = plot::render(&experiment, &experiment.conditions.clock);
     fs::create_dir_all("charts")?;
     if !dirs.is_empty() {
         let header = format!(

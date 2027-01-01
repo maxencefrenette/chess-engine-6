@@ -1,8 +1,11 @@
 //! Timed opening pairs shared by matches and dataset generation.
 use anyhow::{Context, Result, ensure};
 use std::fs::{self, File};
+use std::process::Command;
 
+mod engines;
 pub mod fastchess;
+pub use engines::{Challenger, Conditions, Engines, Manifest, MatchResult, PEER, digest};
 mod resources;
 pub mod results;
 mod series;
@@ -51,4 +54,14 @@ fn clocks_match_fastchess_pgn_format() {
     for invalid in ["", "0+1", "1+", "1+-2", "nodes=500", "1+0.0001", "1+2+3"] {
         assert!(canonical_clock(invalid).is_err());
     }
+}
+
+fn output(cmd: &mut Command) -> Result<String> {
+    let out = cmd.output().with_context(|| format!("starting {cmd:?}"))?;
+    ensure!(
+        out.status.success(),
+        "{cmd:?}: {}",
+        String::from_utf8_lossy(&out.stderr)
+    );
+    Ok(String::from_utf8(out.stdout)?.trim_end().to_owned())
 }

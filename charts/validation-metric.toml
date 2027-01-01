@@ -1,7 +1,11 @@
 # Metrics in order: Clipped MAE, Clipped RMSE, Huber loss, Sigmoid MAE, WDL cross-entropy, Sign disagreement, Pairwise ordering error
 # Scores by opening (sorted FEN), averaged across both colors.
 book = "UHO_Lichess_4852_v1.epd"
-conditions = "CPUs 2,3,4,5,6,7, TC 3+0.03, opponent SF19 b41f954cb2309266a796b58dfd5ea752e8c05e3212c065d443e3f6bfff8a6efd 0f83d24cc46d2c66c60f16001af5444873bc112b7d028594513426894c12da19"
+clock = "3+0.03"
+opponent = "SF19"
+cpus = ["2", "3", "4", "5", "6", "7"]
+engine_hash = "b41f954cb2309266a796b58dfd5ea752e8c05e3212c065d443e3f6bfff8a6efd"
+stockfish_hash = "0f83d24cc46d2c66c60f16001af5444873bc112b7d028594513426894c12da19"
 pairs = 45
 test_positions = 1000000
 test_blake3 = "dc33aff7a48ad8462fef22271d05abee3b3982f0359bc6473ecc1d997bbf5b8e"

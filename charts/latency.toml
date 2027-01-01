@@ -1,6 +1,10 @@
 # Scores average both colors in round order within each batch.
 book = "UHO_Lichess_4852_v1.epd"
-conditions = "CPUs 2,3,4,5,6,7, TC 3+0.03, opponent SF19 38d31e281ee188c2113c8b58edfc11ad4e5d3f6e9566c1f514b5637203bedc9e 0f83d24cc46d2c66c60f16001af5444873bc112b7d028594513426894c12da19"
+clock = "3+0.03"
+opponent = "SF19"
+cpus = ["2", "3", "4", "5", "6", "7"]
+engine_hash = "38d31e281ee188c2113c8b58edfc11ad4e5d3f6e9566c1f514b5637203bedc9e"
+stockfish_hash = "0f83d24cc46d2c66c60f16001af5444873bc112b7d028594513426894c12da19"
 
 [[runs]]
 batch = 0

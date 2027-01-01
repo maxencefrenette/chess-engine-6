@@ -7,9 +7,7 @@ mod validation_dataset;
 mod validation_metric;
 
 use anyhow::{Context, Result, ensure};
-use chess_match::{
-    MatchConfig, OPPONENT, Series, canonical_clock, fastchess::Perturbation, results,
-};
+use chess_match::{MatchConfig, OPPONENT, Series, fastchess::Perturbation, results};
 use clap::Parser;
 use experiment::Experiment;
 use std::fs;
@@ -98,7 +96,6 @@ fn play(config: &MatchConfig, levels: Vec<Experiment>) -> Result<Vec<String>> {
             kind: trial.kind().into(),
             noise,
             delay_ns,
-            pairs: config.opening_pairs.get(),
             measurement: measurements[&trial].clone(),
         };
         fs::write(dir.join("experiment.toml"), toml::to_string(&run)?)?;

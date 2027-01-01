@@ -1,8 +1,8 @@
-use crate::games::{Engines, PEER};
 use anyhow::{Context, Result, ensure};
 use chess_benchmark::search;
 use chess_dataset::parquet::{frame, key, save};
 use chess_eval::{EvalBoard, Sample, win_rate_params};
+use chess_match::{Challenger, Engines, PEER};
 use polars::prelude::*;
 use serde::{Deserialize, Serialize};
 use shakmaty::{EnPassantMode, Position, fen::Fen};
@@ -43,15 +43,23 @@ pub fn profiles() -> Result<BTreeMap<String, Profile>> {
 impl Profile {
     pub fn generate(&self, engines: &Engines, name: &str, base: &Path) -> Result<PathBuf> {
         let settings = toml::to_string(self)?;
-        let weights = (!self.self_play).then_some(base);
+        let challenger = if self.self_play {
+            Challenger::SelfPlay
+        } else {
+            Challenger::Runtime {
+                weights: base,
+                hash: crate::weights_hash(base)?,
+            }
+        };
         let draw = chess_match::fastchess::Draw::random(self.opening_pairs);
         let root = Path::new("data/datagen").join(name);
         let dir = root.join(draw.seed.to_string());
         fs::create_dir_all(&root)?;
         let work = tempfile::tempdir_in(root)?;
         let games = work.path().join("match");
-        engines.play(&games, &self.time_control, draw, weights)?;
-        let text = fs::read_to_string(games.join("games.pgn"))?;
+        let text = engines
+            .play(&games, &self.time_control, draw, challenger)?
+            .pgn;
         let mut positions = self.extract(&text)?;
         ensure!(
             positions.height() > 0,
@@ -64,7 +72,7 @@ impl Profile {
             save(&out.join("roots.parquet"), &mut replay_roots(&text)?)?;
         }
         fs::write(out.join("profile.toml"), settings)?;
-        for file in ["inputs.txt", "summary.txt"] {
+        for file in ["manifest.toml", "summary.txt"] {
             fs::copy(games.join(file), out.join(file))?;
         }
         fs::rename(out, &dir)?;

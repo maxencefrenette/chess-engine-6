@@ -20,52 +20,7 @@ pub(super) struct Batch {
     pub scores: Vec<f64>,
 }
 
-fn conditions(dir: &Path, run: &Run) -> Result<String> {
-    let manifest = fs::read_to_string(dir.join("manifest.txt"))?;
-    let lines: Vec<_> = manifest.lines().collect();
-    let [.., settings, book, engine, opponent, _openings] = lines.as_slice() else {
-        anyhow::bail!("incomplete match manifest in {}", dir.display());
-    };
-    let prefix = format!("Book: {}, {} pairs, seed ", openings::BOOK, run.pairs);
-    let seed = book
-        .strip_prefix(&prefix)
-        .context("opening book or pair count mismatch")?
-        .parse::<u32>()?;
-    let digest = |line: &str| -> Result<String> {
-        let hash = line
-            .split_whitespace()
-            .next()
-            .context("missing engine hash")?;
-        ensure!(
-            hash.len() == 64 && hash.bytes().all(|b| b.is_ascii_hexdigit()),
-            "invalid engine hash"
-        );
-        Ok(hash.to_owned())
-    };
-    ensure!(settings.starts_with("CPUs "), "missing match settings");
-    Ok(format!(
-        "{settings} seed={seed} {} {}",
-        digest(engine)?,
-        digest(opponent)?
-    ))
-}
-
-// Use the recorded clock even when the local configuration has changed.
-pub(super) fn recorded_clock(conditions: &str) -> Result<String> {
-    let (_, rest) = conditions
-        .split_once(", TC ")
-        .context("missing match clock")?;
-    let (clock, opponent) = rest
-        .split_once(", opponent ")
-        .context("invalid match conditions")?;
-    ensure!(
-        opponent.split_whitespace().next() == Some(OPPONENT),
-        "expected full-strength Stockfish 19"
-    );
-    crate::canonical_clock(clock)
-}
-
-pub(super) fn read(dirs: &[String]) -> Result<(String, Vec<Batch>)> {
+pub(super) fn read(dirs: &[String]) -> Result<(chess_match::Conditions, Vec<Batch>)> {
     let mut batches = Vec::new();
     let mut openings = BTreeMap::new();
     let mut seen = HashSet::new();
@@ -85,15 +40,23 @@ pub(super) fn read(dirs: &[String]) -> Result<(String, Vec<Batch>)> {
                 .with_context(|| format!("reading experiment in {name}"))?,
         )?;
         let experiment = Experiment::named(&run.kind, run.noise, run.delay_ns)?;
-        let identity = conditions(dir, &run)?;
+        let chess_match::Manifest {
+            pairs,
+            player,
+            conditions: identity,
+        } = toml::from_str(&fs::read_to_string(dir.join("manifest.toml"))?)?;
+        ensure!(
+            player == "Rust" && identity.opponent == OPPONENT && identity.book == openings::BOOK,
+            "unexpected match in {name}"
+        );
         ensure!(
             reference.get_or_insert_with(|| identity.clone()) == &identity,
             "different engines or match settings in {name}"
         );
         let (fens, points) = results::verify(
             &fs::read_to_string(dir.join("games.pgn"))?,
-            run.pairs,
-            &recorded_clock(&identity)?,
+            pairs,
+            &identity.clock,
         )?;
         for (round, fen) in fens.iter().enumerate() {
             ensure!(
@@ -114,8 +77,8 @@ pub(super) fn read(dirs: &[String]) -> Result<(String, Vec<Batch>)> {
 
 #[derive(serde::Serialize, serde::Deserialize)]
 struct Latency {
-    book: String,
-    conditions: String,
+    #[serde(flatten)]
+    conditions: chess_match::Conditions,
     runs: Vec<Arm>,
 }
 
@@ -141,11 +104,7 @@ impl Latency {
                 scores: batch.scores,
             });
         }
-        Ok(Self {
-            book: openings::BOOK.into(),
-            conditions,
-            runs,
-        })
+        Ok(Self { conditions, runs })
     }
 }
 
@@ -197,7 +156,11 @@ pub fn report(dirs: &[String], save_chart: bool) -> Result<()> {
             .all(|s| [0., 0.25, 0.5, 0.75, 1.].contains(s)),
         "invalid color-pair score"
     );
-    let clock = recorded_clock(&study.conditions)?;
+    ensure!(
+        study.conditions.opponent == OPPONENT,
+        "expected full-strength Stockfish 19"
+    );
+    let clock = &study.conditions.clock;
     let result = fit(&study.runs)?;
     let points = points(&study.runs);
     println!("Matched openings: {}", result.openings);
@@ -222,17 +185,8 @@ pub fn report(dirs: &[String], save_chart: bool) -> Result<()> {
         if !dirs.is_empty() {
             fs::write(DATA, toml::to_string(&study)?)?;
         }
-        fs::write(SVG, plot::render(&points, &result, &clock))?;
+        fs::write(SVG, plot::render(&points, &result, clock))?;
         println!("Saved {SVG}");
     }
     Ok(())
-}
-
-#[test]
-fn only_full_strength_matches_can_be_fitted() {
-    assert_eq!(
-        recorded_clock("CPUs 1, TC 3+0.03, opponent SF19 abc def").unwrap(),
-        "3+0.03"
-    );
-    assert!(recorded_clock("CPUs 1, TC 3+0.03, opponent SF19-Elo3000 abc def").is_err());
 }
