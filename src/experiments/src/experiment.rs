@@ -5,7 +5,6 @@ pub struct Run {
     pub kind: String,
     pub noise: u32,
     pub delay_ns: u32,
-    pub offset: usize,
     pub pairs: usize,
     #[serde(flatten)]
     pub measurement: Measurement,
@@ -123,7 +122,6 @@ mod tests {
             kind: "rare".into(),
             noise: 500,
             delay_ns: 0,
-            offset: 0,
             pairs: 24,
             measurement: Default::default(),
         };

@@ -8,7 +8,7 @@ use chess_eval::{EvalBoard, Sample, win_rate_params};
 use polars::prelude::*;
 use rayon::prelude::*;
 use serde::{Deserialize, Serialize};
-use shakmaty::{CastlingMode, Chess, EnPassantMode, Position, fen::Fen};
+use shakmaty::{CastlingMode, Chess, Position, fen::Fen};
 use std::{
     collections::HashSet,
     fs,
@@ -33,12 +33,12 @@ impl Tree {
             self.roots >= 3 && self.positions >= 3 && self.label_ms > 0 && self.capture_ms > 0,
             "invalid tree sample or time budget"
         );
-        let pgn = mixed.join("games.pgn");
+        let replay = mixed.join("roots.parquet");
         let settings = toml::to_string(self)?;
         let mut hash = blake3::Hasher::new();
         for text in [
             &settings,
-            &digest(&pgn)?,
+            &digest(&replay)?,
             &digest(Path::new(SAMPLER))?,
             &weights_hash(weights)?,
             &digest(&chess_match::stockfish_path()?)?,
@@ -52,7 +52,7 @@ impl Tree {
         }
         let tmp = tempfile::tempdir_in(mixed)?;
         fs::write(tmp.path().join("profile.toml"), &settings)?;
-        let games = fs::read_to_string(pgn)?;
+        let games = chess_dataset::parquet::read(&replay)?;
         let pool = rayon::ThreadPoolBuilder::new()
             .num_threads(chess_match::cores()?.len())
             .build()?;
@@ -179,59 +179,44 @@ fn field<'a>(line: &'a str, marker: &str) -> Option<&'a str> {
 }
 
 // A systematic sample proportional to search work, disjoint by opening.
-fn roots(text: &str, count: usize, train: bool) -> Result<Vec<String>> {
+fn roots(data: &DataFrame, count: usize, train: bool) -> Result<Vec<String>> {
+    let rounds = data.column("round")?.u64()?;
+    let nodes = data.column("nodes")?.u64()?;
+    let fens = data.column("fen")?.str()?;
     let mut entries = Vec::new();
-    search::visit(text, "Rust", |root| {
-        if (root.round % 3 == 0) == train {
-            let (_, n) = root.details.split_once(", n=").context("no node count")?;
-            let nodes = n.split(',').next().unwrap().parse::<u64>()?;
-            let fen = Fen::from_position(root.position, EnPassantMode::Legal);
-            entries.push((
-                root.round,
-                root.position.turn().is_white(),
-                root.index,
-                nodes,
-                format!("fen {fen}"),
-            ));
-        }
-        Ok(())
-    })?;
-    entries.sort_unstable();
     let mut total = 0;
-    for entry in &mut entries {
-        total += entry.3;
-        entry.3 = total;
+    for ((round, n), fen) in rounds
+        .no_null_iter()
+        .zip(nodes.no_null_iter())
+        .zip(fens.no_null_iter())
+    {
+        if round.is_multiple_of(3) == train {
+            total += n;
+            entries.push((total, fen));
+        }
     }
     ensure!(count > 0 && total > 0, "no sampling roots");
     Ok((0..count)
         .map(|i| {
             let n = (2 * i + 1) as u64 * total / (2 * count) as u64;
-            entries[entries.partition_point(|p| p.3 <= n)].4.clone()
+            let index = entries.partition_point(|p| p.0 <= n);
+            format!("fen {}", entries[index].1)
         })
         .collect())
 }
 
 #[test]
-fn replay_roots_follow_search_work_and_keep_rounds_together() {
-    let games = r#"[Event "test"]
-[Round "1"]
-[White "Rust"]
-[Black "SF19"]
-[FEN "rnbqkbnr/pppppppp/8/8/8/8/PPPPPPPP/RNBQKBNR w KQkq - 0 1"]
-1. e4 {+0.1/12, n=100} e5 {-0.1/12, n=5000}
-2. Nf3 {+0.1/12, n=300}
-
-[Event "train"]
-[Round "3"]
-[White "SF19"]
-[Black "Rust"]
-[FEN "rnbqkbnr/pppppppp/8/8/8/8/PPPPPPPP/RNBQKBNR w KQkq - 0 1"]
-1. d4 {+0.1/12, n=100} d5 {-0.1/12, n=200}"#;
-    let test = roots(games, 4, false).unwrap();
-    assert_ne!(test[0], test[1]);
-    assert!(test[1..].iter().all(|fen| fen == &test[1]));
-    let train = roots(games, 1, true).unwrap();
-    assert!(train[0].contains(" b KQkq"));
-    assert!(!test.contains(&train[0]));
-    assert!(roots(&games.replace("n=200", "n=0"), 1, true).is_err());
+fn replay_roots_follow_search_work_and_keep_rounds_together() -> Result<()> {
+    let games = df!(
+        "round" => [1u64, 1, 3],
+        "nodes" => [100u64, 300, 200],
+        "fen" => ["first", "second", "third"]
+    )?;
+    assert_eq!(
+        roots(&games, 4, false)?,
+        ["fen first", "fen second", "fen second", "fen second"]
+    );
+    assert_eq!(roots(&games, 1, true)?, ["fen third"]);
+    assert!(roots(&games.head(Some(2)), 1, true).is_err());
+    Ok(())
 }

@@ -20,25 +20,17 @@ pub(super) struct Batch {
     pub scores: Vec<f64>,
 }
 
-// Compare the same engine binaries and CPU assignment while allowing the
-// book slice and the working tree's git status to change between blocks.
 fn conditions(dir: &Path, run: &Run) -> Result<String> {
     let manifest = fs::read_to_string(dir.join("manifest.txt"))?;
     let lines: Vec<_> = manifest.lines().collect();
     let [.., settings, book, engine, opponent, _openings] = lines.as_slice() else {
         anyhow::bail!("incomplete match manifest in {}", dir.display());
     };
-    ensure!(
-        *book
-            == format!(
-                "Book: {}, {} positions at offset {}",
-                crate::BOOK,
-                run.pairs,
-                run.offset
-            ),
-        "opening book or slice mismatch in {}",
-        dir.display()
-    );
+    let prefix = format!("Book: {}, {} pairs, seed ", openings::BOOK, run.pairs);
+    let seed = book
+        .strip_prefix(&prefix)
+        .context("opening book or pair count mismatch")?
+        .parse::<u32>()?;
     let digest = |line: &str| -> Result<String> {
         let hash = line
             .split_whitespace()
@@ -52,7 +44,7 @@ fn conditions(dir: &Path, run: &Run) -> Result<String> {
     };
     ensure!(settings.starts_with("CPUs "), "missing match settings");
     Ok(format!(
-        "{settings} {} {}",
+        "{settings} seed={seed} {} {}",
         digest(engine)?,
         digest(opponent)?
     ))
@@ -73,8 +65,6 @@ pub(super) fn recorded_clock(conditions: &str) -> Result<String> {
     crate::canonical_clock(clock)
 }
 
-// Verify the raw games before either experiment uses them. Keep book order so
-// offset + row identifies the same opening across different match slices.
 pub(super) fn read(dirs: &[String]) -> Result<(String, Vec<Batch>)> {
     let mut batches = Vec::new();
     let mut openings = BTreeMap::new();
@@ -100,24 +90,16 @@ pub(super) fn read(dirs: &[String]) -> Result<(String, Vec<Batch>)> {
             reference.get_or_insert_with(|| identity.clone()) == &identity,
             "different engines or match settings in {name}"
         );
-        let fens: Vec<_> = fs::read_to_string(dir.join("openings.epd"))?
-            .lines()
-            .map(str::to_owned)
-            .collect();
-        ensure!(fens.len() == run.pairs, "incomplete opening list in {name}");
-        let points = results::verify(
+        let (fens, points) = results::verify(
             &fs::read_to_string(dir.join("games.pgn"))?,
-            &fens,
+            run.pairs,
             &recorded_clock(&identity)?,
         )?;
-        for (i, fen) in fens.iter().enumerate() {
-            let id = run
-                .offset
-                .checked_add(i)
-                .context("invalid opening offset")?;
+        for (round, fen) in fens.iter().enumerate() {
             ensure!(
-                openings.entry(id).or_insert_with(|| fen.clone()) == fen,
-                "different opening at offset {id} in {name}"
+                openings.entry(round).or_insert_with(|| fen.clone()) == fen,
+                "different opening in round {} in {name}",
+                round + 1
             );
         }
         batches.push(Batch {
@@ -153,14 +135,14 @@ impl Latency {
                 }
             };
             runs.push(Arm {
-                offset: run.offset,
+                batch: 0,
                 requested_ns: run.delay_ns,
                 extra_ns,
                 scores: batch.scores,
             });
         }
         Ok(Self {
-            book: crate::BOOK.into(),
+            book: openings::BOOK.into(),
             conditions,
             runs,
         })
@@ -238,13 +220,7 @@ pub fn report(dirs: &[String], save_chart: bool) -> Result<()> {
     if save_chart {
         fs::create_dir_all("charts")?;
         if !dirs.is_empty() {
-            fs::write(
-                DATA,
-                format!(
-                    "# Scores average both colors in book order, starting at offset.\n{}",
-                    toml::to_string(&study)?
-                ),
-            )?;
+            fs::write(DATA, toml::to_string(&study)?)?;
         }
         fs::write(SVG, plot::render(&points, &result, &clock))?;
         println!("Saved {SVG}");

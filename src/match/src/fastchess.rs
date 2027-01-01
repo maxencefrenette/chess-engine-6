@@ -30,15 +30,31 @@ pub struct Perturbation {
     pub delay_ns: u32,
 }
 
+#[derive(Clone, Copy)]
+pub struct Draw {
+    pub pairs: usize,
+    pub seed: u32,
+}
+
+impl Draw {
+    pub fn random(pairs: usize) -> Self {
+        Self {
+            pairs,
+            seed: fastrand::u32(1..),
+        }
+    }
+}
+
 pub fn play(
     dir: &Path,
     engine: Player<'_>,
     baseline: &Path,
     clock: &str,
     cpus: &[String],
-    pairs: usize,
+    draw: Draw,
     experiment: Option<Perturbation>,
 ) -> Result<String> {
+    let Draw { pairs, seed } = draw;
     let mut log = File::create(dir.join("match.log"))?;
     let (reader, writer) = io::pipe()?;
     let (noise, delay) = experiment.map_or((0, 0), |p| (p.noise, p.delay_ns));
@@ -68,9 +84,11 @@ pub fn play(
         .args(["option.Threads=1", "option.Hash=16", "option.Ponder=false"])
         .args([
             "-openings",
-            "file=openings.epd",
+            &format!("file={}", openings::path()?.display()),
             "format=epd",
-            "order=sequential",
+            "order=random",
+            "-srand",
+            &seed.to_string(),
         ])
         .args(["-rounds", &pairs.to_string(), "-games", "2"])
         .args(["-concurrency", &cpus.len().to_string()])

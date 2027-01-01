@@ -1,12 +1,6 @@
 use anyhow::{Context, Result, ensure};
-use std::{
-    collections::HashSet,
-    env,
-    fs::{self, File},
-    path::PathBuf,
-};
+use std::{collections::HashSet, env, fs, path::PathBuf};
 
-pub const BOOK: &str = "UHO_Lichess_4852_v1.epd";
 const BASELINE: &str = "stockfish-linux-x86-64-universal";
 
 pub fn stockfish_path() -> Result<PathBuf> {
@@ -17,12 +11,6 @@ pub fn stockfish_path() -> Result<PathBuf> {
             .context("install Stockfish with mise install")?
             .canonicalize()?,
     )
-}
-
-pub(super) fn book() -> Result<zip::ZipArchive<File>> {
-    let file = File::open(format!("vendor/books/{BOOK}.zip"))
-        .context("initialize the opening book with git submodule update --init -- vendor/books")?;
-    Ok(zip::ZipArchive::new(file)?)
 }
 
 // One allowed logical CPU per physical core, respecting the container's cpuset.

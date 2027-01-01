@@ -1,15 +1,13 @@
 //! Timed opening pairs shared by matches and dataset generation.
 use anyhow::{Context, Result, ensure};
 use std::fs::{self, File};
-use std::io::{self, BufRead, BufReader};
 
 pub mod fastchess;
 mod resources;
 pub mod results;
 mod series;
 
-use resources::book;
-pub use resources::{BOOK, cores, stockfish_path};
+pub use resources::{cores, stockfish_path};
 pub use series::{MatchConfig, Series};
 
 pub const OPPONENT: &str = "SF19";
@@ -53,18 +51,4 @@ fn clocks_match_fastchess_pgn_format() {
     for invalid in ["", "0+1", "1+", "1+-2", "nodes=500", "1+0.0001", "1+2+3"] {
         assert!(canonical_clock(invalid).is_err());
     }
-}
-
-pub fn openings(pairs: usize, offset: usize) -> Result<Vec<String>> {
-    let mut zip = book()?;
-    let lines = BufReader::new(zip.by_name(BOOK)?)
-        .lines()
-        .skip(offset)
-        .take(pairs)
-        .collect::<io::Result<Vec<_>>>()?;
-    ensure!(
-        lines.len() == pairs,
-        "requested opening slice exceeds the book"
-    );
-    Ok(lines)
 }

@@ -86,14 +86,12 @@ pub fn run(resume: Option<&str>) -> Result<()> {
         study
     };
     let n = study.settings.opening_pairs;
-    let offset = study.settings.offset;
     let clock = &study.settings.time_control;
     play(
         &engines,
         &dir,
         clock,
         n,
-        offset,
         "development",
         &mut study.development,
     )?;
@@ -109,7 +107,6 @@ pub fn run(resume: Option<&str>) -> Result<()> {
         &dir,
         clock,
         n,
-        offset + n,
         "confirmation",
         &mut study.confirmation,
     )?;
@@ -124,7 +121,6 @@ pub fn run(resume: Option<&str>) -> Result<()> {
         &dir,
         clock,
         study.settings.probe_pairs(),
-        offset + 2 * n,
         "probes",
         &mut study.probes,
     )?;
@@ -197,7 +193,6 @@ fn play(
     dir: &Path,
     clock: &str,
     n: usize,
-    offset: usize,
     stage: &str,
     rows: &mut [ResultRow],
 ) -> Result<()> {
@@ -208,7 +203,19 @@ fn play(
     let control = order.iter().position(|&i| i == 0).unwrap();
     order.insert((control + rows.len() / 2) % rows.len(), rows.len());
     let mut repeated = Vec::new();
-    for (start, len) in [(0, n / 2), (n / 2, n - n / 2)] {
+    for (batch, len) in [n / 2, n - n / 2].into_iter().enumerate() {
+        let path = dir.join(format!("{stage}-{batch}.seed"));
+        let draw = if path.try_exists()? {
+            chess_match::fastchess::Draw {
+                pairs: len,
+                seed: fs::read_to_string(path)?.parse()?,
+            }
+        } else {
+            let draw = chess_match::fastchess::Draw::random(len);
+            fs::write(path, draw.seed.to_string())?;
+            draw
+        };
+        let mut reference = None;
         for &i in &order {
             let repeat = i == rows.len();
             let trial = &mut rows[if repeat { 0 } else { i }];
@@ -223,8 +230,12 @@ fn play(
             } else {
                 &trial.name
             };
-            let out = dir.join(stage).join(name).join(start.to_string());
-            let scores = engines.play(&out, clock, offset + start, len, Some(&model))?;
+            let out = dir.join(stage).join(name).join(batch.to_string());
+            let (fens, scores) = engines.play(&out, clock, draw, Some(&model))?;
+            ensure!(
+                reference.get_or_insert_with(|| fens.clone()) == &fens,
+                "different openings for {name}"
+            );
             if repeat {
                 repeated.extend(scores);
             } else {
@@ -298,7 +309,7 @@ impl Study {
             }
         }
         Ok(Self {
-            book: chess_match::BOOK.into(),
+            book: openings::BOOK.into(),
             stockfish: engines.sf_hash.clone(),
             rust: engines.rust_hash.clone(),
             baseline,

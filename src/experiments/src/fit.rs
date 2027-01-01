@@ -5,10 +5,10 @@ use std::collections::BTreeSet;
 
 #[derive(serde::Serialize, serde::Deserialize)]
 pub struct Arm {
-    pub offset: usize,
+    pub batch: usize,
     pub requested_ns: u32,
     pub extra_ns: f64,
-    /// Mean points across both colors, in opening book order.
+    /// Mean points across both colors, in round order.
     pub scores: Vec<f64>,
 }
 
@@ -43,13 +43,14 @@ impl Fit {
 
 // A line in Elo is logistic in expected score. Fit the two coefficients
 // directly on points, so a sparse level with zero wins needn't have finite Elo.
-fn regression(arms: &[Arm], omit: Option<usize>) -> Option<(f64, f64)> {
+fn regression(arms: &[Arm], omit: Option<(usize, usize)>) -> Option<(f64, f64)> {
     let rows: Vec<_> = arms
         .iter()
         .map(|arm| {
             let mut count = arm.scores.len() as f64;
             let mut sum = arm.scores.iter().sum::<f64>();
-            if let Some(i) = omit.and_then(|i| i.checked_sub(arm.offset))
+            if let Some((batch, i)) = omit
+                && batch == arm.batch
                 && let Some(score) = arm.scores.get(i)
             {
                 count -= 1.;
@@ -102,16 +103,12 @@ pub fn fit(arms: &[Arm]) -> Result<Fit> {
             !arm.scores.is_empty() && arm.scores.iter().all(|p| (0.0..=1.0).contains(p)),
             "invalid game scores"
         );
-        let end = arm
-            .offset
-            .checked_add(arm.scores.len())
-            .context("invalid opening offset")?;
         let openings = if arm.requested_ns == 0 {
             &mut controls
         } else {
             &mut delayed
         };
-        openings.extend(arm.offset..end);
+        openings.extend((0..arm.scores.len()).map(|i| (arm.batch, i)));
     }
     ensure!(
         controls.len() >= 2 && controls == delayed,
@@ -147,9 +144,9 @@ pub fn fit(arms: &[Arm]) -> Result<Fit> {
 mod tests {
     use super::*;
 
-    fn arm(offset: usize, ns: u32, scores: &[f64]) -> Arm {
+    fn arm(batch: usize, ns: u32, scores: &[f64]) -> Arm {
         Arm {
-            offset,
+            batch,
             requested_ns: ns,
             extra_ns: f64::from(ns),
             scores: scores.to_vec(),
@@ -173,8 +170,14 @@ mod tests {
 
     #[test]
     fn matching_openings_in_different_batches_cancel_shared_variation() {
-        let a = arm(3, 0, &[0., 0.25, 0.5, 0.75]);
-        let result = fit(&[a, arm(5, 800, &[0.5, 0.75]), arm(3, 800, &[0., 0.25])]).unwrap();
+        let a = arm(3, 0, &[0., 0.25]);
+        let result = fit(&[
+            a,
+            arm(5, 0, &[0.5, 0.75]),
+            arm(5, 800, &[0.5, 0.75]),
+            arm(3, 800, &[0., 0.25]),
+        ])
+        .unwrap();
         assert_eq!(result.openings, 4);
         assert!(result.slope_se().unwrap() < 1e-10);
         assert!(result.prediction_se(0.).unwrap() > 0.);

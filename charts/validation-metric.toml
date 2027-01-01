@@ -3,7 +3,6 @@
 book = "UHO_Lichess_4852_v1.epd"
 conditions = "CPUs 2,3,4,5,6,7, TC 3+0.03, opponent SF19 b41f954cb2309266a796b58dfd5ea752e8c05e3212c065d443e3f6bfff8a6efd 0f83d24cc46d2c66c60f16001af5444873bc112b7d028594513426894c12da19"
 pairs = 45
-offset = 0
 test_positions = 1000000
 test_blake3 = "dc33aff7a48ad8462fef22271d05abee3b3982f0359bc6473ecc1d997bbf5b8e"
 limit_cp = 300

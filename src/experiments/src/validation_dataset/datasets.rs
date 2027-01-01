@@ -5,18 +5,13 @@ use chess_dataset::parquet::{key, read};
 use chess_dataset::{Config, Targets};
 use chess_eval::Sample;
 use serde::{Deserialize, Serialize};
-use std::{
-    collections::{BTreeMap, HashSet},
-    fs,
-    path::Path,
-};
+use std::{collections::HashSet, fs, path::Path};
 
 #[derive(Deserialize, Serialize)]
 #[serde(deny_unknown_fields)]
 pub struct Settings {
     pub time_control: String,
     pub opening_pairs: usize,
-    pub offset: usize,
     external_positions: usize,
     training_positions: usize,
     audit_ms: u32,
@@ -50,39 +45,6 @@ impl Settings {
         );
         Ok(settings)
     }
-
-    // Offsets alone don't rule out the same FEN appearing twice in a book.
-    pub fn check_openings(&self, profiles: &BTreeMap<String, generate::Profile>) -> Result<()> {
-        let mut seen = HashSet::new();
-        let mut check = |n, offset| -> Result<()> {
-            for fen in chess_match::openings(n, offset)? {
-                let pos = fen.parse::<shakmaty::fen::Fen>()?.into_setup();
-                ensure!(
-                    seen.insert((pos.board, pos.turn)),
-                    "duplicate book opening {fen}"
-                );
-            }
-            Ok(())
-        };
-        check(
-            self.opening_pairs
-                .checked_mul(2)
-                .and_then(|n| n.checked_add(self.probe_pairs()))
-                .context("opening count overflow")?,
-            self.offset,
-        )?;
-        for name in ["fast", "slow", "mixed"] {
-            let p = profiles
-                .get(name)
-                .with_context(|| format!("missing {name} profile"))?;
-            ensure!(
-                p.self_play == (name != "mixed"),
-                "unexpected pairing in {name}"
-            );
-            check(p.opening_pairs, p.offset)?;
-        }
-        Ok(())
-    }
 }
 
 pub struct Candidate {
@@ -96,20 +58,15 @@ impl Candidate {
         Self { name, test, train }
     }
 
-    fn generated(
-        name: &'static str,
-        dir: &Path,
-        offset: usize,
-        high_work: &mut Vec<Sample>,
-    ) -> Result<Self> {
+    fn generated(name: &'static str, dir: &Path, high_work: &mut Vec<Sample>) -> Result<Self> {
         let data = read(&dir.join("positions.parquet"))?;
-        let ids = data.column("opening")?.u64()?.no_null_iter();
+        let ids = data.column("round")?.u64()?.no_null_iter();
         let nodes = data.column("nodes")?.u64()?.no_null_iter();
         let mut train = Vec::new();
         let mut test = Vec::new();
         let mut work = Vec::new();
         for ((id, n), s) in ids.zip(nodes).zip(chess_eval::samples(&data)?) {
-            if (id as usize - offset + 1).is_multiple_of(3) {
+            if id.is_multiple_of(3) {
                 train.push(s);
             } else {
                 test.push(s);
@@ -194,7 +151,6 @@ fn tree_sets(path: &Path) -> Result<Vec<Candidate>> {
 
 pub fn collect(engines: &Engines, settings: &Settings, base: &Path) -> Result<Vec<Candidate>> {
     let profiles = generate::profiles()?;
-    settings.check_openings(&profiles)?;
     let mut sets = vec![Candidate::current(settings.training_positions)?];
     for name in ["fishnet", "analysis", "t91"] {
         sets.push(Candidate::read(
@@ -204,14 +160,15 @@ pub fn collect(engines: &Engines, settings: &Settings, base: &Path) -> Result<Ve
     }
     let mut high_work = Candidate::read("high-work", Default::default());
     for name in ["fast", "slow", "mixed"] {
-        let profile = &profiles[name];
+        let profile = profiles
+            .get(name)
+            .with_context(|| format!("missing {name} profile"))?;
+        ensure!(
+            profile.self_play == (name != "mixed"),
+            "unexpected pairing in {name}"
+        );
         let dir = profile.generate(engines, name, base)?;
-        sets.push(Candidate::generated(
-            name,
-            &dir,
-            profile.offset,
-            &mut high_work.test,
-        )?);
+        sets.push(Candidate::generated(name, &dir, &mut high_work.test)?);
         if name == "mixed" {
             sets.extend(tree_sets(&settings.tree.generate(&dir, base)?)?);
         }

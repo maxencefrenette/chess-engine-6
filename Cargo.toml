@@ -7,6 +7,7 @@ members = [
     "src/eval",
     "src/experiments",
     "src/match",
+    "src/openings",
     "src/train",
 ]
 default-members = ["src/eval", "src/match"]
@@ -18,6 +19,7 @@ chess-datagen = { path = "src/datagen" }
 chess-dataset = { path = "src/dataset" }
 chess-eval = { path = "src/eval" }
 chess-match = { path = "src/match" }
+openings = { path = "src/openings" }
 
 anyhow = "1"
 blake3 = "1"

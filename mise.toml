@@ -67,10 +67,7 @@ run = "exec build/stockfish-rust"
 [tasks.match]
 description = "Play timed pairs against Stockfish 19"
 depends = ["build-stockfish"]
-run = [
-  "git submodule update --init --checkout -- vendor/books",
-  "cargo run --quiet --locked -p chess-match",
-]
+run = "cargo run --quiet --locked -p chess-match"
 
 [tasks.experiments]
 description = "Run latency, validation_metric or validation_dataset experiments"
@@ -82,7 +79,6 @@ if [[ " $* " != *" --help "* && " $* " != *" -h "* ]]; then
     case "${1:-}" in
         latency|validation_metric)
             CHESS_EVAL_BUILD=experiment mise run build-stockfish
-            git submodule update --init --checkout -- vendor/books
             ;;
         validation_dataset)
             mise run build-runtime
@@ -120,10 +116,7 @@ run = "cargo run --quiet --release --locked -p chess-convert --"
 
 [tasks.build-runtime]
 hide = true
-run = [
-  "CHESS_EVAL_BUILD=runtime mise run build-stockfish",
-  "git submodule update --init --checkout -- vendor/books",
-]
+run = "CHESS_EVAL_BUILD=runtime mise run build-stockfish"
 
 [tasks.datagen]
 description = "Generate Stockfish-labeled Parquet positions from config/datagen.toml [profile ...]"

@@ -5,16 +5,13 @@
 self_play = true
 time_control = "0.6+0.006"
 opening_pairs = 500
-offset = 30000
 
 [slow]
 self_play = true
 time_control = "3+0.03"
 opening_pairs = 180
-offset = 31000
 
 [mixed]
 self_play = false
 time_control = "3+0.03"
 opening_pairs = 240
-offset = 32000

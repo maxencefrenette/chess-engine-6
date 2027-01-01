@@ -1,6 +1,4 @@
-use crate::{
-    BOOK, OPPONENT, RESULTS, canonical_clock, cores, fastchess, openings, results, stockfish_path,
-};
+use crate::{OPPONENT, RESULTS, canonical_clock, cores, fastchess, results, stockfish_path};
 use anyhow::{Context, Result, ensure};
 use std::{
     fs,
@@ -22,7 +20,7 @@ pub struct Series {
     baseline: PathBuf,
     clock: String,
     cpus: Vec<String>,
-    fens: Vec<String>,
+    draw: fastchess::Draw,
 }
 
 impl Series {
@@ -40,7 +38,7 @@ impl Series {
             baseline: stockfish_path()?,
             clock,
             cpus: cores()?,
-            fens: openings(settings.opening_pairs.get(), 0)?,
+            draw: fastchess::Draw::random(settings.opening_pairs.get()),
         })
     }
 
@@ -50,21 +48,27 @@ impl Series {
             baseline,
             clock,
             cpus,
-            fens,
             ..
         } = self;
-        let pairs = fens.len();
-        let dir = prepare(baseline, fens, cpus, clock, engine, experiment.is_some())?;
+        let pairs = self.draw.pairs;
+        let dir = prepare(
+            baseline,
+            self.draw,
+            cpus,
+            clock,
+            engine,
+            experiment.is_some(),
+        )?;
         let summary = fastchess::play(
             &dir,
             fastchess::Player::rust(engine),
             baseline,
             clock,
             cpus,
-            pairs,
+            self.draw,
             experiment,
         )?;
-        results::verify(&fs::read_to_string(dir.join("games.pgn"))?, fens, clock)?;
+        results::verify(&fs::read_to_string(dir.join("games.pgn"))?, pairs, clock)?;
         fs::write(dir.join("summary.txt"), summary)?;
         println!("Verified {pairs} pairs in {}", dir.display());
         Ok(dir)
@@ -83,7 +87,7 @@ fn output(cmd: &mut Command) -> Result<String> {
 
 fn prepare(
     baseline: &Path,
-    fens: &[String],
+    draw: fastchess::Draw,
     cpus: &[String],
     clock: &str,
     engine: &Path,
@@ -96,22 +100,22 @@ fn prepare(
     let prefix = if experiment { "experiment-" } else { "" };
     let dir = PathBuf::from(RESULTS).join(format!("{prefix}{date}-{}{dirty}-full", &revision[..7]));
     fs::create_dir(&dir)?;
-    let pairs = fens.len();
     println!("Match files: {}", dir.display());
-    fs::write(dir.join("openings.epd"), fens.join("\n") + "\n")?;
+    let book = openings::BOOK;
+    let book_revision = openings::REVISION;
+    let fastchess::Draw { pairs, seed } = draw;
     let version = output(Command::new("fastchess").arg("-version"))?;
     let hashes = output(
         Command::new("sha256sum")
             .current_dir(&dir)
             .arg(engine)
-            .arg(baseline)
-            .arg("openings.epd"),
+            .arg(baseline),
     )?;
     let list = cpus.join(",");
     fs::write(
         dir.join("manifest.txt"),
         format!(
-            "{revision}\n{status}\n{version}\nCPUs {list}, TC {clock}, opponent {OPPONENT}\nBook: {BOOK}, {pairs} positions at offset 0\n{hashes}\n"
+            "{revision}\n{status}\n{version}\nCPUs {list}, TC {clock}, opponent {OPPONENT}\nBook: {book}, {pairs} pairs, seed {seed}\n{hashes}\n{book_revision}\n"
         ),
     )?;
 

@@ -1,6 +1,6 @@
 //! The same verified, color-reversed book pairs drive self-play and Elo tests.
 use anyhow::{Context, Result, ensure};
-use chess_match::{canonical_clock, cores, fastchess, openings, results, stockfish_path};
+use chess_match::{canonical_clock, cores, fastchess, results, stockfish_path};
 use std::{
     fs,
     path::{Path, PathBuf},
@@ -69,14 +69,12 @@ impl Engines {
         &self,
         dir: &Path,
         clock: &str,
-        offset: usize,
-        pairs: usize,
+        draw: fastchess::Draw,
         weights: Option<&Path>,
-    ) -> Result<Vec<f64>> {
+    ) -> Result<(Vec<String>, Vec<f64>)> {
         let clock = canonical_clock(clock)?;
+        let fastchess::Draw { pairs, seed } = draw;
         ensure!(pairs > 0, "opening_pairs must be positive");
-        let fens = openings(pairs, offset)?;
-        let epd = fens.join("\n") + "\n";
         let player = match weights {
             None => fastchess::Player {
                 name: PEER,
@@ -95,18 +93,19 @@ impl Engines {
             Some(path) => format!("{} {}", self.rust_hash, weights_hash(path)?),
         };
         let manifest = format!(
-            "{name} {model}\nSF19 {}\n{clock} {offset} {pairs}\n",
-            self.sf_hash
+            "{name} {model}\nSF19 {}\n{clock} {pairs} seed={seed} {} {}\n",
+            self.sf_hash,
+            openings::BOOK,
+            openings::REVISION
         );
-        let verify = |from: &Path| -> Result<Vec<f64>> {
+        let verify = |from: &Path| -> Result<(Vec<String>, Vec<f64>)> {
             ensure!(
-                fs::read_to_string(from.join("inputs.txt"))? == manifest
-                    && fs::read_to_string(from.join("openings.epd"))? == epd,
+                fs::read_to_string(from.join("inputs.txt"))? == manifest,
                 "different engines, weights, clock or openings at {}",
                 from.display()
             );
             let pgn = fs::read_to_string(from.join("games.pgn"))?;
-            results::verify_as(&pgn, &fens, &clock, name)
+            results::verify_as(&pgn, pairs, &clock, name)
         };
         if dir.try_exists()? {
             return verify(dir);
@@ -115,13 +114,9 @@ impl Engines {
         fs::create_dir_all(root)?;
         let pending = tempfile::tempdir_in(root)?;
         let path = pending.path();
-        fs::write(path.join("openings.epd"), &epd)?;
         fs::write(path.join("inputs.txt"), &manifest)?;
-        println!(
-            "{} · {pairs} pairs at {clock}, offset {offset}",
-            dir.display()
-        );
-        let summary = fastchess::play(path, player, &self.sf, &clock, &self.cpus, pairs, None)?;
+        println!("{} · {pairs} pairs at {clock}, seed {seed}", dir.display());
+        let summary = fastchess::play(path, player, &self.sf, &clock, &self.cpus, draw, None)?;
         fs::write(path.join("summary.txt"), summary)?;
         let scores = verify(path)?;
         fs::rename(path, dir)?;

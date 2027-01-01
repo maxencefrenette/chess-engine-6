@@ -8,7 +8,7 @@ mod validation_metric;
 
 use anyhow::{Context, Result, ensure};
 use chess_match::{
-    BOOK, MatchConfig, OPPONENT, Series, canonical_clock, fastchess::Perturbation, results,
+    MatchConfig, OPPONENT, Series, canonical_clock, fastchess::Perturbation, results,
 };
 use clap::Parser;
 use experiment::Experiment;
@@ -98,7 +98,6 @@ fn play(config: &MatchConfig, levels: Vec<Experiment>) -> Result<Vec<String>> {
             kind: trial.kind().into(),
             noise,
             delay_ns,
-            offset: 0,
             pairs: config.opening_pairs.get(),
             measurement: measurements[&trial].clone(),
         };

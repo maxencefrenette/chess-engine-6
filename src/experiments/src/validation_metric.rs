@@ -52,7 +52,6 @@ pub(super) fn scale(i: usize) -> f64 {
 #[derive(Serialize, Deserialize, PartialEq)]
 struct Setup {
     pairs: usize,
-    offset: usize,
     #[serde(flatten)]
     sample: TestSample,
 }
@@ -117,7 +116,6 @@ impl ValidationMetricExperiment {
                 .with_context(|| format!("missing {id:?}"))?;
             let run = group.run;
             let current = Setup {
-                offset: run.offset,
                 pairs,
                 sample: run.measurement.sample.context("missing test sample")?,
             };
@@ -147,7 +145,7 @@ impl ValidationMetricExperiment {
         }
         let setup = setup.context("empty validation metric experiment")?;
         Ok(Self {
-            book: crate::BOOK.into(),
+            book: openings::BOOK.into(),
             conditions,
             setup,
             trials,

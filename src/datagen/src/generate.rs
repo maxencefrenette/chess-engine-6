@@ -1,11 +1,11 @@
-use crate::games::{Engines, PEER, weights_hash};
+use crate::games::{Engines, PEER};
 use anyhow::{Context, Result, ensure};
 use chess_benchmark::search;
 use chess_dataset::parquet::{frame, key, save};
 use chess_eval::{EvalBoard, Sample, win_rate_params};
 use polars::prelude::*;
 use serde::{Deserialize, Serialize};
-use shakmaty::Position;
+use shakmaty::{EnPassantMode, Position, fen::Fen};
 use std::{
     collections::{BTreeMap, HashSet},
     fs,
@@ -18,7 +18,6 @@ pub struct Profile {
     pub self_play: bool,
     pub time_control: String,
     pub opening_pairs: usize,
-    pub offset: usize,
     #[serde(default)]
     min_nodes: u64,
     max_cp: Option<u32>,
@@ -35,10 +34,7 @@ pub fn profiles() -> Result<BTreeMap<String, Profile>> {
             !name.is_empty() && name.bytes().all(|b| b.is_ascii_alphanumeric() || b == b'-'),
             "invalid profile name {name}"
         );
-        ensure!(
-            p.opening_pairs > 0 && p.offset.checked_add(p.opening_pairs).is_some(),
-            "invalid opening range"
-        );
+        ensure!(p.opening_pairs > 0, "opening_pairs must be positive");
         chess_match::canonical_clock(&p.time_control)?;
     }
     Ok(profiles)
@@ -48,32 +44,34 @@ impl Profile {
     pub fn generate(&self, engines: &Engines, name: &str, base: &Path) -> Result<PathBuf> {
         let settings = toml::to_string(self)?;
         let weights = (!self.self_play).then_some(base);
-        let mut hash = blake3::Hasher::new();
-        hash.update(settings.as_bytes())
-            .update(engines.sf_hash.as_bytes());
-        if let Some(dir) = weights {
-            hash.update(engines.rust_hash.as_bytes())
-                .update(weights_hash(dir)?.as_bytes());
+        let draw = chess_match::fastchess::Draw::random(self.opening_pairs);
+        let root = Path::new("data/datagen").join(name);
+        let dir = root.join(draw.seed.to_string());
+        fs::create_dir_all(&root)?;
+        let work = tempfile::tempdir_in(root)?;
+        let games = work.path().join("match");
+        engines.play(&games, &self.time_control, draw, weights)?;
+        let text = fs::read_to_string(games.join("games.pgn"))?;
+        let mut positions = self.extract(&text)?;
+        ensure!(
+            positions.height() > 0,
+            "no usable Stockfish labels for {name}"
+        );
+        let out = work.path().join("dataset");
+        fs::create_dir(&out)?;
+        save(&out.join("positions.parquet"), &mut positions)?;
+        if !self.self_play {
+            save(&out.join("roots.parquet"), &mut replay_roots(&text)?)?;
         }
-        let dir = PathBuf::from("data/datagen")
-            .join(name)
-            .join(&hash.finalize().to_hex()[..16]);
-        engines.play(
-            &dir,
-            &self.time_control,
-            self.offset,
-            self.opening_pairs,
-            weights,
-        )?;
-        let mut frame = self.extract(&fs::read_to_string(dir.join("games.pgn"))?)?;
-        ensure!(frame.height() > 0, "no usable Stockfish labels for {name}");
-        fs::write(dir.join("profile.toml"), &settings)?;
-        let path = dir.join("positions.parquet");
-        save(&path, &mut frame)?;
+        fs::write(out.join("profile.toml"), settings)?;
+        for file in ["inputs.txt", "summary.txt"] {
+            fs::copy(games.join(file), out.join(file))?;
+        }
+        fs::rename(out, &dir)?;
         println!(
             "{name}: {} unique positions at {}",
-            frame.height(),
-            path.display()
+            positions.height(),
+            dir.display()
         );
         Ok(dir)
     }
@@ -106,7 +104,7 @@ impl Profile {
                     search_cp: cp,
                     units_per_pawn: win_rate_params(&b).0,
                 };
-                rows.push((root.round + self.offset - 1, ply, nodes, sample));
+                rows.push((root.round, ply, nodes, sample));
                 Ok(())
             })?;
         }
@@ -121,7 +119,7 @@ impl Profile {
         let rows: Vec<_> = rows.into_iter().step_by(stride).collect();
         let mut data = frame(rows.iter().map(|r| r.3))?;
         data.with_column(Column::new(
-            "opening".into(),
+            "round".into(),
             rows.iter().map(|r| r.0 as u64).collect::<Vec<_>>(),
         ))?;
         data.with_column(Column::new(
@@ -132,6 +130,28 @@ impl Profile {
     }
 }
 
+// Keep Rust search roots in round, color and move order for node-weighted replay.
+fn replay_roots(text: &str) -> Result<DataFrame> {
+    let mut rows = Vec::new();
+    search::visit(text, "Rust", |root| {
+        let fen = Fen::from_position(root.position, EnPassantMode::Legal);
+        rows.push((
+            root.round as u64,
+            root.position.turn().is_white(),
+            root.index,
+            node_count(root.details)?,
+            fen.to_string(),
+        ));
+        Ok(())
+    })?;
+    rows.sort_unstable();
+    Ok(df!(
+        "round" => rows.iter().map(|r| r.0).collect::<Vec<_>>(),
+        "nodes" => rows.iter().map(|r| r.3).collect::<Vec<_>>(),
+        "fen" => rows.into_iter().map(|r| r.4).collect::<Vec<_>>()
+    )?)
+}
+
 // Fastchess records pawn scores from the searching player's point of view.
 fn annotation(details: &str) -> Result<Option<(i32, u64)>> {
     let (score, _) = details.split_once('/').context("missing score")?;
@@ -139,15 +159,18 @@ fn annotation(details: &str) -> Result<Option<(i32, u64)>> {
         return Ok(None);
     }
     let cp = (score.parse::<f64>()? * 100.).round() as i32;
-    let nodes = details
+    Ok(Some((cp, node_count(details)?)))
+}
+
+fn node_count(details: &str) -> Result<u64> {
+    Ok(details
         .split_once(", n=")
         .context("missing node count")?
         .1
         .split(',')
         .next()
         .unwrap()
-        .parse()?;
-    Ok(Some((cp, nodes)))
+        .parse()?)
 }
 
 #[cfg(test)]
@@ -164,10 +187,18 @@ mod tests {
 2. Nf3 {+M3/16 0.007s, n=345}"#;
 
     fn profile(extra: &str) -> Profile {
-        toml::from_str(&format!(
-            "time_control='1+0.01'\nopening_pairs=4\noffset=10\n{extra}"
-        ))
-        .unwrap()
+        toml::from_str(&format!("time_control='1+0.01'\nopening_pairs=4\n{extra}")).unwrap()
+    }
+
+    #[test]
+    fn replay_preserves_rust_search_roots() -> Result<()> {
+        let roots = replay_roots(&GAME.replace("SF19-A", "Rust"))?;
+        assert_eq!(roots.height(), 2);
+        assert_eq!(roots.column("round")?.u64()?.get(0), Some(2));
+        assert_eq!(roots.column("nodes")?.u64()?.get(1), Some(345));
+        let fen = roots.column("fen")?.str()?.get(0).unwrap();
+        assert!(fen.contains(" w KQkq "));
+        Ok(())
     }
 
     #[test]
@@ -184,10 +215,7 @@ mod tests {
             data.column("nodes").unwrap().u64().unwrap().get(0),
             Some(300)
         );
-        assert_eq!(
-            data.column("opening").unwrap().u64().unwrap().get(0),
-            Some(11)
-        );
+        assert_eq!(data.column("round").unwrap().u64().unwrap().get(0), Some(2));
     }
 
     #[test]

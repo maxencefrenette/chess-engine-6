@@ -8,7 +8,6 @@ short_sample = 8192
 [settings]
 time_control = "3+0.03"
 opening_pairs = 160
-offset = 40000
 external_positions = 120000
 training_positions = 40000
 audit_ms = 12
