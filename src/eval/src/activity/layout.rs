@@ -166,6 +166,10 @@ pub(super) const PAWN_COUNT: Table = CHECKERS.next(16);
 pub(super) const PIECE_COUNT: Table = PAWN_COUNT.next(36);
 pub(super) const PAWN_RANK_DISTANCE: Table = PIECE_COUNT.next(1024);
 pub(super) const PAWN_FILE_DISTANCE: Table = PAWN_RANK_DISTANCE.next(512);
+// At inference, append one joint distance row for each pawn rank, folded
+// file, passed flag and pair of king distances to the next square.
+pub(super) const PAWN_DISTANCE_ROWS: usize = 6 * 4 * 2 * 8 * 8;
+
 pub(super) const RACE: Table = PAWN_FILE_DISTANCE.next(256);
 pub(super) const PROMOTION_DISTANCE: Table = RACE.next(512);
 pub(super) const PASSER_PRESSURE: Table = PROMOTION_DISTANCE.next(256);

@@ -1,7 +1,8 @@
 //! Little-endian quantized tables followed by the floating-point readout.
 //! Change the version when changing feature order, scales or activations.
 use super::layout::{
-    ALL, CHECKPOINT_LINKS, CONTACTS, KING_PIECE_SQUARE, LINK_COUNTS, LINKS, PAWN_STATE, pawn_state,
+    ALL, CHECKPOINT_LINKS, CONTACTS, KING_PIECE_SQUARE, LINK_COUNTS, LINKS, PAWN_DISTANCE_ROWS,
+    PAWN_FILE_DISTANCE, PAWN_RANK_DISTANCE, PAWN_STATE, pawn_state,
 };
 use super::{COMPACT, FeatureRow, HIDDEN, Head, Model, Profile, Readout, Row, Rows};
 #[cfg(any(test, feature = "training"))]
@@ -10,6 +11,27 @@ use anyhow::{Result, ensure};
 
 #[cfg(any(test, feature = "training"))]
 mod filter;
+
+// Each pawn uses both distance rows with the same passed flag and king
+// distances. Keep the original rows for any model whose sum would overflow.
+fn cache_pawn_distances<const W: usize>(table: &mut [FeatureRow<W>], start: usize) -> bool {
+    let (weights, cache) = table.split_at_mut(start);
+    for (bucket, rows) in cache.chunks_exact_mut(128).enumerate() {
+        let rank = 1 + bucket / 4;
+        let edge = bucket % 4;
+        for (offset, row) in rows.iter_mut().enumerate() {
+            let a = &weights[PAWN_RANK_DISTANCE.row(rank * 128 + offset)];
+            let b = &weights[PAWN_FILE_DISTANCE.row(edge * 128 + offset)];
+            for ((dst, &x), &y) in row.0.iter_mut().zip(&a.0).zip(&b.0) {
+                let Some(sum) = x.checked_add(y) else {
+                    return false;
+                };
+                *dst = sum;
+            }
+        }
+    }
+    true
+}
 
 impl Profile {
     // Checkpoints use the original feature IDs so a full model can seed a
@@ -135,7 +157,16 @@ impl<const W: usize> Model<W> {
         let (fixed, floats) = data.split_at(fixed_bytes);
         let (rows, fixed) = fixed.split_at(row_bytes);
         let mut rows = rows.chunks_exact(size_of::<FeatureRow<W>>());
-        let mut table = Rows::zeroed(profile.rows())?;
+        let cache = !cfg!(feature = "training")
+            && matches!(
+                profile,
+                Profile::Queenless
+                    | Profile::TwoEach
+                    | Profile::ThreeEach
+                    | Profile::Minors
+                    | Profile::Rooks
+            );
+        let mut table = Rows::zeroed(profile.rows() + if cache { PAWN_DISTANCE_ROWS } else { 0 })?;
         let mut slots = profile.slots().peekable();
         for i in 0..profile.full_rows() {
             let present = bitmap[i / 8] & (1 << (i % 8)) != 0;
@@ -149,6 +180,9 @@ impl<const W: usize> Model<W> {
             rows.len() == 0 && slots.next().is_none(),
             "invalid activity layout"
         );
+        if cache && !cache_pawn_distances(&mut table, profile.rows()) {
+            table = Rows::from_rows(table[..profile.rows()].iter().copied())?;
+        }
         let material = profile.cache_duels(&table);
         let mut fixed = fixed
             .as_chunks::<2>()
@@ -246,6 +280,21 @@ impl<const W: usize> Model<W> {
 mod tests {
     use super::*;
     use crate::activity::{Activity, WIDTH};
+
+    #[test]
+    fn pawn_distance_sums_must_fit_without_clipping() {
+        let profile = Profile::Queenless;
+        let mut model = Activity::new(profile);
+        model.table = Rows::zeroed(profile.rows()).unwrap();
+        for (x, y) in [(127, 1), (-128, -1)] {
+            model.table[PAWN_RANK_DISTANCE.row(128)].0[0] = x;
+            model.table[PAWN_FILE_DISTANCE.row(0)].0[0] = y;
+            let bytes = model.encode();
+            let loaded = Activity::decode(profile, &bytes).unwrap();
+            assert_eq!(loaded.table.len(), profile.rows());
+            assert_eq!(loaded.encode(), bytes);
+        }
+    }
 
     #[test]
     fn round_trips_learned_coefficients() {

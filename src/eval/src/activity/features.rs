@@ -303,6 +303,27 @@ fn mask_bits<const N: usize>(square: Square, masks: [u64; N]) -> usize {
     }
 }
 
+// The folded file is invariant under the king-side reflection. Include
+// the rank and file in the first king's lookup, taking just the distance
+// from the second. Both kings face north relative to the pawn's owner.
+static PAWN_DISTANCE: [[u16; 64]; 64] = {
+    let mut table = [[0; 64]; 64];
+    let mut king = 0;
+    while king < 64 {
+        let mut pawn = 8;
+        while pawn < 56 {
+            let file = pawn % 8;
+            let edge = if file < 4 { file } else { 7 - file };
+            let bucket = (pawn / 8 - 1) * 4 + edge;
+            let distance = Square::ALL[king].distance(Square::ALL[pawn + 8]);
+            table[king][pawn] = (bucket * 128) as u16 + distance as u16 * 8;
+            pawn += 1;
+        }
+        king += 1;
+    }
+    table
+};
+
 // All piece features use the same rank and file reflections. The king
 // and endgame tables distinguish same-flank from opposite-flank kings.
 struct Squares {
@@ -402,12 +423,22 @@ impl Squares {
             rows.push(self.piece::<L>(0, square));
             rows.push(pawn_state(square, flags));
             if !L::ATTACK {
-                // Measure both kings from the pawn's next square during this pass.
-                let next = Square::new((sq as u32 + 8).min(63) ^ (self.flip as u32 & 56));
-                let offset = (flags & 1) * 64 + distance(king, next) * 8 + distance(enemy, next);
-                let file = square & 7;
-                rows.push(PAWN_RANK_DISTANCE.row((square >> 3) * 128 + offset));
-                rows.push(PAWN_FILE_DISTANCE.row(file.min(7 - file) * 128 + offset));
+                let start = L::PROFILE.rows();
+                if rows.table.len() > start * super::WIDTH && (8..56).contains(&square) {
+                    let flip = self.flip & 56;
+                    let own = PAWN_DISTANCE[king as usize ^ flip][sq as usize];
+                    let other = PAWN_DISTANCE[enemy as usize ^ flip][sq as usize];
+                    rows.push(
+                        start + usize::from(own) + usize::from((other >> 3) & 7) + (flags & 1) * 64,
+                    );
+                } else {
+                    let next = Square::new((sq as u32 + 8).min(63) ^ (self.flip as u32 & 56));
+                    let offset =
+                        (flags & 1) * 64 + distance(king, next) * 8 + distance(enemy, next);
+                    let file = square & 7;
+                    rows.push(PAWN_RANK_DISTANCE.row((square >> 3) * 128 + offset));
+                    rows.push(PAWN_FILE_DISTANCE.row(file.min(7 - file) * 128 + offset));
+                }
             }
         }
         if L::ATTACK {
@@ -645,7 +676,7 @@ mod tests {
 
     #[cfg(not(feature = "training"))]
     #[test]
-    fn cached_material_matches_individual_training_rows() {
+    fn cached_endgame_features_match_individual_training_rows() {
         use crate::activity::{Activity, FeatureRow, Rows, WIDTH};
 
         fn check<L: Layout>(fen: &str) {
@@ -654,12 +685,13 @@ mod tests {
             model.table = Rows::zeroed(profile.rows()).unwrap();
             for (i, row) in model.table.iter_mut().enumerate() {
                 *row = FeatureRow(std::array::from_fn(|j| {
-                    (((i * 71 + j) % 137) as i16 - 68) as i8
+                    (((i * 71 + j) % 127) as i16 - 63) as i8
                 }));
             }
             let bytes = model.encode();
             let loaded = Activity::decode(profile, &bytes).unwrap();
             assert_eq!(loaded.material.len(), 81);
+            assert_eq!(loaded.table.len(), profile.rows() + PAWN_DISTANCE_ROWS);
             assert_eq!(loaded.encode(), bytes);
 
             let b = board(fen);
@@ -696,7 +728,7 @@ mod tests {
         }
         unfolded!(Rooks, "r3k3/pp6/8/8/8/8/PPPP4/R3K3");
         unfolded!(Minors, "1n2k3/p7/8/8/8/8/PP6/2B1K3");
-        unfolded!(TwoEach, "rn2k3/ppp5/8/8/8/8/PP6/R1B1K3");
+        unfolded!(TwoEach, "rn2k3/ppp5/8/6P1/8/8/PP6/R1B1K3");
         unfolded!(ThreeEach, "rnb1k3/ppp5/8/8/8/8/P7/R1B1KB2");
     }
 
