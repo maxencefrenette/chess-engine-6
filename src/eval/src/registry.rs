@@ -958,6 +958,24 @@ fn models<T: Copy, const W: usize>(
 }
 
 impl EvalState {
+    #[cfg(feature = "training")]
+    pub fn cpu_instances(
+        &mut self,
+    ) -> impl Iterator<Item = (EvaluatorId, &mut dyn crate::CpuTrainer)> {
+        use EvaluatorId::*;
+        [
+            (KRvKB, &mut self.rvb as &mut dyn crate::CpuTrainer),
+            (KRvKN, &mut self.rvn),
+        ]
+        .into_iter()
+        .chain(
+            self.single_pawn
+                .iter_mut()
+                .zip(SINGLE_PAWN_REGISTRY)
+                .map(|(model, entry)| (SinglePawn(entry.id), model as &mut dyn crate::CpuTrainer)),
+        )
+    }
+
     pub fn instances(&mut self) -> impl Iterator<Item = (EvaluatorId, &mut dyn crate::Evaluator)> {
         use crate::Evaluator;
         use EvaluatorId::*;

@@ -1,6 +1,5 @@
 //! Float training parameters and conversion to the engine's integer representation.
 mod gpu;
-pub use gpu::GpuFit;
 
 use super::*;
 use anyhow::Result;

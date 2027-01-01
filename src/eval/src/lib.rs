@@ -1,8 +1,6 @@
 //! Static evaluation in Stockfish internal units, from the side to move.
 
 mod activity;
-#[cfg(feature = "training")]
-pub use activity::GpuFit;
 #[cfg(feature = "metadata")]
 mod artifact;
 mod bitboard;
@@ -16,7 +14,7 @@ mod packed;
 #[cfg(feature = "metadata")]
 pub use artifact::{Artifact, TrainingMetadata};
 #[cfg(feature = "training")]
-pub use artifact::{TrainingData, TrainingStep};
+pub use artifact::{Fit, TrainingData, TrainingStep};
 #[cfg(any(test, feature = "runtime-weights"))]
 pub use packed::uncompressed_weight_bytes;
 #[cfg(feature = "training")]
@@ -64,29 +62,18 @@ pub extern "C" fn chess_init() -> &'static EvalState {
 }
 
 #[cfg(feature = "training")]
-#[derive(Clone, Copy, Debug, PartialEq)]
-pub struct TrainingLoss {
-    pub before: f64,
-    pub after: f64,
+pub trait CpuTrainer: Evaluator {
+    fn training_parameters(&self, config: &TrainingConfig) -> anyhow::Result<toml::Table>;
+    fn train_cpu(
+        &mut self,
+        samples: &polars_core::prelude::DataFrame,
+        limit: i32,
+        config: &TrainingConfig,
+    ) -> anyhow::Result<()>;
 }
 
 pub trait Evaluator: Send + Sync {
     fn eval(&self, board: &EvalBoard, white_to_move: bool) -> i32;
-
-    #[cfg(feature = "training")]
-    fn training_parameters(&self, _config: &TrainingConfig) -> anyhow::Result<toml::Table> {
-        anyhow::bail!("evaluator has no training recipe")
-    }
-
-    #[cfg(feature = "training")]
-    fn train_cpu(
-        &mut self,
-        _samples: &polars_core::prelude::DataFrame,
-        _limit: i32,
-        _config: &TrainingConfig,
-    ) -> anyhow::Result<TrainingLoss> {
-        anyhow::bail!("evaluator has no CPU training recipe")
-    }
 
     #[cfg(any(test, feature = "runtime-weights"))]
     fn load(&mut self, path: &std::path::Path) -> anyhow::Result<()> {
@@ -104,7 +91,7 @@ pub trait Evaluator: Send + Sync {
     fn prepare(
         &self,
         _path: &std::path::Path,
-        _route: Option<crate::EvaluatorId>,
+        _route: crate::EvaluatorId,
     ) -> anyhow::Result<Checkpoint> {
         anyhow::bail!("evaluator has no weights")
     }

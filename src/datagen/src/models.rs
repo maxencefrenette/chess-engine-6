@@ -2,9 +2,7 @@
 use crate::datasets::Candidate;
 use anyhow::{Context, Result, ensure};
 use chess_dataset::parquet::frame;
-use chess_eval::{
-    Artifact, EvalState, EvaluatorId, TrainingConfig, TrainingStep, experiment::Ablation,
-};
+use chess_eval::{Artifact, EvalState, EvaluatorId, Fit, TrainingConfig, experiment::Ablation};
 use rayon::prelude::*;
 use std::{fs, path::Path, time::Instant};
 
@@ -146,11 +144,8 @@ impl Trial {
                             return copy_artifact(&src, &path);
                         }
                         let old = Artifact::read(&src, &fs::read(&src)?)?;
-                        m.prepare(&path, Some(id))?.publish(old.ablate(
-                            id,
-                            format!("{how:?}"),
-                            level,
-                        ))?;
+                        m.prepare(&path, id)?
+                            .publish(old.ablate(id, format!("{how:?}"), level))?;
                         Ok(())
                     })?;
             }
@@ -200,7 +195,7 @@ fn tune(
             ids.push(id);
         }
     }
-    let mut gpu = if ids.is_empty() {
+    let mut fits = if ids.is_empty() {
         Vec::new()
     } else {
         state.train_gpu(
@@ -212,30 +207,39 @@ fn tune(
             set.name,
         )?
     };
-    let mut fitted = Vec::new();
-    for (id, model) in state.instances() {
-        let path = id.weight_path(dest);
-        if let Some((old, before)) = prior[id.index()].take() {
-            let rows = &groups[id.index()];
-            let (mut step, n) = if id.is_activity() {
-                let fit = &mut gpu[id.index()];
-                let mut step = fit.step.take().context("missing CUDA fit")?;
-                step.parameters
-                    .insert("epochs".into(), (epochs as i64).into());
-                (step, fit.positions)
-            } else {
-                let samples = frame(rows.iter().copied())?;
-                let step = TrainingStep::cpu(model, &samples, set.name, cfg, limit)?;
-                model.train_cpu(&samples, limit, cfg)?;
-                (step, rows.len() as u64)
-            };
-            if loss(id, model) < before {
-                step.data.selection = toml::toml! { split="train" experiment="validation_dataset" train_positions=(set.train.len()) };
-                fitted.push((model.prepare(&path, Some(id))?, old, n, id, step));
-                continue;
-            }
+    for fit in &mut fits {
+        fit.step
+            .parameters
+            .insert("epochs".into(), (epochs as i64).into());
+    }
+    for (id, model) in state.cpu_instances() {
+        if prior[id.index()].is_some() {
+            let samples = frame(groups[id.index()].iter().copied())?;
+            fits.push(Fit::cpu(id, model, &samples, set.name, cfg, limit)?);
         }
-        copy_artifact(&id.weight_path(base), &path)?;
+    }
+    let mut fitted = Vec::new();
+    let mut changed = std::collections::HashSet::new();
+    for mut fit in fits {
+        let id = fit.id;
+        let model = state.evaluator(id);
+        let (old, before) = prior[id.index()].take().unwrap();
+        if loss(id, model) < before {
+            fit.step.data.selection = toml::toml! {split="train" experiment="validation_dataset" train_positions=(set.train.len())};
+            changed.insert(id);
+            fitted.push((
+                model.prepare(&id.weight_path(dest), id)?,
+                old,
+                fit.positions,
+                id,
+                fit.step,
+            ));
+        }
+    }
+    for id in EvaluatorId::trainable() {
+        if !changed.contains(&id) {
+            copy_artifact(&id.weight_path(base), &id.weight_path(dest))?;
+        }
     }
     let positions = fitted.iter().map(|x| x.2).sum::<u64>();
     ensure!(positions > 0, "no updated weights for {}", set.name);

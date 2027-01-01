@@ -6,16 +6,12 @@ use std::{fs, path::Path};
 #[derive(Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct TrainingConfig {
-    pub(crate) activity: ActivityConfig,
-    pub cpu: CpuConfig,
+    pub(crate) seed: u64,
+    stride: Stride,
+    pub(crate) cold: Schedule,
+    pub(crate) warm: Schedule,
     pub(crate) trees: TreeConfig,
     pub(crate) rook_minor: RookMinorConfig,
-}
-
-#[derive(Deserialize)]
-#[serde(deny_unknown_fields)]
-pub struct CpuConfig {
-    pub train_positions: usize,
 }
 
 #[derive(Deserialize)]
@@ -39,18 +35,11 @@ pub(crate) struct Schedule {
     pub table_decay: f32,
 }
 
-#[derive(Deserialize)]
-#[serde(deny_unknown_fields)]
-pub(crate) struct ActivityConfig {
-    pub seed: u64,
-    stride: Stride,
-    pub cold: Schedule,
-    pub warm: Schedule,
-}
-
 #[derive(Deserialize, serde::Serialize)]
 #[serde(deny_unknown_fields)]
 pub(crate) struct TreeConfig {
+    #[serde(skip_serializing)]
+    pub train_positions: usize,
     pub learning_rate: f64,
     pub split_sample: usize,
     pub split_regularization: u32,
@@ -61,15 +50,25 @@ pub(crate) struct TreeConfig {
 #[derive(Deserialize)]
 #[serde(deny_unknown_fields)]
 pub(crate) struct RookMinorConfig {
+    pub train_positions: usize,
     pub min_cell_samples: usize,
 }
 
 impl TrainingConfig {
+    pub fn cpu_positions(&self, id: crate::EvaluatorId) -> Option<usize> {
+        use crate::EvaluatorId::*;
+        match id {
+            SinglePawn(_) => Some(self.trees.train_positions),
+            KRvKB | KRvKN => Some(self.rook_minor.train_positions),
+            _ => None,
+        }
+    }
+
     pub fn stride(&self, id: crate::EvaluatorId) -> Option<usize> {
         if !id.is_activity() {
             return None;
         }
-        let stride = &self.activity.stride;
+        let stride = &self.stride;
         let value = match id.name().split('/').next() {
             Some("openings") => stride.openings,
             Some("middlegame") => stride.middlegame,
@@ -81,8 +80,8 @@ impl TrainingConfig {
 
     #[cfg(feature = "experiment")]
     pub fn finetune(mut self, rate: f32) -> Result<Self> {
-        self.activity.warm.rate = rate;
-        self.activity.warm.target_batches = 24;
+        self.warm.rate = rate;
+        self.warm.target_batches = 24;
         self.validate()?;
         Ok(self)
     }
@@ -100,7 +99,7 @@ impl TrainingConfig {
     }
 
     fn validate(&self) -> Result<()> {
-        let p = &self.activity;
+        let p = self;
         for schedule in [p.cold, p.warm] {
             ensure!(
                 (1..=16384).contains(&schedule.batch_size) && schedule.target_batches > 0,
@@ -131,7 +130,8 @@ impl TrainingConfig {
         }
         let p = &self.trees;
         ensure!(
-            self.cpu.train_positions > 0
+            self.trees.train_positions > 0
+                && self.rook_minor.train_positions > 0
                 && p.split_sample > 0
                 && p.split_regularization > 0
                 && p.leaf_regularization > 0
@@ -151,38 +151,38 @@ impl TrainingConfig {
 #[test]
 fn invalid_batch_sizes_fail_before_training() {
     let mut config = TrainingConfig::test();
-    config.cpu.train_positions = 0;
+    config.trees.train_positions = 0;
     assert!(config.validate().is_err());
     let mut config = TrainingConfig::test();
-    config.activity.cold.batch_size = 0;
+    config.cold.batch_size = 0;
     assert!(config.validate().is_err());
     let mut config = TrainingConfig::test();
-    config.activity.warm.batch_size = 16385;
+    config.warm.batch_size = 16385;
     assert!(config.validate().is_err());
     let mut config = TrainingConfig::test();
-    config.activity.cold.target_batches = 0;
+    config.cold.target_batches = 0;
     assert!(config.validate().is_err());
 }
 
 #[test]
 fn invalid_optimizer_settings_fail_before_training() {
     let mut config = TrainingConfig::test();
-    config.activity.cold.beta1 = 1.;
+    config.cold.beta1 = 1.;
     assert!(config.validate().is_err());
 
     let mut config = TrainingConfig::test();
-    config.activity.warm.beta2 = f32::NAN;
+    config.warm.beta2 = f32::NAN;
     assert!(config.validate().is_err());
 
     let mut config = TrainingConfig::test();
-    config.activity.cold.table_decay = -0.1;
+    config.cold.table_decay = -0.1;
     assert!(config.validate().is_err());
 }
 
 #[test]
 fn sampling_uses_the_phase_of_each_neural_model() {
     let mut config = TrainingConfig::test();
-    config.activity.stride = Stride {
+    config.stride = Stride {
         openings: std::num::NonZeroUsize::new(2).unwrap(),
         middlegame: std::num::NonZeroUsize::new(3).unwrap(),
         endgame: std::num::NonZeroUsize::new(5).unwrap(),
@@ -199,4 +199,25 @@ fn sampling_uses_the_phase_of_each_neural_model() {
         };
         assert_eq!(config.stride(id), expected);
     }
+}
+
+#[test]
+fn cpu_recipes_have_separate_sample_counts() {
+    let mut config = TrainingConfig::test();
+    config.trees.train_positions = 100;
+    config.rook_minor.train_positions = 200;
+    let mut state = crate::EvalState::for_training();
+    let mut ids = state.cpu_instances().map(|(id, _)| id).collect::<Vec<_>>();
+    for id in crate::EvaluatorId::trainable() {
+        let expected = match id {
+            crate::EvaluatorId::SinglePawn(_) => Some(100),
+            crate::EvaluatorId::KRvKB | crate::EvaluatorId::KRvKN => Some(200),
+            _ => None,
+        };
+        assert_eq!(config.cpu_positions(id), expected);
+        if expected.is_some() {
+            ids.remove(ids.iter().position(|&x| x == id).unwrap());
+        }
+    }
+    assert!(ids.is_empty());
 }

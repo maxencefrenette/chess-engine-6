@@ -27,7 +27,7 @@ macro_rules! weight_io {
         fn prepare(
             &self,
             path: &std::path::Path,
-            _route: Option<crate::EvaluatorId>,
+            _route: crate::EvaluatorId,
         ) -> anyhow::Result<$crate::Checkpoint> {
             $crate::Checkpoint::prepare(&self.encode(), path)
         }
@@ -114,7 +114,7 @@ mod tests {
         let path = dir.path().join("endgame/model.bin");
         let first = Activity::new(Profile::Attack);
         first
-            .prepare(&path, None)
+            .prepare(&path, EvaluatorId::KRvKB)
             .unwrap()
             .publish(artifact())
             .unwrap();
@@ -129,7 +129,7 @@ mod tests {
 
         let next = Narrow::new(Profile::Pawns);
         assert!(
-            next.prepare(&path, None)
+            next.prepare(&path, EvaluatorId::KRvKB)
                 .unwrap()
                 .publish(artifact())
                 .is_err()
@@ -190,7 +190,7 @@ mod tests {
         let mut model = RookMinor::default();
         let raw = model.encode();
         model
-            .prepare(&path, None)
+            .prepare(&path, EvaluatorId::KRvKB)
             .unwrap()
             .publish(artifact())
             .unwrap();

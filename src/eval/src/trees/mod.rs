@@ -121,27 +121,26 @@ impl<F: TreeFeatures<N>, const N: usize, const T: usize> crate::Evaluator
     }
 
     crate::persistence::weight_io!();
-
-    #[cfg(feature = "training")]
+}
+#[cfg(feature = "training")]
+impl<F: TreeFeatures<N>, const N: usize, const T: usize> crate::CpuTrainer
+    for TreeEvaluator<F, N, T>
+{
     fn training_parameters(&self, config: &crate::TrainingConfig) -> anyhow::Result<toml::Table> {
         let mut parameters = toml::Table::try_from(&config.trees)?;
         parameters.extend(toml::toml! { method = "trees" depth = (DEPTH) trees = (T) });
         Ok(parameters)
     }
 
-    #[cfg(feature = "training")]
     fn train_cpu(
         &mut self,
         samples: &polars_core::prelude::DataFrame,
         limit: i32,
         config: &crate::TrainingConfig,
-    ) -> anyhow::Result<crate::TrainingLoss> {
+    ) -> anyhow::Result<()> {
         let before = crate::total_error(self, samples, limit)?;
         let Some(sample) = crate::sample::samples(samples)?.next() else {
-            return Ok(crate::TrainingLoss {
-                before,
-                after: before,
-            });
+            return Ok(());
         };
         let rows: Vec<_> = crate::sample::samples(samples)?
             .map(|s| {
@@ -163,9 +162,6 @@ impl<F: TreeFeatures<N>, const N: usize, const T: usize> crate::Evaluator
         if after < before {
             *self = candidate;
         }
-        Ok(crate::TrainingLoss {
-            before,
-            after: before.min(after),
-        })
+        Ok(())
     }
 }

@@ -35,7 +35,6 @@ enum Action {
         data: TrainingData,
         parameters: toml::Table,
     },
-    Repack,
     Ablation {
         feature: String,
         level: i32,
@@ -185,10 +184,6 @@ impl Artifact {
         Self::append(Some(self), id, Action::Ablation { feature, level })
     }
 
-    pub fn repack(self, id: crate::EvaluatorId) -> Self {
-        Self::append(Some(self), id, Action::Repack)
-    }
-
     pub fn load(model: &mut dyn crate::Evaluator, path: &Path) -> Result<Self> {
         let bytes = fs::read(path).with_context(|| format!("reading {}", path.display()))?;
         let artifact = Self::read(path, &bytes)?;
@@ -200,10 +195,41 @@ impl Artifact {
 }
 
 #[cfg(feature = "training")]
+pub struct Fit {
+    pub id: crate::EvaluatorId,
+    pub positions: u64,
+    pub step: TrainingStep,
+    /// Relative share of wall time within one batch.
+    pub work: u128,
+}
+
+#[cfg(feature = "training")]
+impl Fit {
+    pub fn cpu(
+        id: crate::EvaluatorId,
+        model: &mut dyn crate::CpuTrainer,
+        frame: &polars_core::prelude::DataFrame,
+        source: &str,
+        config: &crate::TrainingConfig,
+        limit: i32,
+    ) -> Result<Self> {
+        let timer = std::time::Instant::now();
+        let step = TrainingStep::cpu(model, frame, source, config, limit)?;
+        model.train_cpu(frame, limit, config)?;
+        Ok(Self {
+            id,
+            positions: frame.height() as u64,
+            step,
+            work: timer.elapsed().as_nanos(),
+        })
+    }
+}
+
+#[cfg(feature = "training")]
 impl TrainingStep {
     /// Snapshot the effective recipe before fitting can change the model's state.
-    pub fn cpu(
-        model: &dyn crate::Evaluator,
+    fn cpu(
+        model: &dyn crate::CpuTrainer,
         frame: &polars_core::prelude::DataFrame,
         source: &str,
         config: &crate::TrainingConfig,
@@ -241,11 +267,6 @@ mod tests {
     #[test]
     fn history_needs_a_cold_fit_and_accumulates_repeated_training() {
         assert!(
-            Artifact::append(None, KRvKB, Action::Repack)
-                .training()
-                .is_err()
-        );
-        assert!(
             Artifact::fit(None, KRvKB, step(&[]), 0, 1)
                 .training()
                 .is_err()
@@ -267,12 +288,10 @@ mod tests {
         let hash = parent.hash.clone();
         let mut next = Artifact::fit(Some(parent), KRvKN, step(&[90]), 1, 12);
         next.hash = blake3::hash(b"new").to_string();
-        let mut packed = next.repack(KRvKN);
-        packed.hash = blake3::hash(b"repacked").to_string();
-        let text = toml::to_string(&packed).unwrap();
+        let text = toml::to_string(&next).unwrap();
         let read: Artifact = toml::from_str(&text).unwrap();
         assert_eq!(toml::to_string(&read).unwrap(), text);
-        assert_eq!(read.history.len(), 3);
+        assert_eq!(read.history.len(), 2);
         assert_eq!(read.history[0].evaluator, KRvKB.name());
         assert_eq!(read.history[1].evaluator, KRvKN.name());
         assert_eq!(read.history[1].parent_hash.as_ref(), Some(&hash));

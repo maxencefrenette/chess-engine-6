@@ -124,6 +124,12 @@ fn targeted_scan_skips_unrelated_piece_counts() -> Result<()> {
         Ok(())
     })?;
     assert_eq!(rows, [13, 1]);
+
+    fs::remove_file(output.join("piece_count=5/test.parquet"))?;
+    let frames = config(&output, 26, 2).training_frames(&targets, 26)?;
+    let frame = &frames[Targets::source("KBPvKN")?.index()];
+    assert_eq!(frame.height(), 13);
+    assert!(frame.column("validation").is_err());
     Ok(())
 }
 

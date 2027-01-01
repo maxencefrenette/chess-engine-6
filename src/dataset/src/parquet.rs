@@ -57,10 +57,27 @@ impl Config {
     pub fn for_each_batch(
         &self,
         targets: &Targets,
+        visit: impl FnMut(DataFrame) -> Result<()>,
+    ) -> Result<()> {
+        let splits = [
+            ("train", self.dataset.train_positions),
+            ("test", self.dataset.test_positions),
+        ];
+        self.visit(
+            targets,
+            &splits[usize::from(self.dataset.validation_only)..],
+            visit,
+        )
+    }
+
+    fn visit(
+        &self,
+        targets: &Targets,
+        splits: &[(&str, usize)],
         mut visit: impl FnMut(DataFrame) -> Result<()>,
     ) -> Result<()> {
         let selected: Vec<_> = EvaluatorId::all().map(|id| targets.matches(id)).collect();
-        let Some(query) = self.dataset.scan(targets)? else {
+        let Some(query) = self.dataset.scan(targets, splits)? else {
             return Ok(());
         };
         batches(query, |mut data| {
@@ -87,33 +104,20 @@ impl Config {
     }
 
     /// Stable groups keep the seeded optimizer's input order across scan batches.
-    pub fn partitions(&self, targets: &Targets) -> Result<Vec<Partition>> {
-        let mut groups: Vec<_> = EvaluatorId::all()
-            .map(|evaluator| Partition {
-                evaluator,
-                training: DataFrame::empty(),
-                validation: DataFrame::empty(),
-            })
-            .collect();
-        self.for_each_batch(targets, |batch| {
-            for mut frame in batch.partition_by_stable(["evaluator", "validation"], true)? {
+    pub fn training_frames(&self, targets: &Targets, count: usize) -> Result<Vec<DataFrame>> {
+        let mut frames: Vec<_> = EvaluatorId::all().map(|_| DataFrame::empty()).collect();
+        self.visit(targets, &[("train", count)], |mut batch| {
+            batch.drop_in_place("validation")?;
+            for mut frame in batch.partition_by_stable(["evaluator"], true)? {
                 let index = frame.drop_in_place("evaluator")?.u32()?.get(0).unwrap();
-                let validation = frame.drop_in_place("validation")?.bool()?.get(0).unwrap();
-                let group = &mut groups[index as usize];
-                let dest = if validation {
-                    &mut group.validation
-                } else {
-                    &mut group.training
-                };
-                dest.vstack_mut_owned(frame)?;
+                frames[index as usize].vstack_mut_owned(frame)?;
             }
             Ok(())
         })?;
-        for group in &mut groups {
-            group.training.rechunk_mut();
-            group.validation.rechunk_mut();
+        for frame in &mut frames {
+            frame.rechunk_mut();
         }
-        Ok(groups)
+        Ok(frames)
     }
 }
 
@@ -164,12 +168,6 @@ fn short_samples_cover_the_file_without_replacement() {
     assert!(evenly_spaced(45_265, 8192).eq((0..8192).map(|i| (2 * i + 1) * 45_265 / (2 * 8192))));
 }
 
-pub struct Partition {
-    pub evaluator: EvaluatorId,
-    pub training: DataFrame,
-    pub validation: DataFrame,
-}
-
 impl Dataset {
     fn files(&self) -> Result<DataFrame> {
         let file = fs::File::open(self.parquet.join("_files")).with_context(|| {
@@ -181,16 +179,10 @@ impl Dataset {
         Ok(ParquetReader::new(file).finish()?)
     }
 
-    fn scan(&self, targets: &Targets) -> Result<Option<LazyFrame>> {
+    fn scan(&self, targets: &Targets, splits: &[(&str, usize)]) -> Result<Option<LazyFrame>> {
         let files = self.files()?;
         let mut scans = Vec::new();
-        for (split, count) in [
-            ("train", self.train_positions),
-            ("test", self.test_positions),
-        ] {
-            if self.validation_only && split == "train" {
-                continue;
-            }
+        for &(split, count) in splits {
             let files = files
                 .clone()
                 .lazy()

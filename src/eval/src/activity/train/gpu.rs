@@ -3,7 +3,7 @@
 mod cuda;
 mod factors;
 use super::*;
-use crate::{EvalState, EvaluatorId, Sample, TrainingConfig, TrainingData, TrainingStep};
+use crate::{EvalState, EvaluatorId, Fit, Sample, TrainingConfig, TrainingData, TrainingStep};
 use cuda::{Gpu, Trainer};
 use factors::Factors;
 use rayon::prelude::*;
@@ -134,12 +134,6 @@ impl<const W: usize> Trainable for Model<W> {
     }
 }
 
-#[derive(Default)]
-pub struct GpuFit {
-    pub positions: u64,
-    pub step: Option<TrainingStep>,
-}
-
 const CHUNK: usize = 16_384;
 const MIN_BATCH: usize = 16;
 const EMA_DECAY: f32 = 0.6;
@@ -218,11 +212,12 @@ impl EvalState {
         config: &TrainingConfig,
         cold: bool,
         source: &str,
-    ) -> Result<Vec<GpuFit>>
+    ) -> Result<Vec<Fit>>
     where
         I: ExactSizeIterator<Item = Result<Vec<Sample>>> + Send,
     {
-        let mut results: Vec<_> = EvaluatorId::all().map(|_| GpuFit::default()).collect();
+        let mut results = Vec::with_capacity(ids.len());
+        let mut counts = vec![0; EvaluatorId::all().count()];
         let routes = ids
             .iter()
             .map(|&id| {
@@ -235,11 +230,7 @@ impl EvalState {
                 })
             })
             .collect::<Result<Vec<_>>>()?;
-        let schedule = if cold {
-            config.activity.cold
-        } else {
-            config.activity.warm
-        };
+        let schedule = if cold { config.cold } else { config.warm };
         let mut gpu = Gpu::new(schedule, limit)?;
         let mut remaining = routes.as_slice();
         while !remaining.is_empty() {
@@ -257,15 +248,15 @@ impl EvalState {
                 &mut gpu,
                 open_stream(&ids)?,
                 limit,
-                config.activity.seed,
-                &mut results,
+                config.seed,
+                &mut counts,
             )?;
             for (route, hash) in batch.iter().zip(hashes) {
-                let result = &mut results[route.id.index()];
-                if result.positions == 0 {
+                let positions = counts[route.id.index()];
+                if positions == 0 {
                     continue;
                 }
-                let seed = config.activity.seed;
+                let seed = config.seed;
                 let width = self.activity_mut(route.id).unwrap().width();
                 let mut parameters = toml::toml! {
                     format = "ACT5"
@@ -301,7 +292,12 @@ impl EvalState {
                     samples_blake3: hash.finalize().to_hex().to_string(),
                     selection: toml::Table::new(),
                 };
-                result.step = Some(TrainingStep { data, parameters });
+                results.push(Fit {
+                    id: route.id,
+                    positions,
+                    work: positions.into(),
+                    step: TrainingStep { data, parameters },
+                });
             }
             remaining = rest;
         }
@@ -315,7 +311,7 @@ impl EvalState {
         stream: impl ExactSizeIterator<Item = Result<Vec<Sample>>> + Send,
         limit: i32,
         seed: u64,
-        results: &mut [GpuFit],
+        results: &mut [u64],
     ) -> Result<Vec<blake3::Hasher>> {
         let mut hashes = vec![blake3::Hasher::new(); routes.len()];
         let windows = stream.len();
@@ -360,7 +356,7 @@ impl EvalState {
             for (step, window) in rx.into_iter().enumerate() {
                 let (data, positions) = window?;
                 for (total, n) in results.iter_mut().zip(positions) {
-                    total.positions += n;
+                    *total += n;
                     fitted += n;
                 }
                 // Evaluate the learning rate at the center of the window.
@@ -501,9 +497,10 @@ fn cuda_learns_independent_opening_and_endgame_targets() -> Result<()> {
         "test",
     )?;
     for (i, id) in ids.into_iter().enumerate() {
-        let fit = &fits[id.index()];
+        let fit = &fits[i];
+        assert_eq!(fit.id, id);
         assert_eq!(fit.positions, 1024);
-        let step = fit.step.as_ref().unwrap();
+        let step = &fit.step;
         assert_eq!(step.parameters["hidden"].as_integer(), Some(8));
         assert!(loss(&state)[i] < initial[i]);
     }

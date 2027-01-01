@@ -1,12 +1,11 @@
-[activity]
 seed = 624
 
-[activity.stride]
+[stride]
 openings = 14
 middlegame = 14
 endgame = 24
 
-[activity.cold]
+[cold]
 batch_size = 256
 target_batches = 32
 rate = 0.00054
@@ -16,7 +15,7 @@ beta1 = 0.8
 beta2 = 0.95
 table_decay = 0.10
 
-[activity.warm]
+[warm]
 batch_size = 3072
 target_batches = 1
 rate = 0.000057
@@ -26,10 +25,8 @@ beta1 = 0.9
 beta2 = 0.995
 table_decay = 0.0
 
-[cpu]
-train_positions = 27000000
-
 [trees]
+train_positions = 27000000
 learning_rate = 0.28
 split_sample = 16000
 split_regularization = 5
@@ -37,4 +34,5 @@ leaf_regularization = 8
 min_bin_samples = 20
 
 [rook_minor]
+train_positions = 27000000
 min_cell_samples = 10

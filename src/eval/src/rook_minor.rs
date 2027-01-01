@@ -86,26 +86,25 @@ impl Evaluator for RookMinor {
         sign * i32::from(self.0[index])
     }
 
-    #[cfg(feature = "training")]
+    crate::persistence::weight_io!();
+}
+#[cfg(feature = "training")]
+impl crate::CpuTrainer for RookMinor {
     fn training_parameters(&self, config: &crate::TrainingConfig) -> anyhow::Result<toml::Table> {
         Ok(
             toml::toml! { method = "rook_minor" min_cell_samples = (config.rook_minor.min_cell_samples) },
         )
     }
 
-    #[cfg(feature = "training")]
     fn train_cpu(
         &mut self,
         samples: &polars_core::prelude::DataFrame,
         limit: i32,
         config: &crate::TrainingConfig,
-    ) -> anyhow::Result<crate::TrainingLoss> {
+    ) -> anyhow::Result<()> {
         let mut cells = vec![Vec::new(); SIZE];
         let Some(sample) = crate::sample::samples(samples)?.next() else {
-            return Ok(crate::TrainingLoss {
-                before: 0.,
-                after: 0.,
-            });
+            return Ok(());
         };
         for s in crate::sample::samples(samples)? {
             let (i, sign) = cell(&s.board, s.white_to_move);
@@ -127,13 +126,8 @@ impl Evaluator for RookMinor {
         if after < before {
             *self = candidate;
         }
-        Ok(crate::TrainingLoss {
-            before,
-            after: before.min(after),
-        })
+        Ok(())
     }
-
-    crate::persistence::weight_io!();
 }
 
 #[cfg(test)]
@@ -165,10 +159,12 @@ mod tests {
         targets[0] = -300;
         let samples = crate::sample::test_frame("7k/4n3/8/8/8/8/R7/1K6 b", &targets);
         let board = crate::boards(&samples).unwrap().next().unwrap().0;
-        let loss = table
+        use crate::CpuTrainer;
+        let before = crate::total_error(&table, &samples, 300).unwrap();
+        table
             .train_cpu(&samples, 300, &crate::TrainingConfig::test())
             .unwrap();
-        assert!(loss.after < loss.before);
+        assert!(crate::total_error(&table, &samples, 300).unwrap() < before);
         assert!(table.eval(&board, true) > 15);
         assert_eq!(table.eval(&board, false), -table.eval(&board, true));
     }

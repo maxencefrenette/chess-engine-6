@@ -1,9 +1,6 @@
 use anyhow::{Context, Result, ensure};
-use chess_dataset::{Config, Targets, Task, parquet::Partition};
-use chess_eval::{
-    Artifact, EvalState, Evaluator, EvaluatorId, TrainingConfig, TrainingLoss, TrainingStep,
-    total_error,
-};
+use chess_dataset::{Config, Targets, Task};
+use chess_eval::{Artifact, EvalState, EvaluatorId, Fit, TrainingConfig};
 use clap::Parser;
 use rayon::prelude::*;
 use std::{
@@ -11,60 +8,12 @@ use std::{
     time::{Duration, Instant},
 };
 
-#[derive(Default)]
-struct Totals {
-    count: usize,
-    before: f64,
-    after: f64,
-}
-
-impl Totals {
-    fn add(&mut self, count: usize, loss: TrainingLoss) {
-        self.count += count;
-        self.before += loss.before;
-        self.after += loss.after;
-    }
-
-    fn report(&self, label: &str) {
-        let n = self.count as f64;
-        if self.count == 0 {
-            println!("{label} (0 positions): n/a");
-        } else {
-            println!(
-                "{label} ({} positions): {:.7} -> {:.7} nats",
-                self.count,
-                self.before / n,
-                self.after / n
-            );
-        }
-    }
-}
-
-fn fit(
-    data: &Partition,
-    model: &mut dyn Evaluator,
-    limit: i32,
-    config: &TrainingConfig,
-) -> Result<(TrainingLoss, TrainingLoss)> {
-    let before = total_error(model, &data.validation, limit)?;
-    let loss = model.train_cpu(&data.training, limit, config)?;
-    let after = if loss.after != loss.before {
-        total_error(model, &data.validation, limit)?
-    } else {
-        before
-    };
-    Ok((loss, TrainingLoss { before, after }))
-}
-
 #[derive(Parser)]
 #[command(about = "Fit evaluator weights without overwriting existing files")]
 struct Args {
     /// Initialize from scratch even if weights/ contains a trained model.
     #[arg(long, group = "source", conflicts_with = "init_from")]
     cold: bool,
-    /// Re-encode existing checkpoints without fitting.
-    #[arg(long, requires="from", conflicts_with_all=["init_from","train_positions","test_positions","start"])]
-    repack: bool,
     /// Skip N positions in the neural training stream before sampling.
     #[arg(long)]
     start: Option<usize>,
@@ -80,9 +29,6 @@ struct Args {
     /// Training positions to sample before evaluator selection.
     #[arg(long)]
     train_positions: Option<usize>,
-    /// CPU validation positions to sample before evaluator selection.
-    #[arg(long)]
-    test_positions: Option<usize>,
     /// Print available evaluator names and exit.
     #[arg(long, conflicts_with = "evaluators")]
     list: bool,
@@ -145,29 +91,6 @@ fn report_time(elapsed: Duration, positions: u64, total: Duration) {
     );
 }
 
-// This changes only the encoding. There is no training step to charge.
-fn repack(state: &mut EvalState, history: &[Option<Artifact>], output: &Path) -> Result<()> {
-    state
-        .instances()
-        .filter_map(|(id, model)| Some((id, model, history[id.index()].clone()?)))
-        .collect::<Vec<_>>()
-        .into_par_iter()
-        .try_for_each(|(id, model, metadata)| {
-            model
-                .prepare(&id.weight_path(output), Some(id))?
-                .publish(metadata.repack(id))
-                .map(|_| ())
-        })
-}
-
-struct Pending {
-    id: EvaluatorId,
-    positions: u64,
-    step: TrainingStep,
-    checkpoint: chess_eval::Checkpoint,
-    work: u128,
-}
-
 fn gpu(
     state: &mut EvalState,
     ids: &[EvaluatorId],
@@ -176,7 +99,7 @@ fn gpu(
     config: &Config,
     settings: &TrainingConfig,
     args: &Args,
-) -> Result<Vec<Pending>> {
+) -> Result<Vec<Fit>> {
     let start = args.start.unwrap_or_default();
     let stream = config
         .dataset
@@ -184,7 +107,7 @@ fn gpu(
     let count = stream.count;
     let window = chess_dataset::parquet::TrainingStream::WINDOW;
     eprintln!(
-        "{} networks, Parquet rows {start}..{}, stride {stride}",
+        "Networks {}, Parquet rows {start}..{}, stride {stride}",
         ids.len(),
         start + count
     );
@@ -196,88 +119,44 @@ fn gpu(
         cold,
         &config.dataset.parquet.to_string_lossy(),
     )?;
-    let jobs = state
-        .instances()
-        .filter_map(|(id, model)| {
-            let fit = &mut fits[id.index()];
-            Some((id, model, fit.positions, fit.step.take()?))
-        })
-        .collect::<Vec<_>>();
-    jobs.into_par_iter()
-        .map(|(id, model, positions, mut step)| {
-            step.data.selection = toml::toml! {
-                split = "train"
-                start = (start)
-                stride = (stride)
-                train_positions = (count)
-                window_positions = (window)
-            };
-            let checkpoint = model.prepare(&id.weight_path(&args.weights), Some(id))?;
-            Ok(Pending {
-                id,
-                positions,
-                step,
-                checkpoint,
-                work: positions.into(),
-            })
-        })
-        .collect()
+    for fit in &mut fits {
+        fit.step.data.selection = toml::toml! {
+            split="train"
+            start=(start)
+            stride=(stride)
+            train_positions=(count)
+            window_positions=(window)
+        };
+    }
+    Ok(fits)
 }
 
 fn cpu(
     state: &mut EvalState,
     ids: Vec<EvaluatorId>,
+    count: usize,
     config: &Config,
     settings: &TrainingConfig,
-    output: &Path,
-) -> Result<Vec<Pending>> {
-    let limit = config.wdl.limit_cp;
-    let partitions = config.partitions(&Targets::exact(ids))?;
-    let jobs = state
-        .instances()
-        .filter_map(|(id, model)| {
-            let data = &partitions[id.index()];
-            (data.training.height() > 0).then_some((id, model, data))
-        })
-        .collect::<Vec<_>>();
-    let mut training = Totals::default();
-    let mut validation = Totals::default();
-    let results = jobs
+) -> Result<Vec<Fit>> {
+    let frames = config.training_frames(&Targets::exact(ids), count)?;
+    state
+        .cpu_instances()
+        .filter(|(id, _)| frames[id.index()].height() > 0)
+        .collect::<Vec<_>>()
         .into_par_iter()
-        .map(|(id, model, data)| {
-            let timer = Instant::now();
-            let mut step = TrainingStep::cpu(
+        .map(|(id, model)| {
+            let mut fit = Fit::cpu(
+                id,
                 model,
-                &data.training,
+                &frames[id.index()],
                 &config.dataset.parquet.to_string_lossy(),
                 settings,
-                limit,
+                config.wdl.limit_cp,
             )?;
-            step.data.selection = toml::toml! {
-                split = "train"
-                train_positions = (config.dataset.train_positions)
-            };
-            let (loss, valid) = fit(data, model, limit, settings)?;
-            let checkpoint = model.prepare(&id.weight_path(output), Some(id))?;
-            let pending = Pending {
-                id,
-                positions: data.training.height() as u64,
-                step,
-                checkpoint,
-                work: timer.elapsed().as_nanos(),
-            };
-            Ok((pending, loss, valid, data.validation.height()))
+            fit.step.data.selection = toml::toml! {split="train" train_positions=(count)};
+            Ok(fit)
         })
-        .collect::<Result<Vec<_>>>()?;
-    let mut pending = Vec::new();
-    for (job, loss, valid, count) in results {
-        training.add(job.positions as usize, loss);
-        validation.add(count, valid);
-        pending.push(job);
-    }
-    training.report("CPU training");
-    validation.report("CPU validation");
-    Ok(pending)
+        .collect()
 }
 
 fn main() -> Result<()> {
@@ -289,22 +168,20 @@ fn main() -> Result<()> {
         return Ok(());
     };
     let (mut state, mut history) = initialize(&targets, &args)?;
-    if args.repack {
-        return repack(&mut state, &history, &args.weights);
-    }
     let settings = TrainingConfig::load(Path::new("config/train.toml"))?;
-    let config = Config::sample(
-        args.train_positions.or(Some(settings.cpu.train_positions)),
-        args.test_positions,
-    )?;
+    let config = Config::load()?;
     let mut batches = std::collections::BTreeMap::<_, Vec<_>>::new();
-    let mut cpu_ids = Vec::new();
+    let mut cpu_ids = std::collections::BTreeMap::<usize, Vec<_>>::new();
     for id in EvaluatorId::trainable().filter(|&id| targets.matches(id)) {
         if let Some(stride) = settings.stride(id) {
             let cold = history[id.index()].is_none();
             batches.entry((stride, cold)).or_default().push(id);
         } else {
-            cpu_ids.push(id);
+            let count = args
+                .train_positions
+                .or_else(|| settings.cpu_positions(id))
+                .context("missing CPU recipe")?;
+            cpu_ids.entry(count).or_default().push(id);
         }
     }
     ensure!(
@@ -313,27 +190,37 @@ fn main() -> Result<()> {
     );
     let mut last = started;
     let mut pending = Vec::new();
-    let mut record = |jobs: Vec<Pending>| {
+    let mut record = |state: &EvalState, jobs: Vec<Fit>| -> Result<()> {
+        let prepared = jobs
+            .par_iter()
+            .map(|fit| {
+                let id = fit.id;
+                state
+                    .evaluator(id)
+                    .prepare(&id.weight_path(&args.weights), id)
+            })
+            .collect::<Result<Vec<_>>>()?;
         let now = Instant::now();
         let mut budget = Budget {
             wall_ns: (now - last).as_nanos() as u64,
             work_ns: jobs.iter().map(|j| j.work).sum(),
         };
         last = now;
-        for job in jobs {
+        for (job, checkpoint) in jobs.into_iter().zip(prepared) {
             let cost = budget.allocate(job.work);
             let prior = history[job.id.index()].take();
             let artifact = Artifact::fit(prior, job.id, job.step, job.positions, cost);
-            pending.push((job.id, job.positions, job.checkpoint, artifact));
+            pending.push((job.id, job.positions, checkpoint, artifact));
         }
+        Ok(())
     };
     for ((stride, cold), ids) in batches {
-        record(gpu(
-            &mut state, &ids, stride, cold, &config, &settings, &args,
-        )?);
+        let fits = gpu(&mut state, &ids, stride, cold, &config, &settings, &args)?;
+        record(&state, fits)?;
     }
-    if !cpu_ids.is_empty() {
-        record(cpu(&mut state, cpu_ids, &config, &settings, &args.weights)?);
+    for (count, ids) in cpu_ids {
+        let fits = cpu(&mut state, ids, count, &config, &settings)?;
+        record(&state, fits)?;
     }
     ensure!(
         !pending.is_empty(),
@@ -402,12 +289,7 @@ fn directory_flags_require_unique_values() {
 
 #[test]
 fn conflicting_sources_are_rejected() {
-    for args in [
-        "--cold --from seed",
-        "--cold --init-from source openings",
-        "--repack",
-        "--repack --from seed --train-positions 10",
-    ] {
+    for args in ["--cold --from seed", "--cold --init-from source openings"] {
         assert!(
             Args::try_parse_from(std::iter::once("train").chain(args.split_whitespace())).is_err()
         );

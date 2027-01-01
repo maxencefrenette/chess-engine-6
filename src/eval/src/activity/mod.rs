@@ -9,8 +9,6 @@ mod layer;
 mod layout;
 #[cfg(feature = "training")]
 mod train;
-#[cfg(feature = "training")]
-pub use train::GpuFit;
 
 use crate::{EvalBoard, Evaluator};
 use features::Features;
@@ -188,9 +186,9 @@ impl<const W: usize> Evaluator for Model<W> {
     fn prepare(
         &self,
         path: &std::path::Path,
-        route: Option<crate::EvaluatorId>,
+        route: crate::EvaluatorId,
     ) -> anyhow::Result<crate::Checkpoint> {
-        crate::Checkpoint::prepare(&self.encode_for(route), path)
+        crate::Checkpoint::prepare(&self.encode_for(Some(route)), path)
     }
 }
 

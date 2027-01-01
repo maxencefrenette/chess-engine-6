@@ -315,7 +315,7 @@ impl Gpu {
 
 #[test]
 fn batches_cover_even_tiny_batches_and_fit_the_scratch_buffers() {
-    let mut cfg = TrainingConfig::test().activity.cold;
+    let mut cfg = TrainingConfig::test().cold;
     cfg.target_batches = 8;
     for cap in [1, 7, 256, CHUNK] {
         cfg.batch_size = cap;
@@ -332,7 +332,7 @@ fn batches_cover_even_tiny_batches_and_fit_the_scratch_buffers() {
 #[test]
 #[ignore = "requires NVIDIA GPU, NVRTC and cuBLAS"]
 fn cuda_projection_agrees_with_integer_evaluation() -> Result<()> {
-    let mut gpu = Gpu::new(TrainingConfig::test().activity.warm, 300)?;
+    let mut gpu = Gpu::new(TrainingConfig::test().warm, 300)?;
 
     check_projection::<WIDTH>(
         &mut gpu,
