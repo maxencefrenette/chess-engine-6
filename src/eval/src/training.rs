@@ -24,8 +24,13 @@ pub(crate) struct PretrainingConfig {
 #[serde(deny_unknown_fields)]
 pub(crate) struct Schedule {
     pub batch_size: usize,
+    pub target_batches: usize,
     pub rate: f32,
+    pub dense_multiplier: f32,
     pub epsilon: f32,
+    pub beta1: f32,
+    pub beta2: f32,
+    pub table_decay: f32,
 }
 
 #[derive(Deserialize)]
@@ -103,8 +108,16 @@ impl TrainingConfig {
         let p = &self.pretraining;
         for schedule in [p.cold, p.warm] {
             ensure!(
-                (1..=16384).contains(&schedule.batch_size),
+                (1..=16384).contains(&schedule.batch_size) && schedule.target_batches > 0,
                 "invalid pretraining batch size"
+            );
+            ensure!(
+                (0.0..1.0).contains(&schedule.beta1) && (0.0..1.0).contains(&schedule.beta2),
+                "Adam betas must be in [0, 1)"
+            );
+            ensure!(
+                (0.0..=1.0).contains(&schedule.table_decay),
+                "table decay must be in [0, 1]"
             );
         }
         let mut names = std::collections::HashSet::new();
@@ -132,8 +145,10 @@ impl TrainingConfig {
         );
         for rate in [
             f64::from(p.cold.rate),
+            f64::from(p.cold.dense_multiplier),
             f64::from(p.cold.epsilon),
             f64::from(p.warm.rate),
+            f64::from(p.warm.dense_multiplier),
             f64::from(p.warm.epsilon),
             f64::from(a.cold_rate),
             f64::from(a.warm_rate),
@@ -175,5 +190,23 @@ fn invalid_batch_sizes_fail_before_training() {
     assert!(config.validate().is_err());
     let mut config = TrainingConfig::test();
     config.pretraining.warm.batch_size = 16385;
+    assert!(config.validate().is_err());
+    let mut config = TrainingConfig::test();
+    config.pretraining.cold.target_batches = 0;
+    assert!(config.validate().is_err());
+}
+
+#[test]
+fn invalid_optimizer_settings_fail_before_training() {
+    let mut config = TrainingConfig::test();
+    config.pretraining.cold.beta1 = 1.;
+    assert!(config.validate().is_err());
+
+    let mut config = TrainingConfig::test();
+    config.pretraining.warm.beta2 = f32::NAN;
+    assert!(config.validate().is_err());
+
+    let mut config = TrainingConfig::test();
+    config.pretraining.cold.table_decay = -0.1;
     assert!(config.validate().is_err());
 }

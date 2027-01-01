@@ -145,18 +145,20 @@ impl Side {
         let won = self.gain::<L>(board, them, targets);
         self.attacked::<L>(board, them, pinned, rows);
         let safe = !self.own & (!them.all | (self.twice & !them.twice & !them.moves[0]));
+        if L::CONTACTS {
+            let knight = n & attacks::knight_attacks(them.king).0;
+            let bishop = b & them.diagonal;
+            let rook = r & them.straight;
+            let queen = q & (them.straight | them.diagonal);
+            let checks = knight | bishop | rook | queen;
+            rows.push(SAFE_CHECKS.row(count(safe & checks).min(15)));
+        }
         if L::ATTACK {
             let zone = them.moves[5];
             rows.push(ZONE_ATTACKS.row(count(zone & self.all)));
             rows.push(ZONE_DOUBLE_ATTACKS.row(count(zone & self.twice)));
             rows.push(SHIELD.row(count(king & self.pawns)));
             if L::LINKS {
-                let knight = n & attacks::knight_attacks(them.king).0;
-                let bishop = b & them.diagonal;
-                let rook = r & them.straight;
-                let queen = q & (them.straight | them.diagonal);
-                let checks = knight | bishop | rook | queen;
-                rows.push(SAFE_CHECKS.row(count(safe & checks).min(15)));
                 rows.push(QUEEN_CONTACT.row(count(safe & q & zone).min(7)));
                 rows.push(ESCAPES.row(count(zone & !them.own & !self.all)));
                 rows.push(KING_RAYS.row(count(self.diagonal | self.straight)));
@@ -169,6 +171,8 @@ impl Side {
                     | (usize::from(checkers & (board.queens | board.rooks) != 0) << 5);
                 rows.push(KING_PRESSURE.row(pressure));
                 self.balance(board, them, rows);
+                self.pawn_threats(board, them, rows);
+                self.piece_activity(board, them, rows);
             }
         } else {
             rows.push(
@@ -192,6 +196,46 @@ impl Side {
             rows.push(SAFE_ROOK_MOVES.row(count(safe & r).min(31)));
         }
         won
+    }
+
+    // A protected pawn push can attack a piece even when there is no
+    // capture on this move. Include double pushes with a clear path.
+    fn pawn_threats(&self, board: &EvalBoard, them: &Side, rows: &mut Indices) {
+        let empty = !(self.own | them.own);
+        let third = orient(self.white)(0xff_0000);
+        let single = forward(self.pawns, self.white) & empty;
+        let double = forward(single & third, self.white) & empty;
+        let safe = (single | double) & !them.moves[0] & (!them.all | self.all);
+        let targets = them.own & !board.pawns;
+        let current = self.moves[0] & targets;
+        let new = pawn_attacks(safe, self.white) & targets & !current;
+        let major = new & (board.queens | board.rooks | board.kings);
+        let index = count(new).min(3) * 16 + count(major).min(3) * 4 + count(current).min(3);
+        rows.push(PAWN_THREATS.row(index));
+    }
+
+    fn piece_activity(&self, board: &EvalBoard, them: &Side, rows: &mut Indices) {
+        let rel = orient(self.white);
+        // Outposts already occupied or one move away. Exclude squares
+        // an enemy pawn can challenge by advancing on its current file.
+        let challenged = rel(south_fill(rel(them.moves[0])));
+        let posts = self.moves[0] & !challenged & rel(0x0000_ffff_ff00_0000);
+        let outposts = |pieces, moves| {
+            count(posts & self.own & pieces).min(3) * 8 + count(posts & !self.own & moves).min(7)
+        };
+        rows.push(KNIGHT_POSTS.row(outposts(board.knights, self.moves[1])));
+        rows.push(BISHOP_POSTS.row(outposts(board.bishops, self.moves[2])));
+
+        let rooks = self.own & board.rooks;
+        let clear = !(u64::from(self.files) * FILE_A);
+        let open = rooks & clear & !(u64::from(them.files) * FILE_A);
+        let semi_open = rooks & clear & !open;
+        let seventh = rooks & rel(0x00ff_0000_0000_0000);
+        let index = count(open).min(3) * 16 + count(semi_open).min(3) * 4 + count(seventh).min(3);
+        rows.push(ROOK_FILES.row(index));
+        let active = self.moves[3] & clear & rel(0xffff_ffff_0000_0000);
+        let connected = rooks & self.moves[3];
+        rows.push(ROOK_LINES.row(count(active).min(15) * 4 + count(connected).min(3)));
     }
 
     // Track imbalances that have the same nominal value and whether a passed

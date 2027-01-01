@@ -18,6 +18,17 @@ const _: () = assert!(
 );
 type Buffer = CudaSlice<f32>;
 
+// Rare material classes need several updates even with few examples.
+// Spread the remainder evenly so a tiny last batch never gets a full step.
+fn batches(rows: usize, cfg: Schedule) -> impl Iterator<Item = std::ops::Range<usize>> {
+    let size = rows
+        .div_ceil(cfg.target_batches)
+        .max(MIN_BATCH)
+        .min(cfg.batch_size);
+    let count = rows.div_ceil(size);
+    (0..count).map(move |i| i * rows / count..(i + 1) * rows / count)
+}
+
 // SAFETY: Item is repr(C), has no padding or pointers and matches kernels.cu.
 unsafe impl cudarc::driver::DeviceRepr for Item {}
 
@@ -32,7 +43,7 @@ pub(super) struct Trainer {
 impl Trainer {
     pub fn bytes(profile: Profile) -> usize {
         // Weights, both Adam moments, and the moving average.
-        4 * (profile.rows() * WIDTH + DENSE) * size_of::<f32>()
+        4 * (Factors::get(profile).rows * WIDTH + DENSE) * size_of::<f32>()
     }
 
     pub fn new(gpu: &Gpu, net: &Network) -> Result<Self> {
@@ -137,14 +148,20 @@ impl Gpu {
         let ptx = compile_ptx_with_opts(
             include_str!("kernels.cu"),
             CompileOptions {
-                options: vec!["--use_fast_math".into()],
+                options: vec![
+                    "--use_fast_math".into(),
+                    format!("-DBETA1={:?}f", schedule.beta1),
+                    format!("-DTABLE_DECAY={:?}f", schedule.table_decay),
+                    format!("-DBETA2={:?}f", schedule.beta2),
+                    format!("-DDENSE_MULTIPLIER={:?}f", schedule.dense_multiplier),
+                ],
                 ..Default::default()
             },
         )?;
         let module = ctx.load_module(ptx)?;
         let batch = schedule.batch_size;
         let scratch = |width| stream.alloc_zeros(batch * width);
-        let len = Profile::Attack.rows() * WIDTH + DENSE;
+        let len = Factors::max_rows() * WIDTH + DENSE;
         Ok(Self {
             bound: module.load_function("bound")?,
             project: module.load_function("project")?,
@@ -174,7 +191,8 @@ impl Gpu {
         let len = t.weights.len() as i32;
         let table = len - DENSE as i32;
         t.step += 1;
-        let alpha = lr * (1. - 0.995f32.powi(t.step)).sqrt() / (1. - 0.9f32.powi(t.step));
+        let alpha = lr * (1. - self.schedule.beta2.powi(t.step)).sqrt()
+            / (1. - self.schedule.beta1.powi(t.step));
         let inv = 1. / n as f32;
         launch!(
             self,
@@ -193,13 +211,13 @@ impl Gpu {
         Ok(())
     }
 
-    pub fn train(&mut self, t: &mut Trainer, chunks: &[Data], lr: f32) -> Result<()> {
+    pub fn train(&mut self, t: &mut Trainer, chunks: &[Data], lr: f32, decay: f32) -> Result<()> {
         for data in chunks {
             self.batches(t, data, lr)?;
         }
-        // EMA advances once per window, even for groups with no full batch.
+        // Average once per window, irrespective of the group size.
         let len = t.weights.len() as i32;
-        launch!(self, average, len, &mut t.average, &t.weights, &len);
+        launch!(self, average, len, &mut t.average, &t.weights, &len, &decay);
         Ok(())
     }
 
@@ -215,11 +233,9 @@ impl Gpu {
         launch!(self, bound, len, &mut t.weights, &mut self.rounded, &table);
         let start = table as usize + 2 * WIDTH;
         let range = start..start + 2 * WIDTH * HIDDEN;
-        let batch = self.schedule.batch_size;
-        for i in (0..items.len()).step_by(batch) {
-            let end = (i + batch).min(items.len());
-            let data = items.slice(i..end);
-            let n = (end - i) as i32;
+        for batch in batches(items.len(), self.schedule) {
+            let n = batch.len() as i32;
+            let data = items.slice(batch);
             let w = 2 * WIDTH as i32;
             let h = HIDDEN as i32;
             let channels = n * WIDTH as i32;
@@ -298,6 +314,22 @@ impl Gpu {
 }
 
 #[test]
+fn batches_cover_even_tiny_groups_and_fit_the_scratch_buffers() {
+    let mut cfg = TrainingConfig::test().pretraining.cold;
+    cfg.target_batches = 8;
+    for cap in [1, 7, 256, CHUNK] {
+        cfg.batch_size = cap;
+        for rows in [0, 1, 17, 111, 257, 1025, CHUNK] {
+            let parts: Vec<_> = batches(rows, cfg).collect();
+            assert!(parts.iter().all(|r| (1..=cap).contains(&r.len())));
+            assert!(parts.iter().all(|r| r.len().abs_diff(parts[0].len()) <= 1));
+            assert!(parts.into_iter().flatten().eq(0..rows));
+        }
+    }
+    assert_eq!(batches(128, cfg).count(), 8);
+}
+
+#[test]
 #[ignore = "requires NVIDIA GPU, NVRTC and cuBLAS"]
 fn cuda_projection_agrees_with_integer_evaluation() -> Result<()> {
     let mut gpu = Gpu::new(TrainingConfig::test().pretraining.warm, 300)?;
@@ -337,18 +369,28 @@ fn check_projection<const W: usize>(
     let mut network = Network::zero(profile.rows());
     network.initialize::<W>(&mut Random(233));
     let model = network.quantize::<W>(profile, compact)?;
-    let mut trainer = Trainer::new(gpu, &Network::from_model(&model))?;
+    let mut train_net = Network::from_model(&model);
+    train_net
+        .table
+        .resize(Factors::get(profile).rows, [0.; WIDTH]);
+    let mut trainer = Trainer::new(gpu, &train_net)?;
     let mut data = Data::default();
     let mut expected = Vec::new();
     for fen in positions {
         let board = crate::bitboard::board(fen);
         for white in [true, false] {
             let s = Sample::from_units(board, white, 0, 300.);
-            data.push(&mut Features::default(), &s, profile, 300);
+            data.push(
+                &mut Features::default(),
+                &s,
+                profile,
+                Factors::get(profile),
+                300,
+            );
             expected.push(model.eval(&board, white));
         }
     }
-    gpu.train(&mut trainer, &[data], gpu.schedule.rate)?;
+    gpu.train(&mut trainer, &[data], gpu.schedule.rate, 0.)?;
     let scores = gpu.stream.clone_dtoh(&gpu.scores)?;
     for (value, score) in scores.into_iter().zip(expected) {
         assert_eq!((value * UNITS).round() as i32, score);

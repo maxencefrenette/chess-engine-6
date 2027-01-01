@@ -1,9 +1,11 @@
-//! ACT4 quantization-aware pretraining. Overlap feature extraction for the
+//! ACT5 quantization-aware pretraining. Overlap feature extraction for the
 //! next Parquet window with the current window's CUDA updates.
 mod cuda;
+mod factors;
 use super::*;
 use crate::{EvalState, EvaluatorId, Sample, TrainingConfig, TrainingData, TrainingStep};
 use cuda::{Gpu, Trainer};
+use factors::Factors;
 use rayon::prelude::*;
 use std::time::Instant;
 
@@ -11,15 +13,15 @@ use std::time::Instant;
 #[derive(Clone, Copy)]
 struct Item {
     offset: u32,
-    us: u8,
-    them: u8,
-    material: i8,
-    capture: i8,
+    us: u16,
+    them: u16,
+    material: i16,
+    capture: i16,
     target: f32,
     slope: f32,
     scale: f32,
 }
-const _: () = assert!(size_of::<Item>() == 20);
+const _: () = assert!(size_of::<Item>() == 24);
 
 #[derive(Default)]
 struct Data {
@@ -28,21 +30,26 @@ struct Data {
 }
 
 impl Data {
-    fn push(&mut self, f: &mut Features, s: &Sample, profile: Profile, limit: i32) {
+    fn push(
+        &mut self,
+        f: &mut Features,
+        s: &Sample,
+        profile: Profile,
+        factors: &Factors,
+        limit: i32,
+    ) {
         f.fill(&s.board, s.white_to_move, profile);
         let [a, b] = f.sides.each_ref().map(|side| side.as_slice());
         self.items.push(Item {
             offset: u32::try_from(self.ids.len()).unwrap(),
-            us: a.len().try_into().unwrap(),
-            them: b.len().try_into().unwrap(),
+            us: factors.append(&mut self.ids, a),
+            them: factors.append(&mut self.ids, b),
             material: f.material.try_into().unwrap(),
             capture: f.capture.try_into().unwrap(),
             target: s.search_cp.clamp(-limit, limit) as f32,
             slope: s.wdl_scale() as f32,
             scale: UNITS / s.units_per_pawn as f32,
         });
-        self.ids.extend_from_slice(a);
-        self.ids.extend_from_slice(b);
     }
 }
 
@@ -52,7 +59,6 @@ fn prepare(
     profiles: &[Profile],
     rngs: &mut [Random],
     hashes: &mut [blake3::Hasher],
-    batch: usize,
     limit: i32,
 ) -> (Vec<Vec<Data>>, Vec<u64>) {
     let mut counts = vec![0; lookup.len()];
@@ -66,26 +72,19 @@ fn prepare(
     }
     for (rows, rng) in buckets.iter_mut().zip(rngs) {
         rng.shuffle(rows);
-        let tail = rows.len() % batch;
-        if tail < batch / 4 {
-            for s in rows.drain(rows.len() - tail..) {
-                counts[s.board.evaluator_id().index()] -= 1;
-            }
-        }
     }
-    // A single pooled group can dominate a window. Keep batch boundaries
-    // intact and collect in shuffle order regardless of the worker count.
-    let chunk = 16_384usize.div_ceil(batch) * batch;
+    // Large groups can use multiple workers. Preserve their shuffle order.
     let data = buckets
         .into_par_iter()
         .zip(profiles)
         .zip(hashes)
         .map(|((rows, &profile), hash)| {
-            // Hash the actual group stream after shuffling and dropping short tails.
+            let factors = Factors::get(profile);
+            // Hash the samples in the same order in which they reach the GPU.
             for row in &rows {
                 TrainingData::hash_sample(hash, row);
             }
-            rows.par_chunks(chunk)
+            rows.par_chunks(CHUNK)
                 .map(|rows| {
                     let mut f = Features::default();
                     let mut data = Data {
@@ -93,9 +92,9 @@ fn prepare(
                         ids: Vec::with_capacity(rows.len() * 100),
                     };
                     for &s in rows {
-                        data.push(&mut f, s, profile, limit);
+                        data.push(&mut f, s, profile, factors, limit);
                     }
-                    assert!(data.ids.iter().all(|&id| usize::from(id) < profile.rows()));
+                    debug_assert!(data.ids.iter().all(|&id| usize::from(id) < factors.rows));
                     data
                 })
                 .collect()
@@ -107,6 +106,7 @@ fn prepare(
 // Different inference widths can participate in the same training pass.
 trait Seed {
     fn profile(&self) -> Profile;
+    fn dimensions(&self) -> (usize, usize);
     fn encode(&self) -> Vec<u8>;
     fn network(&self, seed: u64) -> Network;
     fn update(&mut self, net: &Network) -> Result<()>;
@@ -117,6 +117,16 @@ impl<const W: usize> Seed for Model<W> {
         self.profile
     }
 
+    fn dimensions(&self) -> (usize, usize) {
+        (
+            W,
+            match self.head {
+                Readout::Full(_) => HIDDEN,
+                Readout::Compact(_) => COMPACT,
+            },
+        )
+    }
+
     fn encode(&self) -> Vec<u8> {
         self.encode()
     }
@@ -125,10 +135,8 @@ impl<const W: usize> Seed for Model<W> {
         if !self.table.is_empty() {
             return Network::from_model(self);
         }
-        // Start unseen feature rows at zero so they stay out of the checkpoint.
-        let mut network = Network::zero(self.profile.rows());
-        network.initialize_dense::<W>(&mut Random(seed));
-        network
+        // Start with no residuals on top of the material and tempo prior.
+        Network::new::<W>(self.profile, &mut Random(seed))
     }
 
     fn update(&mut self, net: &Network) -> Result<()> {
@@ -143,6 +151,9 @@ pub struct Pretraining {
     pub step: Option<TrainingStep>,
 }
 
+const CHUNK: usize = 16_384;
+const MIN_BATCH: usize = 16;
+const EMA_DECAY: f32 = 0.6;
 const RATE_FLOOR: f32 = 0.025;
 const DECAY: f32 = 1.75;
 
@@ -153,8 +164,10 @@ struct Group {
 
 impl Group {
     fn finish(&self, state: &mut EvalState, trainer: Trainer) -> Result<()> {
-        let mut net = Network::zero(self.profile.rows());
+        let factors = Factors::get(self.profile);
+        let mut net = Network::zero(factors.rows);
         trainer.finish(&mut net)?;
+        factors.fold(&mut net);
         for &id in &self.members {
             let model = state.activity_mut(id).unwrap();
             model.update(&net)?;
@@ -192,7 +205,7 @@ fn full(profile: Profile) -> Profile {
 }
 
 impl EvalState {
-    /// Keep the complete ACT4 tables until fine-tuning. Loading a seed through
+    /// Keep the complete ACT5 tables until fine-tuning. Loading a seed through
     /// a specialized layout would discard rows used by its sibling routes.
     pub fn for_pretraining() -> Self {
         let mut state = Self::empty();
@@ -313,22 +326,36 @@ impl EvalState {
                 }
                 let members: Vec<_> = group.members.iter().map(|id| id.name()).collect();
                 let seed = config.activity.seed;
-                let parameters = toml::toml! {
+                let (width, hidden) = self.activity_mut(group.members[0]).unwrap().dimensions();
+                let mut parameters = toml::toml! {
+                    format = "ACT5"
+                    profile = (format!("{:?}",group.profile))
+                    width = (width)
+                    hidden = (hidden)
                     method = "pretrain"
                     schedule = (if cold { "cold" } else { "warm" })
+                    chunk_positions = (CHUNK)
                     batch_size = (schedule.batch_size)
+                    min_batch = (MIN_BATCH)
+                    target_batches = (schedule.target_batches)
                     rate = (decimal(schedule.rate))
+                    dense_multiplier = (decimal(schedule.dense_multiplier))
                     table_epsilon = (decimal(schedule.epsilon))
                     dense_epsilon = 1e-8
-                    ema_decay = 0.9
+                    ema_decay = (decimal(EMA_DECAY))
+                    ema_warmup = true
                     seed = (seed)
                     shuffle_seed = (seed.wrapping_add(group.members[0].index() as u64))
                     limit_cp = (limit)
-                    beta1 = 0.9
-                    beta2 = 0.995
+                    beta1 = (decimal(schedule.beta1))
+                    beta2 = (decimal(schedule.beta2))
+                    table_decay = (decimal(schedule.table_decay))
                     rate_floor = (decimal(RATE_FLOOR))
                     decay = (decimal(DECAY))
                 };
+                if cold {
+                    parameters.extend(initialization());
+                }
                 let data = TrainingData {
                     source: source.into(),
                     samples_blake3: hash.finalize().to_hex().to_string(),
@@ -364,7 +391,11 @@ impl EvalState {
             .iter()
             .map(|g| {
                 let model = self.activity_mut(g.members[0]).unwrap();
-                Trainer::new(gpu, &model.network(seed))
+                let mut network = model.network(seed);
+                network
+                    .table
+                    .resize(Factors::get(g.profile).rows, [0.; WIDTH]);
+                Trainer::new(gpu, &network)
             })
             .collect::<Result<Vec<_>>>()?;
         // Each group's shuffle must be independent of how many groups fit.
@@ -387,17 +418,8 @@ impl EvalState {
             let hashes = &mut hashes;
             scope.spawn(move || {
                 for window in stream {
-                    let data = window.map(|rows| {
-                        prepare(
-                            rows,
-                            &lookup,
-                            &profiles,
-                            &mut rngs,
-                            hashes,
-                            cfg.batch_size,
-                            limit,
-                        )
-                    });
+                    let data = window
+                        .map(|rows| prepare(rows, &lookup, &profiles, &mut rngs, hashes, limit));
                     if tx.send(data).is_err() {
                         break;
                     }
@@ -409,10 +431,14 @@ impl EvalState {
                     total.positions += n;
                     fitted += n;
                 }
-                let progress = (step + 1) as f32 / windows as f32;
+                // Evaluate the learning rate at the center of the window.
+                // Start the average at the first fitted weights, without a
+                // contribution from the initial model.
+                let average = EMA_DECAY.min(step as f32 / (step + 1) as f32);
+                let progress = (step as f32 + 0.5) / windows as f32;
                 let lr = cfg.rate * (RATE_FLOOR + DECAY * (1. - progress)).min(1.);
                 for (trainer, rows) in trainers.iter_mut().zip(&data) {
-                    gpu.train(trainer, rows, lr)?;
+                    gpu.train(trainer, rows, lr, average)?;
                 }
                 gpu.stream.synchronize()?;
                 eprintln!(
@@ -432,19 +458,21 @@ impl EvalState {
 }
 
 #[test]
-fn pooled_routes_have_compatible_feature_layouts() {
+fn pooling_requires_an_explicit_group_and_identical_seeds() {
+    use crate::NarrowId::{KPPvK, KPPvKP, KRPvKR};
     let mut state = EvalState::for_pretraining();
-    let cfg = TrainingConfig::test();
-    for group in &cfg.pretraining.groups {
-        let mut layouts = group.iter().map(|name| {
-            let id = EvaluatorId::trainable()
-                .find(|id| id.name() == name)
-                .unwrap_or_else(|| panic!("unknown pretraining route {name}"));
-            state.activity_mut(id).unwrap().profile()
-        });
-        let first = layouts.next().unwrap();
-        assert!(layouts.all(|size| size == first), "{group:?}");
-    }
+    let mut cfg = TrainingConfig::test();
+    let ids = [KPPvK, KPPvKP, KRPvKR].map(EvaluatorId::Narrow);
+    assert_eq!(state.groups(&ids, &cfg).len(), 3);
+
+    cfg.pretraining.groups = vec![ids.map(|id| id.name().to_owned()).to_vec()];
+    let groups = state.groups(&ids, &cfg);
+    assert_eq!(groups.len(), 2);
+    assert_eq!(groups[0].members, ids[..2]);
+    assert_eq!(groups[1].members, ids[2..]);
+
+    state.narrow[KPPvK as usize].offset = 0.1;
+    assert_eq!(state.groups(&ids, &cfg).len(), 3);
 }
 
 #[test]
@@ -487,8 +515,7 @@ fn parallel_feature_extraction_preserves_shuffled_batches() {
     let mut sample = Sample::test("8/2p4p/3k4/1pPP4/1P3P2/P3K3/8/8 w", 0);
     let id = sample.board.evaluator_id().index();
     lookup[id] = Some(0);
-    let batch = 300;
-    let rows: Vec<_> = (0..60 * batch + 1)
+    let rows: Vec<_> = (0..CHUNK + 1)
         .map(|i| {
             sample.search_cp = (i % 601) as i32 - 300;
             sample
@@ -496,7 +523,6 @@ fn parallel_feature_extraction_preserves_shuffled_batches() {
         .collect();
     let mut expected: Vec<_> = rows.iter().map(|s| s.search_cp as f32).collect();
     Random(77).shuffle(&mut expected);
-    expected.pop();
     let mut hashes = [blake3::Hasher::new()];
     let mut expected_hash = blake3::Hasher::new();
     for &target in &expected {
@@ -510,17 +536,13 @@ fn parallel_feature_extraction_preserves_shuffled_batches() {
         &[Profile::Pawns],
         &mut [Random(77)],
         &mut hashes,
-        batch,
         300,
     );
     assert_eq!(hashes[0].finalize(), expected_hash.finalize());
     assert_eq!(counts[id] as usize, expected.len());
-    assert!(groups[0].len() > 1);
-    assert!(
-        groups[0]
-            .iter()
-            .all(|chunk| chunk.items.len().is_multiple_of(batch))
-    );
+    assert_eq!(groups[0].len(), 2);
+    assert_eq!(groups[0][0].items.len(), CHUNK);
+    assert_eq!(groups[0][1].items.len(), 1);
     let targets = groups[0]
         .iter()
         .flat_map(|chunk| chunk.items.iter().map(|s| s.target));

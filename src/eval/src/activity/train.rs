@@ -16,6 +16,25 @@ fn decimal(value: f32) -> f64 {
     value.to_string().parse().unwrap()
 }
 
+const INITIAL_BASE: [f32; 2] = [0.2, 0.1];
+const INITIAL_TEMPO: f32 = 0.1;
+const INITIAL_BIAS: f32 = 0.3;
+const CROSS_RANGE: f32 = 0.7;
+const INITIAL_HIDDEN_BIAS: f32 = 0.25;
+
+fn initialization() -> toml::Table {
+    toml::toml! {
+        initialization = "mirrored"
+        initial_table = "zero"
+        material = (decimal(INITIAL_BASE[0]))
+        capture = (decimal(INITIAL_BASE[1]))
+        tempo = (decimal(INITIAL_TEMPO))
+        input_bias = (decimal(INITIAL_BIAS))
+        cross_range = (decimal(CROSS_RANGE))
+        hidden_bias = (decimal(INITIAL_HIDDEN_BIAS))
+    }
+}
+
 impl<const W: usize> Model<W> {
     fn cold(&self) -> bool {
         let outputs: &[f32] = match &self.head {
@@ -37,8 +56,9 @@ impl<const W: usize> Model<W> {
         let cold = self.cold();
         let (epochs, rate, batch_size) = config.schedule(cold, positions);
         let warm = (!cold).then_some(config);
-        toml::toml! {
+        let mut parameters = toml::toml! {
             method = "activity"
+            format = "ACT5"
             schedule = (if cold { "cold" } else { "warm" })
             seed = (config.seed)
             width = (W)
@@ -56,7 +76,11 @@ impl<const W: usize> Model<W> {
             beta1 = 0.9
             beta2 = 0.99
             dense_epsilon = 1e-8
+        };
+        if cold {
+            parameters.extend(initialization());
         }
+        parameters
     }
 
     pub(super) fn fit(
@@ -73,11 +97,12 @@ impl<const W: usize> Model<W> {
             });
         }
         let mut rng = Random(config.seed);
-        let mut network = Network::from_model(self);
         let cold = self.cold();
-        if cold {
-            network.initialize::<W>(&mut rng);
-        }
+        let mut network = if cold {
+            Network::new::<W>(self.profile, &mut rng)
+        } else {
+            Network::from_model(self)
+        };
         frame::optimize(&mut network, &data, limit, cold, &mut rng, config)?;
         let candidate = network.quantize(self.profile, matches!(self.head, Readout::Compact(_)))?;
         let after = total_error(&candidate, samples, limit)?;
@@ -197,6 +222,7 @@ impl Network {
         })
     }
 
+    #[cfg(test)]
     fn initialize<const W: usize>(&mut self, rng: &mut Random) {
         let lane = Self::channel::<W>;
         for row in &mut self.table {
@@ -207,21 +233,31 @@ impl Network {
         self.initialize_dense::<W>(rng);
     }
 
+    fn new<const W: usize>(profile: Profile, rng: &mut Random) -> Self {
+        let mut net = Self::zero(profile.rows());
+        net.initialize_dense::<W>(rng);
+        net
+    }
+
     fn initialize_dense<const W: usize>(&mut self, rng: &mut Random) {
-        let lane = Self::channel::<W>;
         self.dense.base = INITIAL_BASE;
-        for i in 0..W {
-            self.dense.bias[lane(i)] = 0.3;
-            self.dense.cross[lane(i)] = rng.uniform(0.7);
+        self.dense.offset = INITIAL_TEMPO;
+        self.dense.hidden_bias.fill(INITIAL_HIDDEN_BIAS);
+        // Paired units start with opposite outputs under a side swap.
+        // Training can then learn the asymmetries of having the move.
+        let [us, them] = &mut self.dense.hidden;
+        for i in (0..W).map(Self::channel::<W>) {
+            self.dense.bias[i] = INITIAL_BIAS;
+            self.dense.cross[i] = rng.uniform(CROSS_RANGE);
+            us[i].fill_with(|| rng.uniform(1. / (2. * W as f32).sqrt()));
+            them[i] = us[i];
+            them[i].rotate_left(HIDDEN / 2);
         }
-        for side in &mut self.dense.hidden {
-            for i in 0..W {
-                side[lane(i)].fill_with(|| rng.uniform(1. / (2. * W as f32).sqrt()));
-            }
+        for i in 0..HIDDEN / 2 {
+            let weight = rng.uniform(1. / (HIDDEN as f32).sqrt());
+            self.dense.output[i] = weight;
+            self.dense.output[i + HIDDEN / 2] = -weight;
         }
-        self.dense
-            .output
-            .fill_with(|| rng.uniform(1. / (HIDDEN as f32).sqrt()));
     }
 
     fn active_rows(&mut self, indices: &[u16], minimum: usize) -> Vec<usize> {
@@ -409,6 +445,20 @@ impl Random {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn swapping_the_initial_views_cancels_everything_except_tempo() {
+        let profile = Profile::Attack;
+        let mut net = Network::zero(profile.rows());
+        net.initialize::<WIDTH>(&mut Random(624));
+        let model = net.quantize::<WIDTH>(profile, false).unwrap();
+        let board = crate::bitboard::board("4k3/6p1/1p1q4/4p3/1P6/3Q4/7P/2K5");
+        let mut features = Features::new(&model.table);
+        features.fill(&board, true, profile);
+        let score = model.residual(&features);
+        features.sides.swap(0, 1);
+        assert!((score + model.residual(&features) - 2. * INITIAL_TEMPO).abs() < 1e-6);
+    }
 
     #[test]
     fn warm_start_restores_signed_rows_and_wider_biases() {

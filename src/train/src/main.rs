@@ -88,6 +88,9 @@ struct Args {
     /// Skip N training positions before evaluator selection.
     #[arg(long, requires = "pretrain")]
     start: Option<usize>,
+    /// Use every Nth position within each piece count, before evaluator selection.
+    #[arg(long, requires = "pretrain")]
+    stride: Option<std::num::NonZeroUsize>,
     /// Output directory for new files. Pretraining defaults to build/pretrained.
     #[arg(
         long,
@@ -111,7 +114,7 @@ struct Args {
     /// Print available evaluator names and exit.
     #[arg(long, conflicts_with = "evaluators")]
     list: bool,
-    /// Evaluator, family or phase names. Omit to select all.
+    /// Evaluators, families, phases or training recipes (activity, trees, rook-minor). Defaults to all.
     evaluators: Vec<String>,
 }
 
@@ -215,7 +218,7 @@ fn save_seeds(
     let positions = results.iter().map(|r| r.positions).sum::<u64>();
     ensure!(
         positions > 0,
-        "no full training batches for selected evaluators"
+        "no training positions for selected evaluators"
     );
     let mut budget = Budget {
         wall_ns: elapsed.as_nanos() as u64,
@@ -310,14 +313,15 @@ fn pretrain(
         .training_stream(start, args.train_positions)?;
     let path = &config.dataset.parquet;
     let count = stream.count;
+    let stride = args.stride.map_or(1, std::num::NonZeroUsize::get);
     let window = chess_dataset::parquet::TrainingStream::WINDOW;
     eprintln!(
-        "Parquet training positions {start}..{} before evaluator selection",
+        "Parquet training positions {start}..{} with stride {stride} before evaluator selection",
         start + count
     );
     let mut results = state.pretrain(
         selected,
-        |batch| stream.windows(batch),
+        |batch| stream.windows(batch, stride),
         config.wdl.limit_cp,
         settings,
         args.cold,
@@ -326,6 +330,7 @@ fn pretrain(
     for step in results.iter_mut().filter_map(|r| r.step.as_mut()) {
         step.data.selection.extend(toml::toml! {
             start = (start)
+            stride = (stride)
             train_positions = (count)
             window_positions = (window)
             split = "train"
@@ -340,7 +345,12 @@ fn main() -> Result<()> {
     let started = Instant::now();
     let evaluators = std::mem::take(&mut args.evaluators);
     let train_all = evaluators.is_empty();
-    let Some(targets) = Targets::select(Task::Train, evaluators, args.list)? else {
+    let task = if args.pretrain {
+        Task::Pretrain
+    } else {
+        Task::Train
+    };
+    let Some(targets) = Targets::select(task, evaluators, args.list)? else {
         return Ok(());
     };
     let (mut state, mut history) = initialize(&targets, &args)?;
@@ -484,6 +494,14 @@ fn pretraining_does_not_target_engine_weights_by_default() {
     assert_eq!(args.weights, Path::new("build/pretrained"));
     let args = Args::try_parse_from(["train"]).unwrap();
     assert_eq!(args.weights, Path::new("weights"));
+}
+
+#[test]
+fn stride_requires_pretraining_and_a_positive_step() {
+    assert!(Args::try_parse_from(["train", "--stride", "2"]).is_err());
+    let parse = |step| Args::try_parse_from(["train", "--pretrain", "--cold", "--stride", step]);
+    assert!(parse("0").is_err());
+    assert_eq!(parse("16").unwrap().stride.unwrap().get(), 16);
 }
 
 #[test]

@@ -1,10 +1,86 @@
-hash = "749872760e0eed316337d1c4d9d9fb16b479eba913ed4f8d753ef3cb4e6b6c17"
+hash = "4d275ec160770ba2382e43d9eda99c0008bcc2e1edfef870137f05b63c2553e1"
 
 [[history]]
 evaluator = "openings/25-32-8m-equal-pawns-open-center"
-kind = "imported"
+kind = "fit"
+
+[history.training]
+warm = false
+positions = 2080551
+elapsed_ns = 1046929638
+
+[history.data]
+source = "data/positions"
+samples_blake3 = "0e894f05c9a6cb4623cac6507d7f276a003f21e608ae85f4674c2f41a93b1b1b"
+group_positions = 2080551
+group = ["openings/25-32-8m-equal-pawns-open-center"]
+split = "train"
+start = 0
+stride = 14
+train_positions = 12543989990
+window_positions = 4000000
+
+[history.parameters]
+batch_size = 256
+beta1 = 0.8
+beta2 = 0.95
+capture = 0.1
+chunk_positions = 16384
+cross_range = 0.7
+decay = 1.75
+dense_epsilon = 0.00000001
+dense_multiplier = 4.0
+ema_decay = 0.6
+ema_warmup = true
+format = "ACT5"
+hidden = 16
+hidden_bias = 0.25
+initial_table = "zero"
+initialization = "mirrored"
+input_bias = 0.3
+limit_cp = 300
+material = 0.2
+method = "pretrain"
+min_batch = 16
+profile = "Opening"
+rate = 0.00054
+rate_floor = 0.025
+schedule = "cold"
+seed = 624
+shuffle_seed = 649
+table_decay = 0.1
+table_epsilon = 0.0000125
+target_batches = 32
+tempo = 0.1
+width = 64
+
+[[history]]
+evaluator = "openings/25-32-8m-equal-pawns-open-center"
+parent_hash = "bc40b347c9cc74bdf24ec1bdef656aea24328fa879f7922192f0fbbfd9dfb9a4"
+kind = "fit"
 
 [history.training]
 warm = true
-positions = 21535
-elapsed_ns = 89415555
+positions = 21579
+elapsed_ns = 61296947
+
+[history.data]
+source = "data/positions"
+samples_blake3 = "f1a829a93ae9740b89cf5a9abd4346b3f864d523b60695ec40f16ca96f03cf4a"
+split = "train"
+train_positions = 9000000
+
+[history.parameters]
+damping = 0.3
+hidden = 8
+iterations = 20
+label_mix = 0.15
+limit_cp = 300
+max_step = 0.3
+method = "distill"
+min_weight = 0.02
+momentum = 0.65
+prior_count = 256
+rate = 0.24
+ridge = 0.001
+ridge_scale = 30.0

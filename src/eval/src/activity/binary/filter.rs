@@ -4,8 +4,8 @@ use crate::EvaluatorId;
 use crate::activity::{Profile, layout::*};
 use crate::registry::king_buckets::{HOME, HOME_OPPOSITE};
 
-// Some older and cold-start tables contain weights even for impossible
-// pawn states. Keep the direct row IDs, omitting just their payloads.
+// Folding coarse features can populate impossible pawn states. Keep
+// the direct row IDs, omitting just their payloads.
 fn possible_pawn_state(index: usize, max_pawns: u32) -> bool {
     let rank = index / (64 * 8);
     let passed = index & 1 != 0;
@@ -57,22 +57,17 @@ fn restrict_home_kings(keep: &mut [bool], mask: u32) {
     if keep.len() != KING_PIECE_SQUARE.end {
         return;
     }
-    let mut link = 0;
-    for (role, origins) in LINK_INDEX.iter().enumerate() {
-        for (from, targets) in origins.iter().enumerate() {
-            for (to, &id) in targets.iter().enumerate() {
-                if id == u16::MAX {
-                    continue;
-                }
-                if role == 5 && from > 2 {
-                    for target in 0..12 {
-                        keep[CONTACTS.row(target * LINKS + link)] = false;
-                    }
-                }
-                keep[CONTACTS.row(5 * LINKS + link)] &= to <= 2;
-                keep[CONTACTS.row(11 * LINKS + link)] &= to >= 56 && (mask & (1 << (to % 8))) != 0;
-                link += 1;
-            }
+    for (i, keep) in keep[CONTACTS.start..CONTACTS.end].iter_mut().enumerate() {
+        let to = i % 64;
+        let attacker = i / 64 % 6;
+        let target = i / (6 * 64);
+        if attacker == 5 {
+            *keep &= to < 16 && to % 8 < 4;
+        }
+        if target == 5 {
+            *keep &= to <= 2;
+        } else if target == 11 {
+            *keep &= to >= 56 && (mask & (1 << (to % 8))) != 0;
         }
     }
 }
@@ -148,8 +143,7 @@ pub(super) fn checkpoint_rows(profile: Profile, route: Option<EvaluatorId>) -> V
         }
     }
     // In the queenless target table, the king follows the rook.
-    let links = profile.has_links();
-    let (mut row, roles): (usize, &[usize]) = if links {
+    let (mut row, roles): (usize, &[usize]) = if profile.has_links() {
         (CONTACTS.start, &[0, 1, 2, 3, 4, 5])
     } else if profile.full_rows() == TARGETS.end {
         (TARGETS.start, &[0, 1, 2, 3, 5])
@@ -159,11 +153,10 @@ pub(super) fn checkpoint_rows(profile: Profile, route: Option<EvaluatorId>) -> V
     for offset in [0, 6] {
         for &to in roles {
             for &from in roles {
-                let width = if links { LINK_COUNTS[from] } else { 64 };
                 if !possible[offset + to][from] {
-                    omit(row..row + width);
+                    omit(row..row + 64);
                 }
-                row += width;
+                row += 64;
             }
         }
     }
@@ -197,22 +190,20 @@ mod tests {
     fn home_king_restrictions_apply_to_both_ends_of_a_contact() {
         use crate::GeneralId::*;
         use shakmaty::Square::*;
-        let contact = |target: usize, role: usize, from: shakmaty::Square, to: shakmaty::Square| {
-            let slot = LINK_INDEX[role][from as usize][to as usize];
-            let index = CHECKPOINT_LINKS.iter().position(|&i| i == slot).unwrap();
-            CONTACTS.row(target * LINKS + index)
+        let contact = |target: usize, role: usize, to: shakmaty::Square| {
+            CONTACTS.row((target * 6 + role) * 64 + to as usize)
         };
         for (route, target, excluded) in [
             (Mid17To20FlanksClose2Q2R, A8, H8),
             (MidOppositeFlanksCloseTwoQueens, H8, A8),
         ] {
             let rows = checkpoint_rows(Profile::Attack, Some(EvaluatorId::General(route)));
-            assert!(rows[contact(11, 3, D8, target)]);
-            assert!(!rows[contact(11, 3, D8, excluded)]);
-            assert!(rows[contact(5, 3, D1, C1)]);
-            assert!(!rows[contact(5, 3, D1, E1)]);
-            assert!(rows[contact(6, 5, C1, D2)]);
-            assert!(!rows[contact(6, 5, D1, D2)]);
+            assert!(rows[contact(11, 3, target)]);
+            assert!(!rows[contact(11, 3, excluded)]);
+            assert!(rows[contact(5, 3, C1)]);
+            assert!(!rows[contact(5, 3, E1)]);
+            assert!(rows[contact(6, 5, D2)]);
+            assert!(!rows[contact(6, 5, E2)]);
             assert!(!rows[SHELTER.row(3 * 512)]);
         }
     }

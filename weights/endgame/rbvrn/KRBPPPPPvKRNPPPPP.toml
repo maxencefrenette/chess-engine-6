@@ -1,10 +1,86 @@
-hash = "8db026a6d0c080285a5fd27cc37b48bebd67d73139bb1e1e8716d1cf14e82f23"
+hash = "93b3b37ba7cca94c08fd8c4d41ce0491fa11671cf22935c13e79c9860f76185e"
 
 [[history]]
 evaluator = "endgame/rbvrn/KRBPPPPPvKRNPPPPP"
-kind = "imported"
+kind = "fit"
+
+[history.training]
+warm = false
+positions = 1046422
+elapsed_ns = 730029945
+
+[history.data]
+source = "data/positions"
+samples_blake3 = "0a98f765fed9b584f338d211b36821117b59153d8113c2de7152539d0e0c08f8"
+group_positions = 1046422
+group = ["endgame/rbvrn/KRBPPPPPvKRNPPPPP"]
+split = "train"
+start = 0
+stride = 24
+train_positions = 12543989990
+window_positions = 4000000
+
+[history.parameters]
+batch_size = 256
+beta1 = 0.8
+beta2 = 0.95
+capture = 0.1
+chunk_positions = 16384
+cross_range = 0.7
+decay = 1.75
+dense_epsilon = 0.00000001
+dense_multiplier = 4.0
+ema_decay = 0.6
+ema_warmup = true
+format = "ACT5"
+hidden = 16
+hidden_bias = 0.25
+initial_table = "zero"
+initialization = "mirrored"
+input_bias = 0.3
+limit_cp = 300
+material = 0.2
+method = "pretrain"
+min_batch = 16
+profile = "Queenless"
+rate = 0.00054
+rate_floor = 0.025
+schedule = "cold"
+seed = 624
+shuffle_seed = 924
+table_decay = 0.1
+table_epsilon = 0.0000125
+target_batches = 32
+tempo = 0.1
+width = 64
+
+[[history]]
+evaluator = "endgame/rbvrn/KRBPPPPPvKRNPPPPP"
+parent_hash = "326ca7cbb20d3d7dcb4ea696780a3dee1bb6b96e9c7e0b98d585b8437ce74d1f"
+kind = "fit"
 
 [history.training]
 warm = true
-positions = 17465
-elapsed_ns = 18015384
+positions = 17485
+elapsed_ns = 50296373
+
+[history.data]
+source = "data/positions"
+samples_blake3 = "dc54e781adb0d60cdbc2bfac52708458abd34b852f5acd40f4b885ddd2bc7f96"
+split = "train"
+train_positions = 9000000
+
+[history.parameters]
+damping = 0.3
+hidden = 8
+iterations = 20
+label_mix = 0.15
+limit_cp = 300
+max_step = 0.3
+method = "distill"
+min_weight = 0.02
+momentum = 0.65
+prior_count = 256
+rate = 0.24
+ridge = 0.001
+ridge_scale = 30.0

@@ -1,10 +1,86 @@
-hash = "01250b6dbf29555b58dc019bafdb6a8bd3c65655f8b87665a6c0c2e253341e28"
+hash = "c310a9f0213167fc4bd1efa75980ecdcb9a20bb74e4956e3b90fea0e3c92fe11"
 
 [[history]]
 evaluator = "endgame/qrvqr/KQRPPPPvKQRPP"
-kind = "imported"
+kind = "fit"
+
+[history.training]
+warm = false
+positions = 147445
+elapsed_ns = 102864107
+
+[history.data]
+source = "data/positions"
+samples_blake3 = "35b2043dcfbf17f3a05acd310a215e6661520a1a1048e1a90cdc25debfb000d5"
+group_positions = 147445
+group = ["endgame/qrvqr/KQRPPPPvKQRPP"]
+split = "train"
+start = 0
+stride = 24
+train_positions = 12543989990
+window_positions = 4000000
+
+[history.parameters]
+batch_size = 256
+beta1 = 0.8
+beta2 = 0.95
+capture = 0.1
+chunk_positions = 16384
+cross_range = 0.7
+decay = 1.75
+dense_epsilon = 0.00000001
+dense_multiplier = 4.0
+ema_decay = 0.6
+ema_warmup = true
+format = "ACT5"
+hidden = 16
+hidden_bias = 0.25
+initial_table = "zero"
+initialization = "mirrored"
+input_bias = 0.3
+limit_cp = 300
+material = 0.2
+method = "pretrain"
+min_batch = 16
+profile = "Attack"
+rate = 0.00054
+rate_floor = 0.025
+schedule = "cold"
+seed = 624
+shuffle_seed = 801
+table_decay = 0.1
+table_epsilon = 0.0000125
+target_batches = 32
+tempo = 0.1
+width = 64
+
+[[history]]
+evaluator = "endgame/qrvqr/KQRPPPPvKQRPP"
+parent_hash = "16849af32d3fb4c1b26da4a5b1490daca2e070269fa0cf33eb103ad866893f8e"
+kind = "fit"
 
 [history.training]
 warm = true
 positions = 2692
-elapsed_ns = 3920833
+elapsed_ns = 8663048
+
+[history.data]
+source = "data/positions"
+samples_blake3 = "71db36d0ecb8f18f6843ba26bd623aee3b98a25e01ee079ae6bc8a5466fc1f18"
+split = "train"
+train_positions = 9000000
+
+[history.parameters]
+damping = 0.3
+hidden = 8
+iterations = 20
+label_mix = 0.15
+limit_cp = 300
+max_step = 0.3
+method = "distill"
+min_weight = 0.02
+momentum = 0.65
+prior_count = 256
+rate = 0.24
+ridge = 0.001
+ridge_scale = 30.0

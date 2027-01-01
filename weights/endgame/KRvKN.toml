@@ -1,10 +1,21 @@
-hash = "15294ce3dba96f8f3b524eb14b20366b95d7583d7780d8ebeb87ae9b657efe28"
+hash = "9e782875cf1575e08603cab91a7e0d1b6ac2591907ecb1e8865b93265bac980e"
 
 [[history]]
 evaluator = "endgame/KRvKN"
-kind = "imported"
+kind = "fit"
 
 [history.training]
-warm = true
-positions = 38365
-elapsed_ns = 1663405
+warm = false
+positions = 109932
+elapsed_ns = 11882488
+
+[history.data]
+source = "data/positions"
+samples_blake3 = "32cf196f3def478d24b1944ca9c4742d49c55e1d7e051d19ad5d88fecf2ef245"
+split = "train"
+train_positions = 27000000
+
+[history.parameters]
+limit_cp = 300
+method = "rook_minor"
+min_cell_samples = 10

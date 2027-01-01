@@ -1,8 +1,8 @@
 //! Little-endian quantized tables followed by the floating-point readout.
 //! Change the version when changing feature order, scales or activations.
 use super::layout::{
-    ALL, CHECKPOINT_LINKS, CONTACTS, KING_PIECE_SQUARE, LINK_COUNTS, LINKS, PAWN_DISTANCE_ROWS,
-    PAWN_FILE_DISTANCE, PAWN_RANK_DISTANCE, PAWN_STATE, pawn_state,
+    ALL, CONTACTS, KING_PIECE_SQUARE, PAWN_DISTANCE_ROWS, PAWN_FILE_DISTANCE, PAWN_RANK_DISTANCE,
+    PAWN_STATE, pawn_state,
 };
 use super::{COMPACT, FeatureRow, HIDDEN, Head, Model, Profile, Readout, Row, Rows};
 #[cfg(any(test, feature = "training"))]
@@ -45,11 +45,11 @@ impl Profile {
             spans.push(0..CONTACTS.start);
             let mut start = CONTACTS.start;
             for target in 0..12 {
-                for (attacker, len) in LINK_COUNTS.into_iter().enumerate() {
+                for attacker in 0..6 {
                     if mask & (1 << (target % 6)) != 0 && mask & (1 << attacker) != 0 {
-                        spans.push(start..start + len);
+                        spans.push(start..start + 64);
                     }
-                    start += len;
+                    start += 64;
                 }
             }
             for bucket in 0..24 {
@@ -65,8 +65,7 @@ impl Profile {
         spans.into_iter().flatten()
     }
 
-    // A profile omits whole attacker blocks. Within each retained block the
-    // same permutation applies, regardless of the preceding omitted blocks.
+    // Only pawn-state rows use a different page order in search.
     fn slots(self) -> impl Iterator<Item = (usize, usize)> {
         self.row_ids().enumerate().map(move |(slot, id)| {
             if !matches!(self, Self::Pawns | Self::RookPawns)
@@ -74,9 +73,6 @@ impl Profile {
             {
                 let i = id - PAWN_STATE.start;
                 (id, pawn_state(i / 64, i % 64))
-            } else if self.has_links() && (CONTACTS.start..CONTACTS.end).contains(&id) {
-                let link = (id - CONTACTS.start) % LINKS;
-                (id, slot + usize::from(CHECKPOINT_LINKS[link]) - link)
             } else {
                 (id, slot)
             }
@@ -130,7 +126,7 @@ impl Profile {
             b'A',
             b'C',
             b'T',
-            b'4',
+            b'5',
             kind,
             W as u8,
             units as u8,
@@ -309,12 +305,8 @@ mod tests {
 
     #[test]
     fn specialist_loads_contacts_in_checkpoint_order() {
-        use crate::activity::layout::LINK_INDEX;
         use shakmaty::Square;
-
-        // In the file, a rook on a1 reaches b1 through h1 before a2.
-        let rook = LINK_COUNTS[..3].iter().sum::<usize>();
-        let id = CONTACTS.row(rook + 7);
+        let id = CONTACTS.row(3 * 64 + Square::A2 as usize);
         let mut bytes = Activity::new(Profile::Attack).encode();
         bytes[8 + id / 8] |= 1 << (id % 8);
         let start = 8 + Profile::Attack.full_rows().div_ceil(8);
@@ -322,8 +314,7 @@ mod tests {
 
         // A queen-and-rook model has no knight or bishop rows.
         let model = Activity::decode(Profile::QueenRook, &bytes).unwrap();
-        let link = LINK_INDEX[3][Square::A1 as usize][Square::A2 as usize];
-        let slot = CONTACTS.row(usize::from(link) - LINK_COUNTS[1] - LINK_COUNTS[2]);
+        let slot = CONTACTS.row(64 + Square::A2 as usize);
         assert_eq!(model.table[slot].0, [1; WIDTH]);
         assert_eq!(model.encode(), bytes);
     }

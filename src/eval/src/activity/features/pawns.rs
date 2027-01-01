@@ -10,9 +10,9 @@ const MOBILITY: Table = COUNTS.next(8 * 9);
 const PASSERS: Table = MOBILITY.next(9);
 const LOOSE: Table = PASSERS.next(9);
 const PUSHES: Table = LOOSE.next(9);
-const STATE: Table = PUSHES.next(48 * 64);
-const DISTANCES: Table = STATE.next(6 * 8 * 8 * 8);
-const RACE: Table = DISTANCES.next(6 * 32);
+pub(in crate::activity) const STATE: Table = PUSHES.next(48 * 64);
+pub(in crate::activity) const DISTANCES: Table = STATE.next(6 * 8 * 8 * 8);
+pub(in crate::activity) const RACE: Table = DISTANCES.next(6 * 32);
 const PROMOTION: Table = RACE.next(9 * 8);
 pub(super) const ROWS: usize = PROMOTION.end;
 

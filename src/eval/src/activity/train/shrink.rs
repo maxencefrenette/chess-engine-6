@@ -1,6 +1,5 @@
-//! Fit seven ReLUs and an affine term to the floating-point response of
-//! the original readout. The feature table, quantized inputs and material
-//! contributions stay fixed. Only the training split is used.
+//! Fit seven ReLUs and an affine term to the original readout and search labels.
+//! The feature table, quantized inputs and material contributions stay fixed.
 use super::*;
 
 const AFFINE: usize = COMPACT - 1;
@@ -17,6 +16,10 @@ const RATE: f32 = 0.24;
 const RIDGE: f64 = 0.001;
 const RIDGE_SCALE: f64 = 30.;
 const MIN_WEIGHT: f64 = 0.02;
+const LABEL_MIX: f64 = 0.15;
+const PRIOR_COUNT: usize = 256;
+const DAMPING: f64 = 0.3;
+const MAX_STEP: f64 = 0.3;
 
 pub(super) fn parameters() -> toml::Table {
     toml::toml! {
@@ -28,6 +31,10 @@ pub(super) fn parameters() -> toml::Table {
         ridge = (RIDGE)
         ridge_scale = (RIDGE_SCALE)
         min_weight = (MIN_WEIGHT)
+        label_mix = (LABEL_MIX)
+        prior_count = (PRIOR_COUNT)
+        damping = (DAMPING)
+        max_step = (MAX_STEP)
     }
 }
 
@@ -176,6 +183,7 @@ impl<const W: usize> Model<W> {
     pub(in crate::activity) fn shrink(
         &mut self,
         samples: &polars_core::prelude::DataFrame,
+        limit: i32,
     ) -> Result<()> {
         let Readout::Full(source) = &self.head else {
             anyhow::bail!("this evaluator already has a compact readout")
@@ -184,6 +192,8 @@ impl<const W: usize> Model<W> {
             !self.table.is_empty() && samples.height() > 0,
             "distillation requires weights and training positions"
         );
+        // Trust the original model more when a route has few training examples.
+        let mix = LABEL_MIX * samples.height() as f64 / (samples.height() + PRIOR_COUNT) as f64;
         let mut gram = vec![[0.0f64; COLUMNS]; TARGET];
         let mut examples = Vec::with_capacity(samples.height());
         let mut features = Features::new(&self.table);
@@ -204,11 +214,16 @@ impl<const W: usize> Model<W> {
             }
             let prediction = self.score(&features, row[TARGET] as f32 + self.offset);
             let cp = 100. * f64::from(prediction) / s.units_per_pawn;
-            // Use WDL curvature as the cost of a small score error. Keep some
-            // weight on decisive positions where the derivative is tiny.
-            let weight = crate::sample::derivatives(cp, cp, s.wdl_scale())
-                .1
-                .max(MIN_WEIGHT);
+            // One damped Newton step on the mixture of teacher and search WDL.
+            // Convert the step from pawns back to the network's output scale.
+            let scale = s.wdl_scale();
+            let teacher = crate::sample::derivatives(cp, cp, scale).1.max(MIN_WEIGHT);
+            let target = f64::from(s.search_cp.clamp(-limit, limit));
+            let clipped = cp.clamp(-f64::from(limit), f64::from(limit));
+            let (grad, curvature) = crate::sample::derivatives(target, clipped, scale);
+            let weight = (1. - mix) * teacher + mix * (curvature + DAMPING);
+            let step = mix * grad / weight * s.units_per_pawn / f64::from(UNITS);
+            row[TARGET] -= step.clamp(-MAX_STEP, MAX_STEP);
             examples.push(Example {
                 x: std::array::from_fn(|i| row[i] as f32),
                 target: row[TARGET] as f32,
@@ -274,6 +289,23 @@ impl<const W: usize> Model<W> {
         self.offset -= head.bias[AFFINE] * head.output[AFFINE];
         self.head = Readout::Compact(head);
     }
+}
+
+#[test]
+fn search_labels_adjust_a_neutral_teacher_within_the_step_limit() {
+    let profile = Profile::Pawns;
+    let net = Network::zero(profile.rows());
+    let fit = |score| {
+        let mut model = net.quantize::<NARROW_WIDTH>(profile, false).unwrap();
+        let samples = crate::sample::test_frame("3k4/7p/P7/8/8/8/8/K7 w", &[score; 512]);
+        let (board, white) = crate::boards(&samples).unwrap().next().unwrap();
+        model.distill(&samples, 300).unwrap();
+        model.eval(&board, white)
+    };
+    let bound = (MAX_STEP * f64::from(UNITS)).round() as i32;
+    assert!((1..=bound).contains(&fit(300)));
+    assert!((-bound..0).contains(&fit(-300)));
+    assert_eq!(fit(0), 0);
 }
 
 #[test]

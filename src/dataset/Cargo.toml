@@ -5,9 +5,10 @@ edition.workspace = true
 publish = false
 
 [features]
-polars = ["dep:polars", "dep:tempfile", "chess-eval/frames"]
+polars = ["dep:polars", "dep:rayon", "dep:tempfile", "chess-eval/frames"]
 
 [dependencies]
+rayon = { version = "1", optional = true }
 tempfile = { version = "3", optional = true }
 polars = { optional = true, version = "0.55.2", default-features = false, features = ["lazy", "parquet", "dtype-i16", "async", "partition_by"] }
 anyhow = "1"

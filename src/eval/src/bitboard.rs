@@ -54,15 +54,18 @@ pub(super) fn pawn_attacks(pawns: u64, white: bool) -> u64 {
     relative(((pawns & !0x0101_0101_0101_0101) << 7) | ((pawns & !0x8080_8080_8080_8080) << 9))
 }
 
+#[inline]
+pub(super) fn south_fill(mut squares: u64) -> u64 {
+    squares |= squares >> 8;
+    squares |= squares >> 16;
+    squares | squares >> 32
+}
+
 pub(super) fn passed_pawns(pawns: u64, enemy: u64) -> u64 {
     // Both masks face north. Fill behind enemy pawns and on adjacent files.
     let west = (enemy & !0x0101_0101_0101_0101) >> 1;
     let east = (enemy & !0x8080_8080_8080_8080) << 1;
-    let mut blocked = (enemy | west | east) >> 8;
-    blocked |= blocked >> 8;
-    blocked |= blocked >> 16;
-    blocked |= blocked >> 32;
-    pawns & !blocked
+    pawns & !south_fill((enemy | west | east) >> 8)
 }
 
 #[cfg(any(test, feature = "scoring"))]

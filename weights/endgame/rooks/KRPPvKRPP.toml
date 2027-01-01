@@ -1,10 +1,86 @@
-hash = "94ae30a4adcb0c4c6d8b3b9083576bb152f64be83c6e4e11c41cd97f82bb7aec"
+hash = "2002de874c0028cc88d4c16c78540c470b40d0dd1285ea36e90a2ced0be2ebf9"
 
 [[history]]
 evaluator = "endgame/rooks/KRPPvKRPP"
-kind = "imported"
+kind = "fit"
+
+[history.training]
+warm = false
+positions = 3675954
+elapsed_ns = 2564506961
+
+[history.data]
+source = "data/positions"
+samples_blake3 = "f3891f65d87adb3a5af211b2976d910eafcaa468ce73a8ae7d75c446c3ce297e"
+group_positions = 3675954
+group = ["endgame/rooks/KRPPvKRPP"]
+split = "train"
+start = 0
+stride = 24
+train_positions = 12543989990
+window_positions = 4000000
+
+[history.parameters]
+batch_size = 256
+beta1 = 0.8
+beta2 = 0.95
+capture = 0.1
+chunk_positions = 16384
+cross_range = 0.7
+decay = 1.75
+dense_epsilon = 0.00000001
+dense_multiplier = 4.0
+ema_decay = 0.6
+ema_warmup = true
+format = "ACT5"
+hidden = 16
+hidden_bias = 0.25
+initial_table = "zero"
+initialization = "mirrored"
+input_bias = 0.3
+limit_cp = 300
+material = 0.2
+method = "pretrain"
+min_batch = 16
+profile = "Rooks"
+rate = 0.00054
+rate_floor = 0.025
+schedule = "cold"
+seed = 624
+shuffle_seed = 1105
+table_decay = 0.1
+table_epsilon = 0.0000125
+target_batches = 32
+tempo = 0.1
+width = 64
+
+[[history]]
+evaluator = "endgame/rooks/KRPPvKRPP"
+parent_hash = "3f4db82fb06559b51bda4c5bd603e0100d5af114f5840faa030a058e8a7a1c30"
+kind = "fit"
 
 [history.training]
 warm = true
-positions = 61241
-elapsed_ns = 244971630
+positions = 61219
+elapsed_ns = 170969571
+
+[history.data]
+source = "data/positions"
+samples_blake3 = "f63109d066ed98fa4d58deee1d8b8cbf8debd2494340b39822a2c451b84303d3"
+split = "train"
+train_positions = 9000000
+
+[history.parameters]
+damping = 0.3
+hidden = 8
+iterations = 20
+label_mix = 0.15
+limit_cp = 300
+max_step = 0.3
+method = "distill"
+min_weight = 0.02
+momentum = 0.65
+prior_count = 256
+rate = 0.24
+ridge = 0.001
+ridge_scale = 30.0

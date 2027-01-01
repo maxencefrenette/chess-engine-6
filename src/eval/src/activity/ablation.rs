@@ -35,7 +35,7 @@ impl<const W: usize> Model<W> {
         let factor = (100 - level) as f32 / 100.;
         let range = match how {
             Ablation::Squares => PIECE_SQUARE.start..PIECE_SQUARE.end,
-            Ablation::Pawns => PAWN_STATE.start..PAWN_STATE.end,
+            Ablation::Pawns => PAWN_STATE.start..PAWN_WING.end,
             Ablation::Mobility => MOBILITY.start..MOBILITY.end,
             Ablation::Attacked => ATTACKED.start..PINNED.end,
             Ablation::Material => MATERIAL_GAP.start..GAP_AFTER_CAPTURE.end,
@@ -48,7 +48,10 @@ impl<const W: usize> Model<W> {
             }
             Ablation::Counts | Ablation::KingSquares => return,
             Ablation::King if self.profile.has_links() || self.profile == Profile::Opening => {
-                ZONE_ATTACKS.start..SHELTER.end
+                SAFE_CHECKS.start..SHELTER.end
+            }
+            Ablation::King if self.profile.full_rows() == TARGETS.end => {
+                SAFE_CHECKS.start..SAFE_CHECKS.end
             }
             Ablation::Contacts if self.profile.has_links() => CONTACTS.start..CONTACTS.end,
             Ablation::King | Ablation::Contacts => return,

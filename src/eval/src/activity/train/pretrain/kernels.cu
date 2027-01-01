@@ -1,14 +1,14 @@
-// ACT4 uses a 64-channel feature table and a 16-unit hidden layer.
+// ACT5 uses a 64-channel feature table and a 16-unit hidden layer.
 constexpr int W = 64, H = 16;
 static constexpr int dense = 2 * W + 2 * W * H + 2 * H + 3;
 // Matches Rust Item. Feature offsets are relative to one training group.
 struct Item {
     unsigned int offset;
-    unsigned char us, them;
-    signed char mat, cap;
+    unsigned short us, them;
+    short mat, cap;
     float target, slope, scale;
 };
-static_assert(sizeof(Item) == 20);
+static_assert(sizeof(Item) == 24);
 __device__ inline float clip(float x) { return fmaxf(0.f, fminf(1.f, x)); }
 __device__ inline float logistic(float x) { return 1.f / (1.f + __expf(-x)); }
 extern "C" __global__ void project(const unsigned short *idx, const Item *data,
@@ -164,13 +164,16 @@ extern "C" __global__ void update(float *w, float *out, float *grad, float *m, f
         return;
     float d = grad[i] * inv_batch;
     grad[i] = 0;
-    float s = m[i] = m[i] * .9f + .1f * d;
-    float q = v[i] = v[i] * .995f + (1.f - .995f) * d * d;
-    w[i] -= alpha * s / (__fsqrt_rn(q) + (i < table ? eps : 1e-8f));
+    float s = m[i] = m[i] * BETA1 + (1.f - BETA1) * d;
+    float q = v[i] = v[i] * BETA2 + (1.f - BETA2) * d * d;
+    float rate = i < table ? alpha : alpha * DENSE_MULTIPLIER;
+    if (i < table)
+        w[i] *= 1.f - alpha * TABLE_DECAY;
+    w[i] -= rate * s / (__fsqrt_rn(q) + (i < table ? eps : 1e-8f));
     quantize(w[i], out[i], i, table);
 }
-extern "C" __global__ void average(float *avg, const float *w, int n) {
+extern "C" __global__ void average(float *avg, const float *w, int n, float decay) {
     int i = blockIdx.x * blockDim.x + threadIdx.x;
     if (i < n)
-        avg[i] = .9f * avg[i] + .1f * w[i];
+        avg[i] = decay * avg[i] + (1.f - decay) * w[i];
 }

@@ -1,10 +1,27 @@
-hash = "52315c5a39a8de3307792c499e65c838788d2a93a41b6f16817b62649588f6d2"
+hash = "81355a23d3d831ea62c3dd4bbe77e63164af324d3ed3165b5d7647894743468f"
 
 [[history]]
 evaluator = "endgame/KNvKP"
-kind = "imported"
+kind = "fit"
 
 [history.training]
-warm = true
-positions = 8948
-elapsed_ns = 1538129
+warm = false
+positions = 28157
+elapsed_ns = 213828322
+
+[history.data]
+source = "data/positions"
+samples_blake3 = "65b8f0b0aedb4eb868d09a1fda4f1e98b92fbfea65c4cf8527641fc7b41902bd"
+split = "train"
+train_positions = 27000000
+
+[history.parameters]
+depth = 8
+leaf_regularization = 8
+learning_rate = 0.28
+limit_cp = 300
+method = "trees"
+min_bin_samples = 20
+split_regularization = 5
+split_sample = 16000
+trees = 16

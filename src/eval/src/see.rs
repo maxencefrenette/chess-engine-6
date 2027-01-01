@@ -1,5 +1,5 @@
 //! Static exchange evaluation for the best immediate capture.
-use crate::EvalBoard;
+use crate::{EvalBoard, bitboard::orient};
 use shakmaty::{Bitboard, Color, Role, Square, attacks};
 
 impl EvalBoard {
@@ -47,7 +47,11 @@ impl See {
         let Some((piece, attackers)) = b.least_attacker(target, occupied, white) else {
             return 0;
         };
-        let remaining = occupied ^ (attackers & attackers.wrapping_neg());
+        // Equal-value attackers can uncover different sliders. Break ties
+        // from the capturing side's back rank, even when playing Black.
+        let relative = orient(white);
+        let choices = relative(attackers);
+        let remaining = occupied ^ relative(choices & choices.wrapping_neg());
         if piece == Role::King {
             return if b.least_attacker(target, remaining, !white).is_none() {
                 victim
@@ -117,6 +121,15 @@ mod tests {
         assert_eq!(bonus("7k/8/4p3/3r4/2P5/8/8/K7 w", d5, d5), 400);
         assert_eq!(bonus("7k/8/4p3/3b4/2Q5/8/8/K7 w", d5, d5), 0);
         assert_eq!(bonus("7k/8/2p5/3R4/4P3/8/8/K7 b", d5, d5), 400);
+    }
+
+    #[test]
+    fn tied_rooks_choose_the_same_capture_after_swapping_colors() {
+        // Taking with the e-file rook would expose a defending rook on g4.
+        let a4 = 1 << Square::A4 as u32;
+        let a5 = 1 << Square::A5 as u32;
+        assert_eq!(bonus("8/6k1/r5p1/3p4/P3r1R1/1K4R1/8/8 b", a4, a4), 100);
+        assert_eq!(bonus("8/8/1k4r1/p3R1r1/3P4/R5P1/6K1/8 w", a5, a5), 100);
     }
 
     #[test]

@@ -1,5 +1,6 @@
 use super::*;
 use polars::io::parquet::metadata::FileMetadataRef;
+use rayon::prelude::*;
 use std::ops::Range;
 
 /// Position counts refer to the entire training split, before evaluator selection.
@@ -55,10 +56,14 @@ impl Dataset {
 impl TrainingStream {
     pub const WINDOW: usize = 4_000_000;
 
+    /// Sample on absolute offsets in each piece-count file. Resuming a run,
+    /// selecting a different route or changing window size preserves the stride.
     pub fn windows(
         &self,
         ids: &[EvaluatorId],
+        stride: usize,
     ) -> Result<impl ExactSizeIterator<Item = Result<Vec<Sample>>> + use<>> {
+        ensure!(stride > 0, "expected a positive training stride");
         let targets = Targets::from_batch(ids);
         let mut readers = Vec::new();
         for (pieces, path, range) in &self.files {
@@ -82,14 +87,16 @@ impl TrainingStream {
                 material,
             });
         }
-        let windows = self.count.div_ceil(Self::WINDOW);
+        let windows = self.count.div_ceil(stride).div_ceil(Self::WINDOW);
         Ok((0..windows).map(move |step| {
-            let mut samples = Vec::new();
-            for reader in &mut readers {
-                let end = reader.range.start + reader.range.len() * (step + 1) / windows;
-                reader.read_until(end, &mut samples)?;
-            }
-            Ok(samples)
+            let chunks = readers
+                .par_iter_mut()
+                .map(|reader| {
+                    let end = reader.range.start + reader.range.len() * (step + 1) / windows;
+                    reader.read_until(end, stride)
+                })
+                .collect::<Result<Vec<_>>>()?;
+            Ok(chunks.concat())
         }))
     }
 }
@@ -106,7 +113,8 @@ struct Cursor {
 }
 
 impl Cursor {
-    fn read_until(&mut self, end: usize, out: &mut Vec<Sample>) -> Result<()> {
+    fn read_until(&mut self, end: usize, stride: usize) -> Result<Vec<Sample>> {
+        let mut out = Vec::with_capacity((end - self.next).div_ceil(stride));
         while self.next < end {
             if self.buffer.height() == 0 {
                 let n = (self.range.end - self.next).min(262_144);
@@ -119,10 +127,23 @@ impl Cursor {
             let n = (end - self.next).min(self.buffer.height());
             let (head, tail) = self.buffer.split_at(n as i64);
             self.buffer = tail;
+            let head = if stride == 1 {
+                head
+            } else {
+                let first = self.next.next_multiple_of(stride) - self.next;
+                let indices = IdxCa::from_iter_values(
+                    "row".into(),
+                    (first..n).step_by(stride).map(|i| i as IdxSize),
+                );
+                head.take(&indices)?
+            };
             self.next += n;
+            if head.height() == 0 {
+                continue;
+            }
             let data = pack(head.lazy().filter(self.material.clone()).collect()?)?;
             out.extend(positions(&data)?.map(|p| p.sample()));
         }
-        Ok(())
+        Ok(out)
     }
 }

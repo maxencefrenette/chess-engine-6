@@ -25,7 +25,6 @@ const COMPACT: usize = 8;
 const INPUT_SCALE: i32 = 128;
 const WEIGHT_SCALE: i32 = 4096;
 const UNITS: f32 = 300.0;
-const INITIAL_BASE: [f32; 2] = [1.0, 0.75];
 
 // At most one cache line per feature. Sums, biases and dense weights remain i16.
 #[derive(Clone, Copy, bytemuck::Zeroable, bytemuck::Pod)]
@@ -138,7 +137,7 @@ impl<const W: usize> Model<W> {
                 output: [0.; HIDDEN],
             })),
             offset: 0.0,
-            base: INITIAL_BASE,
+            base: [1., 0.75],
         }
     }
 
@@ -216,7 +215,7 @@ impl<const W: usize> Evaluator for Model<W> {
         limit: i32,
     ) -> anyhow::Result<crate::TrainingLoss> {
         let before = crate::total_error(self, samples, limit)?;
-        self.shrink(samples)?;
+        self.shrink(samples, limit)?;
         let after = crate::total_error(self, samples, limit)?;
         Ok(crate::TrainingLoss { before, after })
     }

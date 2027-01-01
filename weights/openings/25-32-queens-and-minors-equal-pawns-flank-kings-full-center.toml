@@ -1,10 +1,86 @@
-hash = "8bdc5fb417ddac3dd3c42bc8009a03bffe1d0d12b540b38e6041595416e2bcec"
+hash = "2b43bf7d60d2fc92db0b3b54033125c8b0ae3f33162aca7a72c3783bbaab2316"
 
 [[history]]
 evaluator = "openings/25-32-queens-and-minors-equal-pawns-flank-kings-full-center"
-kind = "imported"
+kind = "fit"
+
+[history.training]
+warm = false
+positions = 345186
+elapsed_ns = 173696993
+
+[history.data]
+source = "data/positions"
+samples_blake3 = "49dd546efb03a2cfe38fcb8c36f057a80c0dc15f695a1e6d1a72867681b4f131"
+group_positions = 345186
+group = ["openings/25-32-queens-and-minors-equal-pawns-flank-kings-full-center"]
+split = "train"
+start = 0
+stride = 14
+train_positions = 12543989990
+window_positions = 4000000
+
+[history.parameters]
+batch_size = 256
+beta1 = 0.8
+beta2 = 0.95
+capture = 0.1
+chunk_positions = 16384
+cross_range = 0.7
+decay = 1.75
+dense_epsilon = 0.00000001
+dense_multiplier = 4.0
+ema_decay = 0.6
+ema_warmup = true
+format = "ACT5"
+hidden = 16
+hidden_bias = 0.25
+initial_table = "zero"
+initialization = "mirrored"
+input_bias = 0.3
+limit_cp = 300
+material = 0.2
+method = "pretrain"
+min_batch = 16
+profile = "Opening"
+rate = 0.00054
+rate_floor = 0.025
+schedule = "cold"
+seed = 624
+shuffle_seed = 641
+table_decay = 0.1
+table_epsilon = 0.0000125
+target_batches = 32
+tempo = 0.1
+width = 64
+
+[[history]]
+evaluator = "openings/25-32-queens-and-minors-equal-pawns-flank-kings-full-center"
+parent_hash = "2c6ac588397d6cb22d22645dad6b249d29a7df711e4c86ecd6c1508405e95813"
+kind = "fit"
 
 [history.training]
 warm = true
-positions = 3860
-elapsed_ns = 17576396
+positions = 3861
+elapsed_ns = 11221649
+
+[history.data]
+source = "data/positions"
+samples_blake3 = "1a3a673487d37f3056fe0c543da606684e4e4b16b5c67783961191c475149c27"
+split = "train"
+train_positions = 9000000
+
+[history.parameters]
+damping = 0.3
+hidden = 8
+iterations = 20
+label_mix = 0.15
+limit_cp = 300
+max_step = 0.3
+method = "distill"
+min_weight = 0.02
+momentum = 0.65
+prior_count = 256
+rate = 0.24
+ridge = 0.001
+ridge_scale = 30.0

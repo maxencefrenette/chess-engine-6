@@ -1,10 +1,86 @@
-hash = "0fc52f70a6989ba21a33cb8c2c36b02212c1f44aab461745ea98599d1f739c8c"
+hash = "80e6c5b4b80852e6e5c572c08c17578d14274ef097350a2a617a74288a082a95"
 
 [[history]]
 evaluator = "endgame/pawns/KPPPPvKPP"
-kind = "imported"
+kind = "fit"
+
+[history.training]
+warm = false
+positions = 279408
+elapsed_ns = 194927292
+
+[history.data]
+source = "data/positions"
+samples_blake3 = "b536242405daee40b17718cdc72cd78368cc4f6ed2a54910005171d919123c22"
+group_positions = 279408
+group = ["endgame/pawns/KPPPPvKPP"]
+split = "train"
+start = 0
+stride = 24
+train_positions = 12543989990
+window_positions = 4000000
+
+[history.parameters]
+batch_size = 256
+beta1 = 0.8
+beta2 = 0.95
+capture = 0.1
+chunk_positions = 16384
+cross_range = 0.7
+decay = 1.75
+dense_epsilon = 0.00000001
+dense_multiplier = 4.0
+ema_decay = 0.6
+ema_warmup = true
+format = "ACT5"
+hidden = 16
+hidden_bias = 0.25
+initial_table = "zero"
+initialization = "mirrored"
+input_bias = 0.3
+limit_cp = 300
+material = 0.2
+method = "pretrain"
+min_batch = 16
+profile = "Pawns"
+rate = 0.00054
+rate_floor = 0.025
+schedule = "cold"
+seed = 624
+shuffle_seed = 1135
+table_decay = 0.1
+table_epsilon = 0.0000125
+target_batches = 32
+tempo = 0.1
+width = 32
+
+[[history]]
+evaluator = "endgame/pawns/KPPPPvKPP"
+parent_hash = "4e3dd033d1e1a7d94f7f343237073c9d8ae5a5b108811f0be5cc3db026b00196"
+kind = "fit"
 
 [history.training]
 warm = true
-positions = 4715
-elapsed_ns = 814417193
+positions = 4692
+elapsed_ns = 13202190
+
+[history.data]
+source = "data/positions"
+samples_blake3 = "de4ee053f652b0b29b5f36cfa7f5c4e1e0c2607697849a5e8a5eab50dc3c975e"
+split = "train"
+train_positions = 9000000
+
+[history.parameters]
+damping = 0.3
+hidden = 8
+iterations = 20
+label_mix = 0.15
+limit_cp = 300
+max_step = 0.3
+method = "distill"
+min_weight = 0.02
+momentum = 0.65
+prior_count = 256
+rate = 0.24
+ridge = 0.001
+ridge_scale = 30.0

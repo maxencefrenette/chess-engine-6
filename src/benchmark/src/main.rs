@@ -300,7 +300,7 @@ struct Args {
     /// Print available evaluator names and exit.
     #[arg(long, conflicts_with = "evaluators")]
     list: bool,
-    /// Evaluator, family or phase names. Omit to select all.
+    /// Evaluators, families, phases or training recipes (activity, trees, rook-minor). Defaults to all.
     evaluators: Vec<String>,
 }
 

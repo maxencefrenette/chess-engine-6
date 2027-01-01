@@ -1,35 +1,32 @@
 # Training
 
-Use a fresh output directory for each step. Training refuses to overwrite
-weights. Warm starts preserve the source model's shape.
+Start with empty output directories. Each step writes only its selected files
+and refuses to overwrite them. Use the [full Parquet split](../dataset/PARQUET.md).
+If missing, run `mise run convert -- data/nodes5000pv2_UHO.binpack data/positions`.
+
+```sh
+mise run pretrain -- --cold --stride 14 --weights results/full openings middlegame
+mise run pretrain -- --cold --stride 24 --weights results/full endgame
+mise run train -- --distill --from results/full --weights results/compact --train-positions 9000000 activity
+mise run train -- --cold --weights results/compact --train-positions 27000000 trees rook-minor
+mise run benchmark -- --trace --weights results/compact
+```
+
+GPU training covers the activity models. `--stride N` samples every Nth row per piece count.
+`--start` and `--train-positions` bound the input before sampling and routing.
+Each run restarts the [optimizer schedule](../../config/train.toml).
+CUDA reductions can vary slightly with the same seed.
+
+Distillation fits a smaller readout with fixed features. Warm starts preserve
+the model's shape. `--repack` drops unreachable rows without fitting.
+Keep each binary with its matching TOML history.
 
 ```sh
 mise run train -- --from weights --weights results/trial endgame/pawns
 mise run benchmark -- --fast --weights results/trial endgame/pawns
 ```
 
-For a cold GPU run followed by CPU distillation, use
-
-```sh
-mise run pretrain -- --cold --weights results/full endgame/pawns KRPvKR KRPvKRP
-mise run train -- --distill --from results/full --weights results/compact endgame/pawns KRPvKR KRPvKRP
-```
-
-GPU training streams the full [Parquet training split](../dataset/PARQUET.md)
-by default. `--start` and `--train-positions` apply before routing. Each run
-restarts the [optimizer schedule](../../config/train.toml). CUDA reductions
-can vary slightly even with the same seed.
-
-`--distill` fits a smaller readout with fixed features. `--repack` strips
-unreachable rows without fitting. Keep the full seeds for pooled training.
-
-## Weight history
-
-Keep each `.bin` with its matching `.toml`. Git tracks the history. Release
-builds embed the binaries from `weights/`. Benchmark overlays fall back to
-`weights/` only for missing pairs.
-
-[Accounting](src/artifact.rs) accumulates time and fitted positions across
-warm starts. Each recipient of a pooled network counts the entire group's
-positions. Imported checkpoints have unknown earlier position counts.
-Keep the source data to reproduce a fit.
+[Accounting](src/artifact.rs) starts with the cold fit and sums time and
+fitted positions over every training step. Each recipient of a pooled model
+counts the full group's positions. Release builds embed the binaries in
+`weights/`. Benchmark overlays fall back to `weights/` for missing pairs.

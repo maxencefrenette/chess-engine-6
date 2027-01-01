@@ -26,136 +26,25 @@ min_bin_samples = 20
 min_cell_samples = 10
 
 [pretraining]
-cold = { batch_size = 256, rate = 0.00145, epsilon = 0.0000125 }
-warm = { batch_size = 3072, rate = 0.000057, epsilon = 0.00032 }
+# Each material class trains independently. Only group identical seeds.
+groups = []
 
-# Continue identical seeds together for compatible routes.
-# Unlisted routes get their own group. Fine-tuning always runs independently.
-groups = [
-    [
-        "endgame/pawns/KPvKP",
-        "endgame/pawns/KPPvK",
-        "endgame/pawns/KPPvKP",
-    ],
-    [
-        "endgame/pawns/KPPvKPP",
-        "endgame/pawns/KPPPvKP",
-        "endgame/pawns/KPPPvKPP",
-        "endgame/pawns/KPPPvKPPP",
-        "endgame/pawns/KPPPPvKP",
-        "endgame/pawns/KPPPPvKPP",
-    ],
-    [
-        "endgame/pawns",
-        "endgame/pawns/KPPPPvKPPP",
-        "endgame/pawns/KPPPPvKPPPP",
-        "endgame/pawns/KPPPPPvKPP",
-        "endgame/pawns/KPPPPPvKPPP",
-        "endgame/pawns/KPPPPPvKPPPP",
-        "endgame/pawns/KPPPPPvKPPPPP",
-        "endgame/pawns/KPPPPPPvKPPPP",
-        "endgame/pawns/KPPPPPPvKPPPPP",
-        "endgame/pawns/KPPPPPPvKPPPPPP",
-    ],
-    ["openings/25-32-queens-and-minors-equal-pawns", "openings/25-32-queens-and-minors-equal-pawns-flank-kings-semi-open-center"],
-    ["openings/25-32-queens-and-minors-equal-pawns-opposite-flanks", "openings/25-32-8m-equal-pawns-opposite-flanks", "openings/25-32-queens-and-minors-unequal-pawns-opposite-flanks"],
-    ["openings/25-32-8m-equal-pawns", "openings/25-32-8m-equal-pawns-semi-open-center"],
-    ["openings/25-32-queens-and-minors-unequal-pawns", "openings/25-32-queens-and-minors-unequal-pawns-semi-open-center"],
-    ["openings/25-32-8m-unequal-pawns", "openings/25-32-8m-unequal-pawns-semi-open-center"],
-    ["openings/25-32-8m-unequal-pawns-opposite-flanks", "openings/25-32-equal-material-opposite-flanks"],
-    ["openings/25-32-equal-material", "openings/25-32-equal-material-flank-kings-semi-open-center"],
-    ["openings/25-32-unequal-material", "openings/25-32-unequal-material-opposite-flanks"],
-    ["openings/25-32-queens-and-minors-equal-pawns-flank-kings-full-center", "openings/25-32-queens-and-minors-equal-pawns-semi-open-center"],
-    ["openings/25-32-equal-material-flank-kings-open-center", "openings/25-32-equal-material-flank-kings-full-center"],
-    ["openings/25-32-equal-material-opposite-flanks-semi-open-center", "openings/25-32-equal-material-opposite-flanks-open-center"],
-    ["openings/25-32-unequal-material-flank-kings-locked-center", "openings/25-32-unequal-material-flank-kings-full-center"],
-    ["middlegame/17-18-gap0-1-other", "middlegame/17-18-gap0-1-other2r", "middlegame/19-20-gap0-1-other", "middlegame/19-20-gap0-1-other2r", "middlegame/21-22-gap0-1-other", "middlegame/23-24-gap0-1-other"],
-    ["middlegame/19-20-gap0-1-2q", "middlegame/17-20-gap0-1-flanks-2q0r"],
-    ["middlegame/21-22-gap0-1-2q", "middlegame/23-24-gap0-1-2q"],
-    ["middlegame/21-24-gap2plus-other", "middlegame/17-20-gap0-1-flanks-other2r", "middlegame/17-20-gap0-1-flanks-other4r", "middlegame/21-24-gap0-1-flanks-other4r", "middlegame/17-24-gap0-1-flanks-other", "middlegame/17-24-gap0-1-opposite-flanks-other"],
-    ["endgame/09-12-gap2plus-even-queens", "endgame/09-12-gap2plus-even-qvq"],
-    ["endgame/09-12-gap2plus-odd-queens", "endgame/09-12-gap2plus-odd-qvq"],
-    ["endgame/unequal-gap2plus-rookless-0p", "endgame/unequal-gap2plus-rookless-1p"],
-    ["endgame/unequal-gap2plus-rook-0p", "endgame/unequal-gap2plus-rook-1p"],
-    ["endgame/unequal-gap0-1-0-1pq", "endgame/unequal-gap0-1-2pq"],
-    ["endgame/unequal-gap0-1-3pluspq", "endgame/equal-gap0-3-0p"],
-    ["endgame/equal-gap0-3-1p", "endgame/equal-gap0-3-2p"],
-    ["endgame/equal-gap0-3-3pplus", "endgame/equal-gap4plus-no-minor-0-1pq", "endgame/equal-gap4plus-no-minor-2pluspq"],
-    ["endgame/queens/KQPvKQP", "endgame/queens/KQPPPvKQ"],
-    ["endgame/queens/KQPPvKQP", "endgame/queens/KQPPPvKQP"],
-    ["endgame/queens/KQPPvKQPP", "endgame/qvr/KRPvKQ", "endgame/qvr/KRPvKQP", "endgame/qvr/KRPPvKQ", "endgame/qvr/KQPPvKRP", "endgame/qvr/KRPPvKQP", "endgame/qvr/KRPPvKQPP"],
-    ["endgame/queens/KQPPPvKQPP", "endgame/queens/KQPPPPvKQPP", "endgame/queens/KQPPPvKQPPP"],
-    ["endgame/queens/KQPPPPvKQPPP", "endgame/queens/KQPPPPPvKQPPP"],
-    ["endgame/queens/KQPPPPvKQPPPP", "endgame/queens/KQPPPPPvKQPPPP", "endgame/queens/KQPPPPPvKQPPPPP", "endgame/queens/KQPPPPPPvKQPPPPP", "endgame/qvr/KQPPPvKRPP"],
-    ["endgame/bvk/KBPvK", "endgame/bvk/KBPvKP", "endgame/bvk/KPPvKB", "endgame/bvk/KBPPvKP", "endgame/bvk/KPPvKBP", "endgame/bvk/KBPPvKPP", "endgame/bvk/KPPPvKBP", "endgame/bvk/KBPPPvKPP", "endgame/bvk/KPPPvKBPP"],
-    ["endgame/nvk/KNPvKP", "endgame/nvk/KPPvKN", "endgame/nvk/KNPPvKP", "endgame/nvk/KPPvKNP", "endgame/nvk/KNPPvKPP", "endgame/nvk/KPPPvKNP", "endgame/nvk/KPPPvKNPP"],
-    ["endgame/rvk/KPPvKR", "endgame/rvk/KRPvKPP", "endgame/rvk/KPPPvKR", "endgame/rvk/KRPPvKPP", "endgame/rvk/KPPPvKRP", "endgame/rvk/KRPPvKPPP", "endgame/rvb/KRPvKB", "endgame/rvb/KRPPvKB"],
-    ["endgame/qnvqn/KQNPPPPvKQNPPP", "endgame/qnvqn/KQNPPPPvKQNPPPP", "endgame/qnvqn/KQNPPPPPvKQNPPPP", "endgame/qbvqb/KQBPPPvKQBPP", "endgame/qbvqb/KQBPPPvKQBPPP", "endgame/qbvqb/KQBPPPPvKQBPPP", "endgame/qbvqb/KQBPPPPvKQBPPPP", "endgame/qbvqb/KQBPPPPPvKQBPPPP", "endgame/qbvqb/KQBPPPPPvKQBPPPPP", "endgame/qbvqn/KQNPPPvKQBPP", "endgame/qbvqn/KQNPPPvKQBPPP", "endgame/qbvqn/KQBPPPPvKQNPPP"],
-    ["endgame/qrvqr/KQRPPPvKQRPP", "endgame/qrvqr/KQRPPPPvKQRPP", "endgame/qrvqr/KQRPPPvKQRPPP", "endgame/qrvqr/KQRPPPPvKQRPPP", "endgame/qrvqr/KQRPPPPPvKQRPPP", "endgame/qrvqr/KQRPPPPvKQRPPPP"],
-    ["endgame/qrvqr/KQRPPPPPvKQRPPPP", "endgame/qrvqr/KQRPPPPPvKQRPPPPP"],
-    ["endgame/qbvqn/KQNPPPPvKQBPPP", "endgame/qbvqn/KQNPPPPvKQBPPPP", "endgame/qbvqn/KQBPPPPPvKQNPPPP", "endgame/qbvqn/KQNPPPPPvKQBPPPP", "endgame/qbvqn/KQNPPPPPvKQBPPPPP"],
-    ["endgame/rvb/KRPvKBP", "endgame/rvb/KBPPvKR"],
-    ["endgame/rvb/KRPPvKBP", "endgame/rvb/KBPPvKRP", "endgame/rvb/KRPPPvKBP", "endgame/rvb/KRPPvKBPP", "endgame/rvb/KBPPPvKRP", "endgame/rvn/KRPvKN"],
-    ["endgame/rvn/KRPvKNP", "endgame/rvn/KNPPvKR", "endgame/rvn/KRPPvKNP", "endgame/rvn/KNPPvKRP"],
-    ["endgame/rvn/KRPPvKNPP", "endgame/rvn/KNPPPvKRP"],
-    ["endgame/rbvr/KRBPvKR", "endgame/rbvr/KRBPPvKR"],
-    ["endgame/rbvr/KRBPvKRP", "endgame/rbvr/KRPPvKRB"],
-    ["endgame/rbvr/KRBPPvKRP", "endgame/rbvr/KRBPvKRPP", "endgame/rbvr/KRPPPvKRB"],
-    ["endgame/rnvr/KRNPvKR", "endgame/rnvr/KRNPPvKR"],
-    ["endgame/rnvr/KRNPvKRP", "endgame/rnvr/KRPPvKRN", "endgame/rnvr/KRNPPvKRP", "endgame/rnvr/KRNPvKRPP"],
-    ["endgame/rooks-5p", "endgame/rooks-6p", "endgame/rooks-7p"],
-    ["endgame/bvb-same", "endgame/bvb-same/KBPvKBP"],
-    ["endgame/bvb-opposite", "endgame/bvb-opposite/KBPvKBP"],
-    ["endgame/rbvrb-same/KRBPvKRB", "endgame/rbvrb-same/KRBPPvKRB", "endgame/rbvrb-same/KRBPvKRBP", "endgame/rbvrb-same/KRBPPvKRBP"],
-    ["endgame/rbvrb-same/KRBPPPvKRBP", "endgame/rbvrb-same/KRBPPvKRBPP"],
-    ["endgame/rbvrb-same/KRBPPPPPPvKRBPPPP", "endgame/rbvrb-same/KRBPPPPPvKRBPPPPP"],
-    ["endgame/rbvrn/KRNPPPPPvKRBPPPP", "endgame/rbvrn/KRBPPPPPPvKRNPPPP"],
-    ["endgame/rnvrn/KRNPvKRN", "endgame/rnvrn/KRNPvKRNP"],
-    ["endgame/rnvrn/KRNPPPPPvKRNPPPP", "endgame/rnvrn/KRNPPPPPPvKRNPPPP"],
-    ["endgame/rrbvrrn/KRRNPPPvKRRBPP", "endgame/rrbvrrn/KRRNPPPvKRRBPPP"],
-    ["endgame/rrbvrrn/KRRBPPPPvKRRNPPP", "endgame/rrbvrrn/KRRNPPPPvKRRBPPP", "endgame/rrbvrrn/KRRBPPPPPvKRRNPPP"],
-    ["endgame/rrbvrrn/KRRNPPPPPvKRRBPPP", "endgame/rrbvrrb/KRRBPPPvKRRBPP", "endgame/rrbvrrb/KRRBPPPvKRRBPPP"],
-    ["endgame/rrbvrrb/KRRBPPPPPvKRRBPPP", "endgame/rrbvrrb/KRRBPPPPvKRRBPPPP", "endgame/rrnvrrn/KRRNPPPvKRRNPP"],
-    ["endgame/rrnvrrn/KRRNPPPvKRRNPPP", "endgame/rrnvrrn/KRRNPPPPvKRRNPPP"],
-    ["endgame/bnvbn/KBNPPvKBNP", "endgame/bnvbn/KBNPPPvKBNPP"],
-    ["endgame/bnvbn/KBNPPPvKBNPPP", "endgame/bnvbn/KBNPPPPvKBNPPP", "endgame/bnvbn/KBNPPPPvKBNPPPP"],
-    ["endgame/bnvbn/KBNPPPPPvKBNPPPP", "endgame/bnvbn/KBNPPPPPvKBNPPPPP"],
-    ["endgame/bbvbn/KBNPPvKBBPP", "endgame/bbvbn/KBBPPPvKBNPP", "endgame/bbvbn/KBNPPPvKBBPP", "endgame/bbvbn/KBNPPPvKBBPPP"],
-    ["endgame/bbvbn/KBBPPPPvKBNPPP", "endgame/bbvbn/KBNPPPPvKBBPPP", "endgame/bbvbn/KBNPPPPvKBBPPPP"],
-    ["endgame/bbvbn/KBNPPPPPvKBBPPPPP", "endgame/rbnvrbn/KRBNPPPvKRBNPP"],
-    ["endgame/rbnvrbn/KRBNPPPPvKRBNPPP", "endgame/rbnvrbn/KRBNPPPPPvKRBNPPP"],
-    ["endgame/rbnvrbn/KRBNPPPPvKRBNPPPP", "endgame/rbbvrbn/KRBNPPPvKRBBPPP"],
-    ["endgame/rbbvrbn/KRBBPPPPvKRBNPPP", "endgame/rbbvrbn/KRBNPPPPvKRBBPPP"],
-    ["endgame/rbbvrbn/KRBNPPPPvKRBBPPPP", "endgame/rbnvrnn/KRNNPPPPvKRBNPPPP"],
-    ["endgame/rrvrr/KRRPPPvKRRP", "endgame/rrvrr/KRRPPvKRRPP"],
-    ["endgame/rrvrr/KRRPPPPvKRRPPP", "endgame/rrvrr/KRRPPPPPvKRRPPP"],
-    ["endgame/rrvrr/KRRPPPPPPvKRRPPPP", "endgame/rrvrr/KRRPPPPPvKRRPPPPP"],
-    ["endgame/rbvr/KRBPPPvKRP", "endgame/rbvr/KRBPPvKRPP"],
-    ["endgame/rbvr/KRPPPvKRBPP", "endgame/rbvr/KRBPPPPvKRPP"],
-    ["endgame/rbvr/KRPPPPvKRBPP", "endgame/rbvr/KRBPPPPvKRPPP"],
-    ["endgame/rbvr/KRBPPPPvKRPPPP", "endgame/rbvr/KRPPPPPvKRBPPP", "endgame/rnvr/KRNPPPvKRP"],
-    ["endgame/rnvr/KRNPPvKRPP", "endgame/rnvr/KRPPPvKRNP"],
-    ["endgame/rnvr/KRNPPPvKRPP", "endgame/rnvr/KRPPPvKRNPP"],
-    ["endgame/rnvr/KRNPPPvKRPPP", "endgame/rnvr/KRPPPPvKRNPP", "endgame/rnvr/KRNPPPPvKRPPP"],
-    ["endgame/rnvr/KRPPPPvKRNPPP", "endgame/rnvr/KRNPPPPvKRPPPP", "endgame/rnvr/KRPPPPPvKRNPPP"],
-    ["endgame/rvb/KRPPPvKBPP", "endgame/rvb/KBPPPvKRPP"],
-    ["endgame/rvb/KRPPPvKBPPP", "endgame/rvb/KBPPPPvKRPP", "endgame/rvb/KBPPPPvKRPPP"],
-    ["endgame/rvb/KRPPPPvKBPPPP", "endgame/rvn/KRPPPvKNPP"],
-    ["endgame/rvn/KNPPPvKRPP", "endgame/rvn/KRPPPvKNPPP", "endgame/rvn/KNPPPPvKRPP", "endgame/rvn/KNPPPPvKRPPP"],
-    ["endgame/bvb-opposite/KBPPvKBP", "endgame/bvb-opposite/KBPPPvKB"],
-    ["endgame/bvb-opposite/KBPPPvKBPPP", "endgame/bvb-opposite/KBPPPPvKBP"],
-    ["endgame/bvb-opposite/KBPPPPPvKBPPPPP", "endgame/bvb-opposite/KBPPPPPPvKBPPPPP", "endgame/bvb-opposite/KBPPPPPPvKBPPPPPP"],
-    ["endgame/bvb-same/KBPPvKBPP", "endgame/bvb-same/KBPPPvKBP"],
-    ["endgame/bvb-same/KBPPPvKBPPP", "endgame/bvb-same/KBPPPPvKBPPP"],
-    ["endgame/bvb-same/KBPPPPvKBPPPP", "endgame/bvb-same/KBPPPPPvKBPPP", "endgame/bvb-same/KBPPPPPvKBPPPP"],
-    ["endgame/bvb-same/KBPPPPPvKBPPPPP", "endgame/bvb-same/KBPPPPPPvKBPPPP", "endgame/bvb-same/KBPPPPPPvKBPPPPP", "endgame/bvb-same/KBPPPPPPvKBPPPPPP", "endgame/bvb-same/KBPPPPPPPvKBPPPPPP", "endgame/bvb-same/KBPPPPPPPvKBPPPPPPP"],
-    ["endgame/bvn/KNPPPPvKBPP", "endgame/bvn/KBPPPvKNP"],
-    ["endgame/bvn/KNPPPPvKBPPP", "endgame/bvn/KNPPPPPvKBPPP", "endgame/bvn/KBPPPPvKNPP"],
-    ["endgame/bvn/KNPPPPPvKBPPPP", "endgame/bvn/KBPPPPPvKNPPP", "endgame/bvn/KBPPPPPvKNPPPP"],
-    ["endgame/bvn/KBPPPPPvKNPPPPP", "endgame/bvn/KNPPPPPPvKBPPPPP", "endgame/bvn/KBPPPPPPvKNPPPPPP", "endgame/bvn/KBPPPPPPPvKNPPPPPP"],
-    ["endgame/nvn/KNPvKNP", "endgame/nvn/KNPPvKN"],
-    ["endgame/nvn/KNPPPvKNPPP", "endgame/nvn/KNPPPPvKNPP"],
-    ["endgame/nvn/KNPPPPPvKNPPP", "endgame/nvn/KNPPPPPvKNPPPPP", "endgame/nvn/KNPPPPPPvKNPPPP", "endgame/nvn/KNPPPPPPvKNPPPPPP"],
-    ["endgame/rooks/KRPPPPvKR", "endgame/rooks/KRPPPvKRP"],
-    ["endgame/rooks/KRPPPPPPvKRPPPPP", "endgame/rooks/KRPPPPPPPvKRPPPPPPP"],
-]
+[pretraining.cold]
+batch_size = 256
+target_batches = 32
+rate = 0.00054
+dense_multiplier = 4.0
+epsilon = 0.0000125
+beta1 = 0.8
+beta2 = 0.95
+table_decay = 0.10
+
+[pretraining.warm]
+batch_size = 3072
+target_batches = 1
+rate = 0.000057
+dense_multiplier = 1.0
+epsilon = 0.00032
+beta1 = 0.9
+beta2 = 0.995
+table_decay = 0.0

@@ -1,10 +1,86 @@
-hash = "f770edc41b25f95c770c20f9a32876e34e2d5de166709165588194c057392cfa"
+hash = "b1283b0725a6cd1326bfd0f6750eadaad48064ac39e4eb365fe9b9dd2b6bcaf0"
 
 [[history]]
 evaluator = "openings/25-32-queens-and-minors-equal-pawns-opposite-flanks-semi-open-center"
-kind = "imported"
+kind = "fit"
+
+[history.training]
+warm = false
+positions = 1238027
+elapsed_ns = 622973029
+
+[history.data]
+source = "data/positions"
+samples_blake3 = "0dc87c68f936f107a77807cd2339b401e00c3b9bb879ab2cd8a6350d1c7329a6"
+group_positions = 1238027
+group = ["openings/25-32-queens-and-minors-equal-pawns-opposite-flanks-semi-open-center"]
+split = "train"
+start = 0
+stride = 14
+train_positions = 12543989990
+window_positions = 4000000
+
+[history.parameters]
+batch_size = 256
+beta1 = 0.8
+beta2 = 0.95
+capture = 0.1
+chunk_positions = 16384
+cross_range = 0.7
+decay = 1.75
+dense_epsilon = 0.00000001
+dense_multiplier = 4.0
+ema_decay = 0.6
+ema_warmup = true
+format = "ACT5"
+hidden = 16
+hidden_bias = 0.25
+initial_table = "zero"
+initialization = "mirrored"
+input_bias = 0.3
+limit_cp = 300
+material = 0.2
+method = "pretrain"
+min_batch = 16
+profile = "Opening"
+rate = 0.00054
+rate_floor = 0.025
+schedule = "cold"
+seed = 624
+shuffle_seed = 645
+table_decay = 0.1
+table_epsilon = 0.0000125
+target_batches = 32
+tempo = 0.1
+width = 64
+
+[[history]]
+evaluator = "openings/25-32-queens-and-minors-equal-pawns-opposite-flanks-semi-open-center"
+parent_hash = "58335308470588f089b0b9afe80f846749409771faa2ecc34cccbb41fa128607"
+kind = "fit"
 
 [history.training]
 warm = true
-positions = 11948
-elapsed_ns = 50528173
+positions = 12028
+elapsed_ns = 37216021
+
+[history.data]
+source = "data/positions"
+samples_blake3 = "dccc0767f92be12860b13ed216fca80bb1920fd18ede917987c06d15a9dd7fbe"
+split = "train"
+train_positions = 9000000
+
+[history.parameters]
+damping = 0.3
+hidden = 8
+iterations = 20
+label_mix = 0.15
+limit_cp = 300
+max_step = 0.3
+method = "distill"
+min_weight = 0.02
+momentum = 0.65
+prior_count = 256
+rate = 0.24
+ridge = 0.001
+ridge_scale = 30.0

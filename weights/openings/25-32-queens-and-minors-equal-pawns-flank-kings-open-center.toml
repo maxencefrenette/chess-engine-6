@@ -1,10 +1,86 @@
-hash = "9380a5e25379c2bc428477a76e970c107c2d1b45d3b4726b2cccb85117348fec"
+hash = "a76a12737228901348116c527d8a2ecd6c1ed852f3f253c445257bc2fc0ac94e"
 
 [[history]]
 evaluator = "openings/25-32-queens-and-minors-equal-pawns-flank-kings-open-center"
-kind = "imported"
+kind = "fit"
+
+[history.training]
+warm = false
+positions = 3625334
+elapsed_ns = 1824261752
+
+[history.data]
+source = "data/positions"
+samples_blake3 = "73a45f7e29bbdb5b876f97bc7d2963a2ebfb9b3c9ffa60a0e82a26c5ea8a7c64"
+group_positions = 3625334
+group = ["openings/25-32-queens-and-minors-equal-pawns-flank-kings-open-center"]
+split = "train"
+start = 0
+stride = 14
+train_positions = 12543989990
+window_positions = 4000000
+
+[history.parameters]
+batch_size = 256
+beta1 = 0.8
+beta2 = 0.95
+capture = 0.1
+chunk_positions = 16384
+cross_range = 0.7
+decay = 1.75
+dense_epsilon = 0.00000001
+dense_multiplier = 4.0
+ema_decay = 0.6
+ema_warmup = true
+format = "ACT5"
+hidden = 16
+hidden_bias = 0.25
+initial_table = "zero"
+initialization = "mirrored"
+input_bias = 0.3
+limit_cp = 300
+material = 0.2
+method = "pretrain"
+min_batch = 16
+profile = "Opening"
+rate = 0.00054
+rate_floor = 0.025
+schedule = "cold"
+seed = 624
+shuffle_seed = 639
+table_decay = 0.1
+table_epsilon = 0.0000125
+target_batches = 32
+tempo = 0.1
+width = 64
+
+[[history]]
+evaluator = "openings/25-32-queens-and-minors-equal-pawns-flank-kings-open-center"
+parent_hash = "c8aa1cb8a6eca6b6996dccfcc92ee303e6471de0e26c031056dbb8fb5bf51467"
+kind = "fit"
 
 [history.training]
 warm = true
-positions = 36333
-elapsed_ns = 153157373
+positions = 36514
+elapsed_ns = 111485077
+
+[history.data]
+source = "data/positions"
+samples_blake3 = "8b32834e208dcd9a06bb088aac52a2613f53bf2e84e0c8a11aa43ef781365bbd"
+split = "train"
+train_positions = 9000000
+
+[history.parameters]
+damping = 0.3
+hidden = 8
+iterations = 20
+label_mix = 0.15
+limit_cp = 300
+max_step = 0.3
+method = "distill"
+min_weight = 0.02
+momentum = 0.65
+prior_count = 256
+rate = 0.24
+ridge = 0.001
+ridge_scale = 30.0

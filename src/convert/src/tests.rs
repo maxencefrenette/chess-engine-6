@@ -230,33 +230,42 @@ fn gpu_windows_resume_without_reading_other_partitions_or_test_rows() -> Result<
         fs::remove_file(output.join(format!("piece_count={n}/test.parquet")))?;
     }
     let dataset = config(&output, 1, 1).dataset;
-    let read = |start, count, ids: &[chess_eval::EvaluatorId]| -> Result<Vec<_>> {
+    let read = |start, count, ids: &[chess_eval::EvaluatorId], stride| -> Result<Vec<_>> {
         let stream = dataset.training_stream(start, count)?;
         let mut rows = Vec::new();
-        for window in stream.windows(ids)? {
+        for window in stream.windows(ids, stride)? {
             rows.extend(window?.into_iter().map(|s| (s.white_to_move, s.search_cp)));
         }
         Ok(rows)
     };
-    let all = read(0, None, &[])?;
+    let all = read(0, None, &[], 1)?;
     assert_eq!(all.len(), 54);
-    let mut resumed = read(0, Some(17), &[])?;
-    resumed.extend(read(17, None, &[])?);
-    resumed.sort();
-    let mut expected = all.clone();
-    expected.sort();
-    assert_eq!(resumed, expected);
+    for stride in [1, 2, 4, 29] {
+        // Each of the 27 training sequences contributes one row to each partition.
+        let mut expected = all
+            .chunks_exact(27)
+            .flat_map(|rows| rows.iter().step_by(stride).copied())
+            .collect::<Vec<_>>();
+        assert_eq!(read(0, None, &[], stride)?, expected);
+        let mut resumed = read(0, Some(17), &[], stride)?;
+        resumed.extend(read(17, None, &[], stride)?);
+        resumed.sort();
+        expected.sort();
+        assert_eq!(resumed, expected);
+    }
+    assert!(read(0, None, &[], 0).is_err());
     assert!(dataset.training_stream(0, Some(55)).is_err());
     assert!(dataset.training_stream(54, None).is_err());
     assert!(dataset.training_stream(1, Some(0)).is_err());
     fs::remove_dir_all(output.join("piece_count=4"))?;
-    let selected = read(0, None, &[Targets::source("KBPvKN")?])?;
+    let selected = read(0, None, &[Targets::source("KBPvKN")?], 4)?;
     assert_eq!(
         selected,
         all.into_iter()
             .filter(|(white, _)| *white)
+            .step_by(4)
             .collect::<Vec<_>>()
     );
-    assert!(read(0, None, &[Targets::source("KBPvKP")?])?.is_empty());
+    assert!(read(0, None, &[Targets::source("KBPvKP")?], 1)?.is_empty());
     Ok(())
 }
