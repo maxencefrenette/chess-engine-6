@@ -8,13 +8,10 @@ edition.workspace = true
 anyhow.workspace = true
 blake3.workspace = true
 chess-benchmark.workspace = true
-chess-calibration.workspace = true
 chess-dataset.workspace = true
-chess-eval = { workspace = true, features = ["experiment", "training"] }
+chess-eval = { workspace = true, features = ["runtime-weights"] }
 chess-match.workspace = true
-fastrand.workspace = true
 polars = { workspace = true, features = ["parquet"] }
-rayon.workspace = true
 serde.workspace = true
 shakmaty.workspace = true
 tempfile.workspace = true

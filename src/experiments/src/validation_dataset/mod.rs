@@ -1,10 +1,13 @@
-use crate::{
-    datasets::{self, Candidate, Settings},
-    games::{Engines, digest, weights_hash},
-    models, report,
-};
+mod datasets;
+mod models;
+pub(super) mod report;
+mod sources;
+mod tree;
+
 use anyhow::{Result, ensure};
+use chess_datagen::games::{Engines, digest, weights_hash};
 use chess_eval::{EvalState, Sample};
+use datasets::{Candidate, Settings};
 use rayon::prelude::*;
 use serde::{Deserialize, Serialize};
 use std::{

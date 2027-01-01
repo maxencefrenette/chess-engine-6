@@ -456,13 +456,10 @@ dependencies = [
  "anyhow",
  "blake3",
  "chess-benchmark",
- "chess-calibration",
  "chess-dataset",
  "chess-eval",
  "chess-match",
- "fastrand",
  "polars",
- "rayon",
  "serde",
  "shakmaty",
  "tempfile",
@@ -502,15 +499,33 @@ dependencies = [
 ]
 
 [[package]]
-name = "chess-match"
+name = "chess-experiments"
 version = "0.1.0"
 dependencies = [
  "anyhow",
  "blake3",
+ "chess-benchmark",
  "chess-calibration",
+ "chess-datagen",
  "chess-dataset",
  "chess-eval",
+ "chess-match",
+ "clap",
  "fastrand",
+ "polars",
+ "rayon",
+ "serde",
+ "shakmaty",
+ "tempfile",
+ "toml",
+]
+
+[[package]]
+name = "chess-match"
+version = "0.1.0"
+dependencies = [
+ "anyhow",
+ "chess-calibration",
  "serde",
  "tempfile",
  "toml",

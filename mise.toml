@@ -72,34 +72,27 @@ run = [
   "cargo run --quiet --locked -p chess-match",
 ]
 
-[tasks.build-experiment]
-hide = true
-run = [
-  "CHESS_EVAL_BUILD=experiment mise run build-stockfish",
-  "git submodule update --init --checkout -- vendor/books",
-]
-
-[tasks.experiment-validation-metric]
-description = "Compare validation metrics with Elo across seven noise types and regenerate charts"
-depends = ["build-experiment"]
-run = "cargo run --quiet --release --locked -p chess-match --features calibration -- validation-metric"
-
-[tasks.validation-metrics]
-description = "Measure all seven validation metrics for the current weights without playing games"
-run = "cargo run --quiet --release --locked -p chess-match --features calibration -- metrics"
-
-[tasks.chart-validation-metric]
-description = "Render the saved validation metric experiment or import a complete sweep of match directories"
-run = "cargo run --quiet --release --locked -p chess-match -- charts"
-
-[tasks.experiment-latency]
-description = "Measure Elo vs evaluation latency [delays in ns]"
-depends = ["build-experiment"]
-run = "cargo run --quiet --release --locked -p chess-match --features calibration -- latency"
-
-[tasks.chart-latency]
-description = "Redraw the saved latency fit or import matched latency directories"
-run = "cargo run --quiet --locked -p chess-match -- fit"
+[tasks.experiments]
+description = "Run latency, validation_metric or validation_dataset experiments"
+tools = { "conda:cuda-toolkit" = "13.2.2" }
+run = '''
+#!/usr/bin/env bash
+set -eu
+if [[ " $* " != *" --help "* && " $* " != *" -h "* ]]; then
+    case "${1:-}" in
+        latency|validation_metric)
+            CHESS_EVAL_BUILD=experiment mise run build-stockfish
+            git submodule update --init --checkout -- vendor/books
+            ;;
+        validation_dataset)
+            mise run build-runtime
+            CHESS_EVAL_BUILD=samples mise run build-stockfish
+            export LD_LIBRARY_PATH="$(mise where conda:cuda-toolkit@13.2.2)/lib:${LD_LIBRARY_PATH:-}"
+            ;;
+    esac
+fi
+RUSTFLAGS="-C target-cpu=native" exec cargo run --quiet --release --locked -p chess-experiments -- "$@"
+'''
 
 [tasks.estimate-elo]
 description = "Show Elo slopes or estimate a change [delta WDL cross-entropy in nats, delta ns/eval]"
@@ -135,17 +128,4 @@ run = [
 [tasks.datagen]
 description = "Generate Stockfish-labeled Parquet positions from config/datagen.toml [profile ...]"
 depends = ["build-runtime"]
-run = 'RUSTFLAGS="-C target-cpu=native" cargo run --quiet --release --locked -p chess-datagen -- generate'
-
-[tasks.experiment-validation-dataset]
-tools = { "conda:cuda-toolkit" = "13.2.2" }
-description = "Generate validation candidates, fine-tune current weights, play paired matches and compare predictions"
-depends = ["build-runtime"]
-run = [
-  "CHESS_EVAL_BUILD=samples mise run build-stockfish",
-  'LD_LIBRARY_PATH="$(mise where conda:cuda-toolkit@13.2.2)/lib:${LD_LIBRARY_PATH:-}" RUSTFLAGS="-C target-cpu=native" cargo run --quiet --release --locked -p chess-datagen -- experiment',
-]
-
-[tasks.chart-validation-dataset]
-description = "Redraw the validation dataset comparison from saved measurements"
-run = 'RUSTFLAGS="-C target-cpu=native" cargo run --quiet --release --locked -p chess-datagen -- chart'
+run = 'RUSTFLAGS="-C target-cpu=native" cargo run --quiet --release --locked -p chess-datagen --'

@@ -77,8 +77,8 @@ impl Experiment {
     }
 
     pub fn levels(command: &str, args: &[String]) -> Result<Vec<Self>> {
-        if command == "validation-metric" {
-            ensure!(args.is_empty(), "validation-metric uses fixed levels");
+        if command == "validation_metric" {
+            ensure!(args.is_empty(), "validation_metric uses fixed levels");
             let mut runs = vec![Self::Control];
             for (kind, levels) in SWEEP {
                 for level in levels {
@@ -89,7 +89,7 @@ impl Experiment {
         }
         ensure!(
             command == "latency",
-            "expected latency or validation-metric"
+            "expected latency or validation_metric"
         );
         let levels = if args.is_empty() {
             vec![0, 800, 2000]

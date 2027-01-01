@@ -87,7 +87,7 @@ fn label(id: Experiment) -> &'static str {
 impl ValidationMetricExperiment {
     fn collect(dirs: &[String]) -> Result<Self> {
         let (conditions, batches) = fit::read(dirs)?;
-        let levels = Experiment::levels("validation-metric", &[])?;
+        let levels = Experiment::levels("validation_metric", &[])?;
         let mut groups: BTreeMap<_, _> = batches.into_iter().map(|b| (b.experiment, b)).collect();
         ensure!(
             groups.len() == dirs.len() && groups.len() == levels.len(),
@@ -155,7 +155,7 @@ impl ValidationMetricExperiment {
     }
 
     fn validate(&self) -> Result<()> {
-        let expected = Experiment::levels("validation-metric", &[])?;
+        let expected = Experiment::levels("validation_metric", &[])?;
         ensure!(
             self.trials.len() == expected.len(),
             "expected the full validation metric experiment"
@@ -235,7 +235,6 @@ fn held_out_error(trials: &[Trial], ratings: &[f64], metric: Option<usize>) -> f
     (error / (trials.len() - 1) as f64).sqrt()
 }
 
-#[cfg(feature = "calibration")]
 pub fn report_estimate(sample: &TestSample, wdl_nats: f64) -> Result<()> {
     if !std::path::Path::new(DATA).is_file() {
         return Ok(());
@@ -309,7 +308,7 @@ mod tests {
 
     #[test]
     fn both_levels_of_a_family_are_held_out() {
-        let trials = Experiment::levels("validation-metric", &[])
+        let trials = Experiment::levels("validation_metric", &[])
             .unwrap()
             .into_iter()
             .map(|id| {

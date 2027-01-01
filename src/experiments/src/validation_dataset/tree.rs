@@ -1,8 +1,8 @@
 //! Sample calls in Rust's search, then relabel with an independent SF19
 //! search. Retain the full FEN until after relabeling (castling, ep, rule 50).
-use crate::games::{digest, weights_hash};
 use anyhow::{Context, Result, ensure};
 use chess_benchmark::search;
+use chess_datagen::games::{digest, weights_hash};
 use chess_dataset::parquet::{frame, key, save};
 use chess_eval::{EvalBoard, Sample, win_rate_params};
 use polars::prelude::*;

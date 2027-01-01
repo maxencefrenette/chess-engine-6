@@ -6,6 +6,7 @@ members = [
     "src/datagen",
     "src/dataset",
     "src/eval",
+    "src/experiments",
     "src/match",
     "src/train",
 ]
@@ -15,6 +16,7 @@ resolver = "3"
 [workspace.dependencies]
 chess-benchmark = { path = "src/benchmark" }
 chess-calibration = { path = "src/calibration" }
+chess-datagen = { path = "src/datagen" }
 chess-dataset = { path = "src/dataset" }
 chess-eval = { path = "src/eval" }
 chess-match = { path = "src/match" }

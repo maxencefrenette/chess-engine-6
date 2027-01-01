@@ -23,6 +23,13 @@ impl<'a> Player<'a> {
     }
 }
 
+#[derive(Clone, Copy)]
+pub struct Perturbation {
+    pub kind: &'static str,
+    pub noise: u32,
+    pub delay_ns: u32,
+}
+
 pub fn play(
     dir: &Path,
     engine: Player<'_>,
@@ -30,11 +37,11 @@ pub fn play(
     clock: &str,
     cpus: &[String],
     pairs: usize,
-    experiment: Option<crate::Experiment>,
+    experiment: Option<Perturbation>,
 ) -> Result<String> {
     let mut log = File::create(dir.join("match.log"))?;
     let (reader, writer) = io::pipe()?;
-    let (noise, delay) = experiment.map_or((0, 0), crate::Experiment::values);
+    let (noise, delay) = experiment.map_or((0, 0), |p| (p.noise, p.delay_ns));
     let mut command = Command::new("fastchess");
     // A runtime-weights build reads this once, before its first search.
     command.env_remove("CHESS_EVAL_WEIGHTS");
@@ -44,7 +51,7 @@ pub fn play(
     command
         .env(
             "CHESS_EVAL_NOISE_KIND",
-            experiment.map_or("uniform", crate::Experiment::kind),
+            experiment.map_or("uniform", |p| p.kind),
         )
         .env("CHESS_EVAL_NOISE", noise.to_string())
         .env("CHESS_EVAL_DELAY_NS", delay.to_string())

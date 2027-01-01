@@ -3,14 +3,14 @@ use anyhow::{Context, Result, ensure};
 use std::fs::{self, File};
 use std::io::{self, BufRead, BufReader};
 
-pub mod experiment;
 pub mod fastchess;
 mod resources;
 pub mod results;
+mod series;
 
-pub use experiment::Experiment;
 use resources::book;
 pub use resources::{BOOK, cores, stockfish_path};
+pub use series::{MatchConfig, Series};
 
 pub const OPPONENT: &str = "SF19";
 pub const RESULTS: &str = "results/match";

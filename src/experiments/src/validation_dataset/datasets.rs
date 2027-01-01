@@ -1,5 +1,6 @@
-use crate::{games::Engines, generate, sources, tree::Tree};
+use super::{sources, tree::Tree};
 use anyhow::{Context, Result, ensure};
+use chess_datagen::{games::Engines, generate};
 use chess_dataset::parquet::{key, read};
 use chess_dataset::{Config, Targets};
 use chess_eval::Sample;

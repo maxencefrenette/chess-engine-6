@@ -1,7 +1,7 @@
 //! Versioned external samples, with validation and fine-tuning drawn from
 //! separate regions of each file. No need to fetch multi-GiB shards.
-use crate::games::digest;
 use anyhow::{Context, Result, ensure};
+use chess_datagen::games::digest;
 use chess_dataset::parquet::key;
 use chess_eval::{EvalBoard, Sample, win_rate_params};
 use polars::prelude::*;

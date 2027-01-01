@@ -63,10 +63,10 @@ impl Metrics {
 }
 
 // One inference per test position, no matter how many perturbations are requested.
-pub fn inputs(trials: &[Option<Experiment>]) -> Result<BTreeMap<Experiment, Measurement>> {
+pub fn inputs(trials: &[Experiment]) -> Result<BTreeMap<Experiment, Measurement>> {
     let mut inputs = BTreeMap::new();
     let mut metrics = BTreeMap::new();
-    for &trial in trials.iter().flatten() {
+    for &trial in trials {
         match trial {
             Experiment::Latency(delay) => {
                 let ns = elapsed_ns(delay);

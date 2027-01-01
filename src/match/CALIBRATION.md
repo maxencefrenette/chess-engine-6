@@ -30,9 +30,9 @@ Recheck the latency slope when changing hardware or time control.
 
 | Experiment | Play matches | Redraw saved data |
 | --- | --- | --- |
-| [Validation metric](../../charts/validation-metric.svg) | `mise run experiment-validation-metric` | `mise run chart-validation-metric` |
-| [Latency](../../charts/latency.svg) | `mise run experiment-latency` | `mise run chart-latency` |
-| [Validation dataset](../datagen/VALIDATION.md) | `mise run experiment-validation-dataset` | `mise run chart-validation-dataset` |
+| [Validation metric](../../charts/validation-metric.svg) | `mise experiments validation_metric` | `mise experiments chart_validation_metric` |
+| [Latency](../../charts/latency.svg) | `mise experiments latency` | `mise experiments chart_latency` |
+| [Validation dataset](../experiments/VALIDATION.md) | `mise experiments validation_dataset` | `mise experiments chart_validation_dataset` |
 
 For a standalone estimate, pass candidate minus baseline in nats and ns per evaluation.
 
