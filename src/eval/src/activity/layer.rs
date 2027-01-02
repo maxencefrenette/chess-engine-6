@@ -1,9 +1,14 @@
-//! Dense integer layer. Inputs in [0, 128] times 128 signed 16-bit weights
+//! Dense integer layer. Inputs in [0, 512] times 128 signed 16-bit weights
 //! fit exactly in an i32, even at the two extremes.
 use super::{HIDDEN, INPUT_SCALE, Row, WEIGHT_SCALE};
 
+// Squared clipped activations. Retain nine fractional bits so the
+// largest dot product still fits a signed 32-bit accumulator.
+const SQUARE_SHIFT: i32 = 5;
+const ACTIVATION_SCALE: i32 = (INPUT_SCALE * INPUT_SCALE) >> SQUARE_SHIFT;
+
 type Inputs<const W: usize> = [[i16; W]; 2];
-type Weights<const W: usize> = [[[i16; 2]; HIDDEN]; W];
+type Weights<const W: usize> = [[[i16; W]; 2]; HIDDEN];
 
 #[cfg(not(all(target_arch = "x86_64", target_feature = "avx2")))]
 pub(super) use scalar as apply;
@@ -11,39 +16,38 @@ pub(super) use scalar as apply;
 #[cfg(any(test, not(all(target_arch = "x86_64", target_feature = "avx2"))))]
 #[inline]
 pub(super) fn scalar<const W: usize>(inputs: &Inputs<W>, weights: &Weights<W>) -> [i32; HIDDEN] {
-    let mut sums = [0; HIDDEN];
-    for (pair, row) in inputs.as_flattened().as_chunks::<2>().0.iter().zip(weights) {
-        for (sum, &[a, b]) in sums.iter_mut().zip(row) {
-            *sum += i32::from(pair[0]) * i32::from(a) + i32::from(pair[1]) * i32::from(b);
-        }
-    }
-    sums
+    std::array::from_fn(|i| {
+        inputs
+            .as_flattened()
+            .iter()
+            .zip(weights[i].as_flattened())
+            .map(|(&x, &w)| i32::from(x) * i32::from(w))
+            .sum()
+    })
 }
 
 #[cfg(all(target_arch = "x86_64", target_feature = "avx2"))]
 #[inline]
 pub(super) fn apply<const W: usize>(inputs: &Inputs<W>, weights: &Weights<W>) -> [i32; HIDDEN] {
     use std::arch::x86_64::*;
-    // These instructions are only compiled into builds targeting AVX2.
-    // Cast whole arrays by value so no alignment assumptions are necessary.
+    const { assert!(W.is_multiple_of(16)) };
+    // AVX2 is enabled at compile time. Load each group of inputs once
+    // for all eight dot products, then reduce the two 128-bit halves.
     unsafe {
-        // Independent partial sums keep consecutive multiply-adds off
-        // each other's dependency chain.
-        const LANES: usize = 4;
-        const { assert!(W.is_multiple_of(LANES)) };
-        let mut partial = [_mm256_setzero_si256(); LANES];
-        let inputs = inputs.as_flattened().as_chunks::<{ 2 * LANES }>().0;
-        for (pairs, rows) in inputs.iter().zip(weights.as_chunks::<LANES>().0) {
-            for ((&pair, row), sum) in pairs.as_chunks::<2>().0.iter().zip(rows).zip(&mut partial) {
-                let x = _mm256_set1_epi32(bytemuck::cast(pair));
-                let product = _mm256_madd_epi16(x, bytemuck::cast(*row));
-                *sum = _mm256_add_epi32(*sum, product);
+        let mut sums = [_mm256_setzero_si256(); HIDDEN];
+        for (i, &chunk) in inputs.as_flattened().as_chunks::<16>().0.iter().enumerate() {
+            let x = bytemuck::cast(chunk);
+            for (sum, row) in sums.iter_mut().zip(weights) {
+                let w = bytemuck::cast(row.as_flattened().as_chunks::<16>().0[i]);
+                *sum = _mm256_add_epi32(*sum, _mm256_madd_epi16(x, w));
             }
         }
-        let [a, b, c, d] = partial;
+        let [a, b, c, d, e, f, g, h] = sums;
+        let abcd = _mm256_hadd_epi32(_mm256_hadd_epi32(a, b), _mm256_hadd_epi32(c, d));
+        let efgh = _mm256_hadd_epi32(_mm256_hadd_epi32(e, f), _mm256_hadd_epi32(g, h));
         bytemuck::cast(_mm256_add_epi32(
-            _mm256_add_epi32(a, b),
-            _mm256_add_epi32(c, d),
+            _mm256_permute2x128_si256::<0x20>(abcd, efgh),
+            _mm256_permute2x128_si256::<0x31>(abcd, efgh),
         ))
     }
 }
@@ -57,17 +61,20 @@ fn integer_layer_matches_scalar_at_the_limits() {
 
 #[cfg(test)]
 fn check_layer<const WIDTH: usize>() {
-    let inputs = [[super::INPUT_SCALE as i16; WIDTH]; 2];
+    let inputs = [[ACTIVATION_SCALE as i16; WIDTH]; 2];
     for weight in [i16::MIN, i16::MAX] {
-        let weights = [[[weight; 2]; HIDDEN]; WIDTH];
-        let want = 2 * WIDTH as i32 * super::INPUT_SCALE * i32::from(weight);
+        let weights = [[[weight; WIDTH]; 2]; HIDDEN];
+        let want = 2 * WIDTH as i32 * ACTIVATION_SCALE * i32::from(weight);
         assert_eq!(apply(&inputs, &weights), [want; HIDDEN]);
         assert_eq!(scalar(&inputs, &weights), [want; HIDDEN]);
     }
     let inputs: Inputs<WIDTH> =
         std::array::from_fn(|s| std::array::from_fn(|i| (s * WIDTH + i) as i16));
-    let weights: Weights<WIDTH> =
-        std::array::from_fn(|i| std::array::from_fn(|j| [i as i16, -(j as i16)]));
+    let weights: Weights<WIDTH> = std::array::from_fn(|i| {
+        std::array::from_fn(|s| {
+            std::array::from_fn(|j| (i * WIDTH + j) as i16 - (s * WIDTH) as i16)
+        })
+    });
     assert_eq!(apply(&inputs, &weights), scalar(&inputs, &weights));
 }
 
@@ -95,7 +102,8 @@ pub(super) fn scalar_inputs<const W: usize>(
             let common = i32::from(own.saturating_add(bias.0[i]));
             let cross = i32::from(enemy) * i32::from(cross.0[i]);
             let scaled = (cross + WEIGHT_SCALE / 2) >> WEIGHT_SCALE.ilog2();
-            (common + scaled).clamp(0, INPUT_SCALE) as i16
+            let v = (common + scaled).clamp(-INPUT_SCALE, INPUT_SCALE);
+            ((v * v) >> SQUARE_SHIFT) as i16
         })
     })
 }
@@ -127,14 +135,26 @@ pub(super) fn inputs<const W: usize>(
                 );
                 let scaled = _mm256_mulhrs_epi16(_mm256_slli_epi16::<CROSS_SHIFT>(bounded), cross);
                 let v = _mm256_adds_epi16(_mm256_adds_epi16(own, bias), scaled);
-                out[s].as_chunks_mut::<16>().0[i] = bytemuck::cast(_mm256_min_epi16(
-                    _mm256_max_epi16(_mm256_setzero_si256(), v),
+                let v = _mm256_min_epi16(
+                    _mm256_max_epi16(_mm256_set1_epi16(-INPUT_SCALE as i16), v),
                     _mm256_set1_epi16(INPUT_SCALE as i16),
-                ));
+                );
+                out[s].as_chunks_mut::<16>().0[i] =
+                    bytemuck::cast(_mm256_srli_epi16::<SQUARE_SHIFT>(_mm256_mullo_epi16(v, v)));
             }
         }
         out
     }
+}
+
+#[test]
+fn projection_squares_both_polarities_after_clipping() {
+    let mut row = Row([0; 32]);
+    row.0[..9].copy_from_slice(&[-192, -128, -64, -6, 0, 6, 64, 128, 192]);
+    let zero = Row([0; 32]);
+    let [us, them] = inputs(&[row, zero], &zero, &zero);
+    assert_eq!(&us[..9], &[512, 512, 128, 1, 0, 1, 128, 512, 512]);
+    assert_eq!(them, zero.0);
 }
 
 #[test]
@@ -178,11 +198,9 @@ pub(super) fn readout(
     output: &[f32; HIDDEN],
     offset: f32,
 ) -> f32 {
-    let scale = (INPUT_SCALE * WEIGHT_SCALE) as f32;
-    let mut lanes = [0.; 8];
-    for i in 0..HIDDEN {
-        lanes[i % 8] += (hidden[i] as f32 / scale + bias[i]).max(0.) * output[i];
-    }
+    let scale = (ACTIVATION_SCALE * WEIGHT_SCALE) as f32;
+    let lanes: [f32; HIDDEN] =
+        std::array::from_fn(|i| (hidden[i] as f32 / scale + bias[i]).max(0.) * output[i]);
     let sums: [f32; 4] = std::array::from_fn(|i| lanes[i] + lanes[i + 4]);
     offset + ((sums[0] + sums[2]) + (sums[1] + sums[3]))
 }

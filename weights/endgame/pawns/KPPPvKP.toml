@@ -1,4 +1,4 @@
-hash = "dfdfa2aef4ae6c329fc97cc66445a1024c62dee624064f61cf5f943ed1e16496"
+hash = "7d47db5f1a1764cea0c73319c640593991d8b1190ee28a01c86c724f6036e335"
 
 [[history]]
 evaluator = "endgame/pawns/KPPPvKP"
@@ -6,44 +6,46 @@ kind = "fit"
 
 [history.training]
 warm = false
-positions = 251558
-elapsed_ns = 175497909
+positions = 101497
+elapsed_ns = 76528112
 
 [history.data]
 source = "data/positions"
-samples_blake3 = "2556b476413e4a8ace767aa7fd58f8fca91d92b5b0a0ff0a727ff3c68161d759"
-group_positions = 251558
-group = ["endgame/pawns/KPPPvKP"]
+samples_blake3 = "a58ec9b4cc09742acb69f231ee1c78f0eb1cad304b50b82e31f5c68da548989a"
 split = "train"
 start = 0
-stride = 24
+stride = 18
 train_positions = 12543989990
 window_positions = 4000000
 
 [history.parameters]
-batch_size = 256
+activation = "clipped_square"
+batch_size = 192
 beta1 = 0.8
-beta2 = 0.95
+beta2 = 0.988
 capture = 0.1
 chunk_positions = 16384
 cross_range = 0.7
-decay = 1.75
+decay = 1.36
+decisive_endgame_gap = 2
+decisive_endgame_stride = 4
 dense_epsilon = 0.00000001
-dense_multiplier = 4.0
-ema_decay = 0.6
+dense_multiplier = 24.0
+ema_decay = 0.92
 ema_warmup = true
-format = "ACT5"
-hidden = 16
+format = "ACT6"
+hidden = 8
 hidden_bias = 0.25
 initial_table = "zero"
 initialization = "mirrored"
 input_bias = 0.3
 limit_cp = 300
 material = 0.2
-method = "pretrain"
+method = "cuda"
 min_batch = 16
+negative_gradient = 0.05
 profile = "Pawns"
-rate = 0.00054
+rate = 0.00025
 rate_floor = 0.025
 schedule = "cold"
 seed = 624
@@ -53,34 +55,3 @@ table_epsilon = 0.0000125
 target_batches = 32
 tempo = 0.1
 width = 32
-
-[[history]]
-evaluator = "endgame/pawns/KPPPvKP"
-parent_hash = "11ab048b2297717d5ff7dde93eae471acaa71766cecb369dcc6f787acac1eea5"
-kind = "fit"
-
-[history.training]
-warm = true
-positions = 4117
-elapsed_ns = 11451577
-
-[history.data]
-source = "data/positions"
-samples_blake3 = "7cc234a5d9db556dd38fe9a3cf3bbdd98182bc02a1b8998f13a3cc0243cad2f0"
-split = "train"
-train_positions = 9000000
-
-[history.parameters]
-damping = 0.3
-hidden = 8
-iterations = 20
-label_mix = 0.15
-limit_cp = 300
-max_step = 0.3
-method = "distill"
-min_weight = 0.02
-momentum = 0.65
-prior_count = 256
-rate = 0.24
-ridge = 0.001
-ridge_scale = 30.0

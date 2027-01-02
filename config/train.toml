@@ -1,18 +1,18 @@
 seed = 624
 
 [stride]
-openings = 14
-middlegame = 14
-endgame = 24
+openings = 15
+middlegame = 16
+endgame = 18
 
 [cold]
-batch_size = 256
+batch_size = 192
 target_batches = 32
-rate = 0.00054
-dense_multiplier = 4.0
+rate = 0.00025
+dense_multiplier = 24.0
 epsilon = 0.0000125
 beta1 = 0.8
-beta2 = 0.95
+beta2 = 0.988
 table_decay = 0.10
 
 [warm]

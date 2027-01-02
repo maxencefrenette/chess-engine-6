@@ -84,9 +84,9 @@ impl Network {
     fn load_head<const W: usize>(&mut self, head: &Head<W>) {
         for (side, hidden) in self.dense.hidden.iter_mut().enumerate() {
             for i in 0..W {
-                let row = head.weights[(side * W + i) / 2]
-                    .map(|p| f32::from(p[i % 2]) / WEIGHT_SCALE as f32);
-                hidden[Self::channel::<W>(i)] = row;
+                hidden[Self::channel::<W>(i)] = std::array::from_fn(|j| {
+                    f32::from(head.weights[j][side][i]) / WEIGHT_SCALE as f32
+                });
             }
         }
         self.dense.hidden_bias = head.bias;
@@ -95,11 +95,12 @@ impl Network {
 
     fn quantized_head<const W: usize>(&self) -> Box<Head<W>> {
         let weight = |x: f32| (x * WEIGHT_SCALE as f32).round() as i16;
-        let hidden = self.dense.hidden.as_flattened();
         Box::new(Head {
-            weights: std::array::from_fn(|i| {
-                std::array::from_fn(|j| {
-                    std::array::from_fn(|k| weight(hidden[Self::channel::<W>(2 * i + k)][j]))
+            weights: std::array::from_fn(|j| {
+                std::array::from_fn(|side| {
+                    std::array::from_fn(|i| {
+                        weight(self.dense.hidden[side][Self::channel::<W>(i)][j])
+                    })
                 })
             }),
             bias: self.dense.hidden_bias,

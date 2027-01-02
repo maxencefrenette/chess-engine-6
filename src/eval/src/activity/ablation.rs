@@ -39,7 +39,9 @@ impl<const W: usize> Model<W> {
             Ablation::Mobility => MOBILITY.start..MOBILITY.end,
             Ablation::Attacked => ATTACKED.start..PINNED.end,
             Ablation::Material => MATERIAL_GAP.start..GAP_AFTER_CAPTURE.end,
-            Ablation::Counts if self.profile.has_links() => PAWN_COUNTS.start..PAWN_BALANCE.end,
+            Ablation::Counts if self.profile.has_links() => {
+                NON_PAWN_MATERIAL.start..PAWN_BALANCE.end
+            }
             Ablation::KingSquares if self.profile == Profile::Opening => {
                 OPENING_SQUARE.start..OPENING_SQUARE.end
             }

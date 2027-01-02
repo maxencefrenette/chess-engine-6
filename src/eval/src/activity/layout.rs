@@ -40,37 +40,24 @@ pub(super) const PAWN_WING: Table = PAWN_STATE.next(256);
 pub(super) const MOBILITY: Table = PAWN_WING.next(256);
 pub(super) const ATTACKED: Table = MOBILITY.next(480);
 pub(super) const PINNED: Table = ATTACKED.next(16);
-pub(super) const BISHOPS: Table = PINNED.next(16);
-pub(super) const CAPTURE_GAIN: Table = BISHOPS.next(16);
+pub(super) const BISHOP_COLORS: Table = PINNED.next(16);
+pub(super) const CAPTURE_GAIN: Table = BISHOP_COLORS.next(16);
 pub(super) const MATERIAL_GAP: Table = CAPTURE_GAIN.next(22);
 pub(super) const GAP_AFTER_CAPTURE: Table = MATERIAL_GAP.next(22);
-pub(super) const SAFE_MINOR_MOVES: Table = GAP_AFTER_CAPTURE.next(32);
-pub(super) const SAFE_ROOK_MOVES: Table = SAFE_MINOR_MOVES.next(32);
 
-pub(super) const SAFE_CHECKS: Table = SAFE_ROOK_MOVES.next(16);
-pub(super) const ZONE_ATTACKS: Table = SAFE_CHECKS.next(16);
-pub(super) const ESCAPES: Table = ZONE_ATTACKS.next(16);
-pub(super) const ZONE_DOUBLE_ATTACKS: Table = ESCAPES.next(16);
-pub(super) const SHIELD: Table = ZONE_DOUBLE_ATTACKS.next(16);
-pub(super) const KING_RAYS: Table = SHIELD.next(32);
-pub(super) const QUEEN_CONTACT: Table = KING_RAYS.next(8);
-pub(super) const SAFE_QUEEN_MOVES: Table = QUEEN_CONTACT.next(32);
-pub(super) const SHELTER: Table = SAFE_QUEEN_MOVES.next(4 * 512);
-
+pub(super) const SAFE_CHECKS: Table = GAP_AFTER_CAPTURE.next(16);
+pub(super) const KING_ZONE: Table = SAFE_CHECKS.next(9 * 9 * 9);
+pub(super) const KING_COVER: Table = KING_ZONE.next(9 * 32);
+pub(super) const QUEEN_MOBILITY: Table = KING_COVER.next(8 * 32);
+pub(super) const SHELTER: Table = QUEEN_MOBILITY.next(4 * 512);
 pub(super) const OPENING_SQUARE: Table = SHELTER.next(24 * 5 * 64);
 
 pub(super) const EXCHANGES: Table = SHELTER.next(5 * 5 * 6 * 8);
 pub(super) const KING_PRESSURE: Table = EXCHANGES.next(64);
-pub(super) const PAWN_COUNTS: Table = KING_PRESSURE.next(9 * 9);
-pub(super) const PIECE_COUNTS: Table = PAWN_COUNTS.next(16 * 16);
-pub(super) const PAWN_BALANCE: Table = PIECE_COUNTS.next(16 * 16);
+pub(super) const NON_PAWN_MATERIAL: Table = KING_PRESSURE.next(32 * 32);
+pub(super) const PAWN_BALANCE: Table = NON_PAWN_MATERIAL.next(9 * 9 * 16);
 pub(super) const PASSER_PATH: Table = PAWN_BALANCE.next(8 * 8);
 pub(super) const ADVANCED_PASSERS: Table = PASSER_PATH.next(24);
-pub(super) const PAWN_THREATS: Table = ADVANCED_PASSERS.next(4 * 4 * 4);
-pub(super) const KNIGHT_POSTS: Table = PAWN_THREATS.next(4 * 8);
-pub(super) const BISHOP_POSTS: Table = KNIGHT_POSTS.next(4 * 8);
-pub(super) const ROOK_FILES: Table = BISHOP_POSTS.next(4 * 4 * 4);
-pub(super) const ROOK_LINES: Table = ROOK_FILES.next(16 * 4);
 
 // Each contact is indexed by target color, target role, attacker role and square.
 // Bit order is pawn, knight, bishop, rook, queen, king.
@@ -93,7 +80,7 @@ pub(super) const fn omitted_contacts(mask: u8) -> usize {
     2 * (6 * 6 - roles * roles) * 64
 }
 
-pub(super) const CONTACTS: Table = ROOK_LINES.next(2 * 6 * 6 * 64);
+pub(super) const CONTACTS: Table = ADVANCED_PASSERS.next(2 * 6 * 6 * 64);
 pub(super) const KING_PIECE_SQUARE: Table = CONTACTS.next(24 * 5 * 64);
 
 const _: () = assert!(KING_PIECE_SQUARE.end <= 1 << u16::BITS);
@@ -118,8 +105,9 @@ pub(super) const OWN_PIECES: Table = KING_DISTANCE.next(16);
 pub(super) const ENEMY_PIECES: Table = OWN_PIECES.next(16);
 pub(super) const MATERIAL_BY_PAWNS: Table = ENEMY_PIECES.next(184);
 
-pub(super) const ROOK_PAWN_DISTANCE: Table = MATERIAL_BY_PAWNS.next(512);
-pub(super) const TARGETS: Table = MATERIAL_BY_PAWNS.next(2 * 5 * 5 * 64);
+// Queenless targets use role codes 0–4, plus 8 for an enemy piece.
+// For each code, index the four-bit attacker mask and a pair of adjacent files.
+pub(super) const TARGETS: Table = MATERIAL_BY_PAWNS.next(13 * 16 * 32);
 
 #[inline]
 pub(super) fn material_rows(
@@ -148,56 +136,42 @@ fn tables_keep_their_expected_offsets() {
     assert_eq!(MOBILITY.start, 5120);
     assert_eq!(ATTACKED.start, 5376);
     assert_eq!(PINNED.start, 5856);
-    assert_eq!(BISHOPS.start, 5872);
+    assert_eq!(BISHOP_COLORS.start, 5872);
     assert_eq!(CAPTURE_GAIN.start, 5888);
     assert_eq!(MATERIAL_GAP.start, 5904);
     assert_eq!(GAP_AFTER_CAPTURE.start, 5926);
-    assert_eq!(SAFE_MINOR_MOVES.start, 5948);
-    assert_eq!(SAFE_ROOK_MOVES.start, 5980);
-    assert_eq!(SAFE_CHECKS.start, 6012);
-    assert_eq!(ZONE_ATTACKS.start, 6028);
-    assert_eq!(ESCAPES.start, 6044);
-    assert_eq!(ZONE_DOUBLE_ATTACKS.start, 6060);
-    assert_eq!(SHIELD.start, 6076);
-    assert_eq!(KING_RAYS.start, 6092);
-    assert_eq!(QUEEN_CONTACT.start, 6124);
-    assert_eq!(SAFE_QUEEN_MOVES.start, 6132);
-    assert_eq!(SHELTER.start, 6164);
-    assert_eq!(EXCHANGES.start, 8212);
-    assert_eq!(KING_PRESSURE.start, 9412);
-    assert_eq!(PAWN_COUNTS.start, 9476);
-    assert_eq!(PIECE_COUNTS.start, 9557);
-    assert_eq!(PAWN_BALANCE.start, 9813);
-    assert_eq!(PASSER_PATH.start, 10069);
-    assert_eq!(ADVANCED_PASSERS.start, 10133);
-    assert_eq!(PAWN_THREATS.start, 10157);
-    assert_eq!(KNIGHT_POSTS.start, 10221);
-    assert_eq!(BISHOP_POSTS.start, 10253);
-    assert_eq!(ROOK_FILES.start, 10285);
-    assert_eq!(ROOK_LINES.start, 10349);
-    assert_eq!(CONTACTS.start, 10413);
-    assert_eq!(KING_PIECE_SQUARE.start, 15021);
-    assert_eq!(KING_PIECE_SQUARE.end, 22701);
-    assert_eq!(OPENING_SQUARE.start, 8212);
-    assert_eq!(OPENING_SQUARE.end, 15892);
-    assert_eq!(ROOK_PAWN_DISTANCE.start, 9032);
-    assert_eq!(ROOK_PAWN_DISTANCE.end, 9544);
-    assert_eq!(CHECKERS.start, 6028);
-    assert_eq!(PAWN_COUNT.start, 6036);
-    assert_eq!(PIECE_COUNT.start, 6052);
-    assert_eq!(PAWN_RANK_DISTANCE.start, 6088);
-    assert_eq!(PAWN_FILE_DISTANCE.start, 7112);
-    assert_eq!(RACE.start, 7624);
-    assert_eq!(PROMOTION_DISTANCE.start, 7880);
-    assert_eq!(PASSER_PRESSURE.start, 8392);
-    assert_eq!(BLOCKADE.start, 8648);
-    assert_eq!(PASSERS.start, 8776);
-    assert_eq!(ENEMY_PAWNS.start, 8792);
-    assert_eq!(KING_DISTANCE.start, 8808);
-    assert_eq!(OWN_PIECES.start, 8816);
-    assert_eq!(ENEMY_PIECES.start, 8832);
-    assert_eq!(MATERIAL_BY_PAWNS.start, 8848);
-    assert_eq!(TARGETS.start, 9032);
-    assert_eq!(TARGETS.end, 12232);
-    assert_eq!(MATERIAL_BY_PAWNS.end, 9032);
+    assert_eq!(SAFE_CHECKS.start, 5948);
+    assert_eq!(KING_ZONE.start, 5964);
+    assert_eq!(KING_COVER.start, 6693);
+    assert_eq!(QUEEN_MOBILITY.start, 6981);
+    assert_eq!(SHELTER.start, 7237);
+    assert_eq!(EXCHANGES.start, 9285);
+    assert_eq!(KING_PRESSURE.start, 10485);
+    assert_eq!(NON_PAWN_MATERIAL.start, 10549);
+    assert_eq!(PAWN_BALANCE.start, 11573);
+    assert_eq!(PASSER_PATH.start, 12869);
+    assert_eq!(ADVANCED_PASSERS.start, 12933);
+    assert_eq!(CONTACTS.start, 12957);
+    assert_eq!(KING_PIECE_SQUARE.start, 17565);
+    assert_eq!(KING_PIECE_SQUARE.end, 25245);
+    assert_eq!(OPENING_SQUARE.start, 9285);
+    assert_eq!(OPENING_SQUARE.end, 16965);
+    assert_eq!(CHECKERS.start, 5964);
+    assert_eq!(PAWN_COUNT.start, 5972);
+    assert_eq!(PIECE_COUNT.start, 5988);
+    assert_eq!(PAWN_RANK_DISTANCE.start, 6024);
+    assert_eq!(PAWN_FILE_DISTANCE.start, 7048);
+    assert_eq!(RACE.start, 7560);
+    assert_eq!(PROMOTION_DISTANCE.start, 7816);
+    assert_eq!(PASSER_PRESSURE.start, 8328);
+    assert_eq!(BLOCKADE.start, 8584);
+    assert_eq!(PASSERS.start, 8712);
+    assert_eq!(ENEMY_PAWNS.start, 8728);
+    assert_eq!(KING_DISTANCE.start, 8744);
+    assert_eq!(OWN_PIECES.start, 8752);
+    assert_eq!(ENEMY_PIECES.start, 8768);
+    assert_eq!(MATERIAL_BY_PAWNS.start, 8784);
+    assert_eq!(TARGETS.start, 8968);
+    assert_eq!(TARGETS.end, 15624);
+    assert_eq!(MATERIAL_BY_PAWNS.end, 8968);
 }

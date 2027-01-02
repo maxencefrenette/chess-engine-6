@@ -1,4 +1,4 @@
-hash = "9a89dca2ecce07b2d13f46044ee8db41123fb9cfbb1a1d2551af6bdcdaab8d3c"
+hash = "ca3ef3793a632ffdb05f1feb32b3aa89d9190454757f6c33fb74426306d1c538"
 
 [[history]]
 evaluator = "endgame/pawns/KPPPPPPvKPPPPP"
@@ -6,44 +6,46 @@ kind = "fit"
 
 [history.training]
 warm = false
-positions = 187178
-elapsed_ns = 130583594
+positions = 249191
+elapsed_ns = 187888479
 
 [history.data]
 source = "data/positions"
-samples_blake3 = "49ac3cec0cdc84c8dd8c3c4ce5d95ce99ade9dde278038f7acc7ba9aa33b4cce"
-group_positions = 187178
-group = ["endgame/pawns/KPPPPPPvKPPPPP"]
+samples_blake3 = "4c05b9c2fd26be6c7790e237e927eb7b5d0f63832d98ec8c01e8d530a94daec1"
 split = "train"
 start = 0
-stride = 24
+stride = 18
 train_positions = 12543989990
 window_positions = 4000000
 
 [history.parameters]
-batch_size = 256
+activation = "clipped_square"
+batch_size = 192
 beta1 = 0.8
-beta2 = 0.95
+beta2 = 0.988
 capture = 0.1
 chunk_positions = 16384
 cross_range = 0.7
-decay = 1.75
+decay = 1.36
+decisive_endgame_gap = 2
+decisive_endgame_stride = 4
 dense_epsilon = 0.00000001
-dense_multiplier = 4.0
-ema_decay = 0.6
+dense_multiplier = 24.0
+ema_decay = 0.92
 ema_warmup = true
-format = "ACT5"
-hidden = 16
+format = "ACT6"
+hidden = 8
 hidden_bias = 0.25
 initial_table = "zero"
 initialization = "mirrored"
 input_bias = 0.3
 limit_cp = 300
 material = 0.2
-method = "pretrain"
+method = "cuda"
 min_batch = 16
+negative_gradient = 0.05
 profile = "Pawns"
-rate = 0.00054
+rate = 0.00025
 rate_floor = 0.025
 schedule = "cold"
 seed = 624
@@ -53,34 +55,3 @@ table_epsilon = 0.0000125
 target_batches = 32
 tempo = 0.1
 width = 32
-
-[[history]]
-evaluator = "endgame/pawns/KPPPPPPvKPPPPP"
-parent_hash = "2c56e78598379f8486f57bb7c5d38452057d74ed4e790a7a2042d67c9bdd6106"
-kind = "fit"
-
-[history.training]
-warm = true
-positions = 2873
-elapsed_ns = 8224923
-
-[history.data]
-source = "data/positions"
-samples_blake3 = "c60d2f86e4b57973d55b9051b52aee8af253637c42fe5c256047c10b28894361"
-split = "train"
-train_positions = 9000000
-
-[history.parameters]
-damping = 0.3
-hidden = 8
-iterations = 20
-label_mix = 0.15
-limit_cp = 300
-max_step = 0.3
-method = "distill"
-min_weight = 0.02
-momentum = 0.65
-prior_count = 256
-rate = 0.24
-ridge = 0.001
-ridge_scale = 30.0

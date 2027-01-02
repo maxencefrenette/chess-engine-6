@@ -142,7 +142,7 @@ impl Side {
                     0
                 };
         }
-        let won = self.gain::<L>(board, them, targets);
+        let won = self.gain(board, them, targets);
         self.attacked::<L>(board, them, pinned, rows);
         let safe = !self.own & (!them.all | (self.twice & !them.twice & !them.moves[0]));
         if L::CONTACTS {
@@ -155,14 +155,17 @@ impl Side {
         }
         if L::ATTACK {
             let zone = them.moves[5];
-            rows.push(ZONE_ATTACKS.row(count(zone & self.all)));
-            rows.push(ZONE_DOUBLE_ATTACKS.row(count(zone & self.twice)));
-            rows.push(SHIELD.row(count(king & self.pawns)));
+            let attacked = count(zone & self.all);
+            let twice = count(zone & self.twice);
+            let escapes = count(zone & !them.own & !self.all);
+            rows.push(KING_ZONE.row((attacked * 9 + twice) * 9 + escapes));
+            let rays = count(self.diagonal | self.straight);
+            rows.push(KING_COVER.row(rays * 9 + count(king & self.pawns)));
             if L::LINKS {
-                rows.push(QUEEN_CONTACT.row(count(safe & q & zone).min(7)));
-                rows.push(ESCAPES.row(count(zone & !them.own & !self.all)));
-                rows.push(KING_RAYS.row(count(self.diagonal | self.straight)));
-                rows.push(SAFE_QUEEN_MOVES.row(count(safe & q).min(31)));
+                let moves = safe & q;
+                rows.push(
+                    QUEEN_MOBILITY.row(count(moves & zone).min(7) * 32 + count(moves).min(31)),
+                );
                 let escapes = count(king & !self.own & !them.all).min(3);
                 let pressure = usize::from(checkers != 0)
                     | (usize::from(checkers & self.all != 0) << 1)
@@ -170,9 +173,7 @@ impl Side {
                     | (escapes << 3)
                     | (usize::from(checkers & (board.queens | board.rooks) != 0) << 5);
                 rows.push(KING_PRESSURE.row(pressure));
-                self.balance(board, them, rows);
-                self.pawn_threats(board, them, rows);
-                self.piece_activity(board, them, rows);
+                self.balance(them, rows);
             }
         } else {
             rows.push(
@@ -182,70 +183,35 @@ impl Side {
         }
         let gap = self.material - them.material;
         if !(L::FOLD && L::ROOKS) {
-            rows.push(BISHOPS.row(count(self.own & board.bishops)));
+            // Normalize the two bishop colors with the same reflection as the piece squares.
+            let light = Bitboard::LIGHT_SQUARES.0;
+            let first = if self.white ^ (self.king as u32 & 4 != 0) {
+                light
+            } else {
+                !light
+            };
+            let colors = |pieces: u64| {
+                let bishops = pieces & board.bishops;
+                usize::from(bishops & first != 0) + 2 * usize::from(bishops & !first != 0)
+            };
+            rows.push(BISHOP_COLORS.row(colors(self.own) * 4 + colors(them.own)));
         }
         rows.push(CAPTURE_GAIN.row((won as usize).min(15)));
         if L::ATTACK {
             rows.push(MATERIAL_GAP.row((10 + gap.clamp(-10, 10)) as usize));
         }
         rows.push(GAP_AFTER_CAPTURE.row((10 + (gap + won).clamp(-10, 10)) as usize));
-        if !(L::OPENING || L::FOLD && L::ROOKS) {
-            rows.push(SAFE_MINOR_MOVES.row(count(safe & (n | b)).min(31)));
-        }
-        if !(L::OPENING || L::FOLD && L::MINORS) {
-            rows.push(SAFE_ROOK_MOVES.row(count(safe & r).min(31)));
-        }
         won
     }
 
-    // A protected pawn push can attack a piece even when there is no
-    // capture on this move. Include double pushes with a clear path.
-    fn pawn_threats(&self, board: &EvalBoard, them: &Side, rows: &mut Indices) {
-        let empty = !(self.own | them.own);
-        let third = orient(self.white)(0xff_0000);
-        let single = forward(self.pawns, self.white) & empty;
-        let double = forward(single & third, self.white) & empty;
-        let safe = (single | double) & !them.moves[0] & (!them.all | self.all);
-        let targets = them.own & !board.pawns;
-        let current = self.moves[0] & targets;
-        let new = pawn_attacks(safe, self.white) & targets & !current;
-        let major = new & (board.queens | board.rooks | board.kings);
-        let index = count(new).min(3) * 16 + count(major).min(3) * 4 + count(current).min(3);
-        rows.push(PAWN_THREATS.row(index));
-    }
-
-    fn piece_activity(&self, board: &EvalBoard, them: &Side, rows: &mut Indices) {
-        let rel = orient(self.white);
-        // Outposts already occupied or one move away. Exclude squares
-        // an enemy pawn can challenge by advancing on its current file.
-        let challenged = rel(south_fill(rel(them.moves[0])));
-        let posts = self.moves[0] & !challenged & rel(0x0000_ffff_ff00_0000);
-        let outposts = |pieces, moves| {
-            count(posts & self.own & pieces).min(3) * 8 + count(posts & !self.own & moves).min(7)
-        };
-        rows.push(KNIGHT_POSTS.row(outposts(board.knights, self.moves[1])));
-        rows.push(BISHOP_POSTS.row(outposts(board.bishops, self.moves[2])));
-
-        let rooks = self.own & board.rooks;
-        let clear = !(u64::from(self.files) * FILE_A);
-        let open = rooks & clear & !(u64::from(them.files) * FILE_A);
-        let semi_open = rooks & clear & !open;
-        let seventh = rooks & rel(0x00ff_0000_0000_0000);
-        let index = count(open).min(3) * 16 + count(semi_open).min(3) * 4 + count(seventh).min(3);
-        rows.push(ROOK_FILES.row(index));
-        let active = self.moves[3] & clear & rel(0xffff_ffff_0000_0000);
-        let connected = rooks & self.moves[3];
-        rows.push(ROOK_LINES.row(count(active).min(15) * 4 + count(connected).min(3)));
-    }
-
-    // Track imbalances that have the same nominal value and whether a passed
-    // pawn has an unobstructed or unattacked path to promotion.
-    fn balance(&self, board: &EvalBoard, them: &Side, rows: &mut Indices) {
-        let pieces = !(board.kings | board.pawns);
-        rows.push(PAWN_COUNTS.row(count(self.pawns) * 9 + count(them.pawns)));
-        rows.push(PIECE_COUNTS.row(count(self.own & pieces) * 16 + count(them.own & pieces)));
+    // Separate the non-pawn material from the pawn balance. The starting
+    // pieces total 31 per side. Cap larger totals after promotions.
+    fn balance(&self, them: &Side, rows: &mut Indices) {
+        let pawns = count(self.pawns) * 9 + count(them.pawns);
+        let material = |s: &Self| (s.material as usize - count(s.pawns)).min(31);
+        rows.push(NON_PAWN_MATERIAL.row(material(self) * 32 + material(them)));
         let gap = (self.material - them.material + 8).clamp(0, 15) as usize;
-        rows.push(PAWN_BALANCE.row(count(board.pawns).min(15) * 16 + gap));
+        rows.push(PAWN_BALANCE.row(pawns * 16 + gap));
         let rel = orient(self.white);
         for square in Bitboard(self.passers) {
             let bit = 1u64 << square as u32;
@@ -259,20 +225,32 @@ impl Side {
         rows.push(ADVANCED_PASSERS.row(count(self.passers).min(7) + 8 * advanced));
     }
 
-    // Resolve contested captures in full after the opening.
-    fn gain<L: Layout>(&self, board: &EvalBoard, them: &Side, targets: u64) -> i32 {
+    // Approximate the best capture from the attack maps we already have.
+    // A second attacker can win the target outright when the only
+    // defender would lose at least as much material by recapturing.
+    fn gain(&self, board: &EvalBoard, them: &Side, targets: u64) -> i32 {
         if targets == 0 {
             return 0;
         }
         let [pawn, knight, bishop, rook, _, _] = self.moves;
-        let promotions = pawn & 0xff00_0000_0000_00ff;
-        if targets & promotions != 0 || (!L::OPENING && targets & self.twice & them.all != 0) {
-            return See([1, 3, 3, 5, 9]).capture_bonus(board, self.white, targets, them.all);
-        }
         let queens = targets & board.queens;
         let minors = targets & (board.bishops | board.knights);
         let rooks = targets & board.rooks;
-        let loose = !them.all;
+        let safe_trade = pawn
+            | ((knight | bishop) & !them.moves[0])
+            | (rook & !(them.moves[0] | them.moves[1] | them.moves[2]));
+        let loose = !them.all | (self.twice & !them.twice & safe_trade);
+        // A loose promotion capture wins the victim plus eight pawns.
+        let promotions = targets & pawn & !them.all & 0xff00_0000_0000_00ff;
+        if promotions != 0 {
+            if promotions & queens != 0 {
+                return 17;
+            }
+            if promotions & rooks != 0 {
+                return 13;
+            }
+            return 11;
+        }
         if queens & loose != 0 {
             return 9;
         }

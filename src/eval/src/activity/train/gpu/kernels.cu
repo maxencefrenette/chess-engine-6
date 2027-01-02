@@ -1,4 +1,4 @@
-// ACT5 uses a 64-channel feature table and an 8-unit hidden layer.
+// ACT6 uses a 64-channel feature table and an 8-unit hidden layer.
 constexpr int W = 64, H = 8;
 static constexpr int dense = 2 * W + 2 * W * H + 2 * H + 3;
 // Matches Rust Item. Feature offsets are relative to one model.
@@ -6,10 +6,20 @@ struct Item {
     unsigned int offset;
     unsigned short us, them;
     short mat, cap;
-    float target, slope, scale;
+    float target, weight, slope, scale;
 };
-static_assert(sizeof(Item) == 24);
-__device__ inline float clip(float x) { return fmaxf(0.f, fminf(1.f, x)); }
+static_assert(sizeof(Item) == 28);
+__device__ inline float bounded(float x) {
+    return fmaxf(-31.9921875f, fminf(31.9921875f, x));
+}
+__device__ inline float activate(float x) {
+    // Match the engine's rounded input and integer square, including negative inputs.
+    float v = floorf(128.f * fmaxf(-1.f, fminf(1.f, x)) + .5f);
+    return floorf(v * v / 32.f) / 512.f;
+}
+__device__ inline float derivative(float x, float activation) {
+    return activation < 1.f ? copysignf(2.f * sqrtf(activation), x) : 0.f;
+}
 __device__ inline float logistic(float x) { return 1.f / (1.f + __expf(-x)); }
 extern "C" __global__ void project(const unsigned short *idx, const Item *data,
                                    const float *weights, float *sums, float *inputs, int count,
@@ -33,14 +43,8 @@ extern "C" __global__ void project(const unsigned short *idx, const Item *data,
     int ax = i * W * 2 + x, by = i * W * 2 + W + y;
     sums[ax] = a;
     sums[by] = b;
-    inputs[ax] =
-        floorf(128.f * clip(a + fmaxf(-31.9921875f, fminf(31.9921875f, b)) * cross[x] + bias[x]) +
-               .5f) /
-        128.f;
-    inputs[by] =
-        floorf(128.f * clip(b + fmaxf(-31.9921875f, fminf(31.9921875f, a)) * cross[y] + bias[y]) +
-               .5f) /
-        128.f;
+    inputs[ax] = activate(a + bounded(b) * cross[x] + bias[x]);
+    inputs[by] = activate(b + bounded(a) * cross[y] + bias[y]);
 }
 extern "C" __global__ void loss(const Item *data, const float *weights, const float *hidden,
                                 float *readout_grad, float *dh, int count, int rows, float limit,
@@ -67,10 +71,11 @@ extern "C" __global__ void loss(const Item *data, const float *weights, const fl
     float d = r.slope * ((w - tw) * (1.f - tl) - (l - tl) * (1.f - tw));
     if (scores)
         scores[i] = val;
-    d *= r.scale;
+    d *= r.scale * r.weight;
 #pragma unroll
     for (int j = 0; j < H; j++) {
-        dh[i * H + j] = (act[j] > 0.f) ? d * o[j] : 0.f;
+        // Pass a small gradient through inactive units so they can recover.
+        dh[i * H + j] = d * o[j] * (act[j] > 0.f ? 1.f : NEGATIVE_GRADIENT);
         readout_grad[i * (H + 3) + j] = d * act[j];
     }
     readout_grad[i * (H + 3) + H] = d;
@@ -90,12 +95,15 @@ extern "C" __global__ void backward(const unsigned short *idx, const Item *data,
     const float *cross = weights + (rows + 1) * W;
     int ax = i * W * 2 + x, by = i * W * 2 + W + y;
     int bx = i * W * 2 + W + x, ay = i * W * 2 + y;
-    float da = (inputs[ax] > 0 && inputs[ax] < 1) ? input_grad[ax] : 0;
-    float db = (inputs[by] > 0 && inputs[by] < 1) ? input_grad[by] : 0;
-    float dc = (inputs[bx] > 0 && inputs[bx] < 1) ? input_grad[bx] : 0;
+    const float *bias = weights + rows * W;
+    float a = bounded(sums[ax]), b = bounded(sums[by]), c = bounded(sums[ay]);
+    float da = input_grad[ax] * derivative(sums[ax] + b * cross[x] + bias[x], inputs[ax]);
+    float db = input_grad[by] * derivative(sums[by] + a * cross[y] + bias[y], inputs[by]);
+    float dc = input_grad[bx] * derivative(sums[bx] + c * cross[x] + bias[x], inputs[bx]);
     proj_grad[ax] = da + dc;
-    proj_grad[bx] = da * sums[by] + dc * sums[ay];
-    float dx = da + db * cross[y], dy = db + da * cross[x];
+    proj_grad[bx] = da * b + dc * c;
+    float dx = da + (a == sums[ax] ? db * cross[y] : 0.f);
+    float dy = db + (b == sums[by] ? da * cross[x] : 0.f);
 #pragma unroll 4
     for (int j = 0; j < r.us; j++)
         atomicAdd(g + (int)u[j] * W + x, dx);

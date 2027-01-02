@@ -1,4 +1,4 @@
-hash = "f22d0aa2f59c27f9f8f72a589072e005152f02c10414b97e5282b25299d0f5a2"
+hash = "8b83446967a40c2061352799941193a3a7eeb08594919cd5d741eb67312c21f4"
 
 [[history]]
 evaluator = "endgame/11-12-gap0-1-no-majors"
@@ -6,44 +6,46 @@ kind = "fit"
 
 [history.training]
 warm = false
-positions = 777305
-elapsed_ns = 542282106
+positions = 1036414
+elapsed_ns = 781449771
 
 [history.data]
 source = "data/positions"
-samples_blake3 = "6e53e19d3184896c5859f6339038a92052ea42ae25a950ed24b926ab9c812686"
-group_positions = 777305
-group = ["endgame/11-12-gap0-1-no-majors"]
+samples_blake3 = "4399835df6bc286fe9db89a59e023004efba6acc5bb6001ff343d34051e6da4c"
 split = "train"
 start = 0
-stride = 24
+stride = 18
 train_positions = 12543989990
 window_positions = 4000000
 
 [history.parameters]
-batch_size = 256
+activation = "clipped_square"
+batch_size = 192
 beta1 = 0.8
-beta2 = 0.95
+beta2 = 0.988
 capture = 0.1
 chunk_positions = 16384
 cross_range = 0.7
-decay = 1.75
+decay = 1.36
+decisive_endgame_gap = 2
+decisive_endgame_stride = 4
 dense_epsilon = 0.00000001
-dense_multiplier = 4.0
-ema_decay = 0.6
+dense_multiplier = 24.0
+ema_decay = 0.92
 ema_warmup = true
-format = "ACT5"
-hidden = 16
+format = "ACT6"
+hidden = 8
 hidden_bias = 0.25
 initial_table = "zero"
 initialization = "mirrored"
 input_bias = 0.3
 limit_cp = 300
 material = 0.2
-method = "pretrain"
+method = "cuda"
 min_batch = 16
+negative_gradient = 0.05
 profile = "Queenless"
-rate = 0.00054
+rate = 0.00025
 rate_floor = 0.025
 schedule = "cold"
 seed = 624
@@ -53,34 +55,3 @@ table_epsilon = 0.0000125
 target_batches = 32
 tempo = 0.1
 width = 64
-
-[[history]]
-evaluator = "endgame/11-12-gap0-1-no-majors"
-parent_hash = "193260f86763b495d6488a2dae48d7fee49c7f351fab4c2add96bbcc7c9edf2c"
-kind = "fit"
-
-[history.training]
-warm = true
-positions = 13216
-elapsed_ns = 37802580
-
-[history.data]
-source = "data/positions"
-samples_blake3 = "f5e59345a753a9b32e9f46e10a922ef44549f52651166d2dd516b70cf7d103f9"
-split = "train"
-train_positions = 9000000
-
-[history.parameters]
-damping = 0.3
-hidden = 8
-iterations = 20
-label_mix = 0.15
-limit_cp = 300
-max_step = 0.3
-method = "distill"
-min_weight = 0.02
-momentum = 0.65
-prior_count = 256
-rate = 0.24
-ridge = 0.001
-ridge_scale = 30.0

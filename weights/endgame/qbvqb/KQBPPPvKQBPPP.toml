@@ -1,4 +1,4 @@
-hash = "e472b311229e068468590820c9adbac3f017702de1788ca8ca1262dfa8594806"
+hash = "e05aca3e0398d59be0bb83de8ae31c0500136ae0da924ffbf579c280733904b1"
 
 [[history]]
 evaluator = "endgame/qbvqb/KQBPPPvKQBPPP"
@@ -6,44 +6,46 @@ kind = "fit"
 
 [history.training]
 warm = false
-positions = 167608
-elapsed_ns = 116930702
+positions = 223474
+elapsed_ns = 168498019
 
 [history.data]
 source = "data/positions"
-samples_blake3 = "367ef0e1439e3bdfb03d8de7295201a526cf9f5f14fd1a1858b68225863f352b"
-group_positions = 167608
-group = ["endgame/qbvqb/KQBPPPvKQBPPP"]
+samples_blake3 = "046d850ab1c8f2d2f5746cc4cc7020a54fa08eea0ff419fd9b17b712b70f8fbd"
 split = "train"
 start = 0
-stride = 24
+stride = 18
 train_positions = 12543989990
 window_positions = 4000000
 
 [history.parameters]
-batch_size = 256
+activation = "clipped_square"
+batch_size = 192
 beta1 = 0.8
-beta2 = 0.95
+beta2 = 0.988
 capture = 0.1
 chunk_positions = 16384
 cross_range = 0.7
-decay = 1.75
+decay = 1.36
+decisive_endgame_gap = 2
+decisive_endgame_stride = 4
 dense_epsilon = 0.00000001
-dense_multiplier = 4.0
-ema_decay = 0.6
+dense_multiplier = 24.0
+ema_decay = 0.92
 ema_warmup = true
-format = "ACT5"
-hidden = 16
+format = "ACT6"
+hidden = 8
 hidden_bias = 0.25
 initial_table = "zero"
 initialization = "mirrored"
 input_bias = 0.3
 limit_cp = 300
 material = 0.2
-method = "pretrain"
+method = "cuda"
 min_batch = 16
+negative_gradient = 0.05
 profile = "Attack"
-rate = 0.00054
+rate = 0.00025
 rate_floor = 0.025
 schedule = "cold"
 seed = 624
@@ -53,34 +55,3 @@ table_epsilon = 0.0000125
 target_batches = 32
 tempo = 0.1
 width = 64
-
-[[history]]
-evaluator = "endgame/qbvqb/KQBPPPvKQBPPP"
-parent_hash = "a7b21eb7fdeeba8e4fc58e2a46ee6289b057c67c50b6eaad58a0977e726a84cc"
-kind = "fit"
-
-[history.training]
-warm = true
-positions = 2616
-elapsed_ns = 8481323
-
-[history.data]
-source = "data/positions"
-samples_blake3 = "ce7bae822cfb188a68c40a02fb1822dea0fbcbb906299146e1be478b9cde23f9"
-split = "train"
-train_positions = 9000000
-
-[history.parameters]
-damping = 0.3
-hidden = 8
-iterations = 20
-label_mix = 0.15
-limit_cp = 300
-max_step = 0.3
-method = "distill"
-min_weight = 0.02
-momentum = 0.65
-prior_count = 256
-rate = 0.24
-ridge = 0.001
-ridge_scale = 30.0

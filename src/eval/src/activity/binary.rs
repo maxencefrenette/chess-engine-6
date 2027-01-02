@@ -100,11 +100,7 @@ impl Profile {
                     add(index);
                 }
                 if self == Self::Rooks {
-                    add(BISHOPS.row(0));
-                    add(SAFE_MINOR_MOVES.row(0));
-                }
-                if self == Self::Minors {
-                    add(SAFE_ROOK_MOVES.row(0));
+                    add(BISHOP_COLORS.row(0));
                 }
                 cache.push(sum);
             }
@@ -126,7 +122,7 @@ impl Profile {
             b'A',
             b'C',
             b'T',
-            b'5',
+            b'6',
             kind,
             W as u8,
             HIDDEN as u8,

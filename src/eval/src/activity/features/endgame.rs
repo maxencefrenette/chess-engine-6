@@ -64,15 +64,5 @@ impl Side {
                 rows.push(row);
             }
         }
-        if L::ROOKS {
-            let rook = square(relative(board.rooks & self.own));
-            let other = square(relative(board.rooks & them.own));
-            for sq in Bitboard(pawns) {
-                let offset = sq.rank() as usize * 64;
-                rows.push(
-                    ROOK_PAWN_DISTANCE.row(offset + distance(rook, sq) * 8 + distance(other, sq)),
-                );
-            }
-        }
     }
 }

@@ -150,6 +150,7 @@ impl Gpu {
             CompileOptions {
                 options: vec![
                     "--use_fast_math".into(),
+                    format!("-DNEGATIVE_GRADIENT={NEGATIVE_GRADIENT:?}f"),
                     format!("-DBETA1={:?}f", schedule.beta1),
                     format!("-DTABLE_DECAY={:?}f", schedule.table_decay),
                     format!("-DBETA2={:?}f", schedule.beta2),
@@ -342,6 +343,16 @@ fn cuda_projection_agrees_with_integer_evaluation() -> Result<()> {
             "4k3/ppp5/3r4/5p2/4P3/8/PPP5/4K3",
         ],
     )?;
+    check_projection::<WIDTH>(
+        &mut gpu,
+        Profile::Attack,
+        &["r3k2r/5pp1/1np1b2p/4p3/2B1P2Q/1P3N2/P4PPP/3R2K1"],
+    )?;
+    check_projection::<WIDTH>(
+        &mut gpu,
+        Profile::Queenless,
+        &["6k1/8/8/8/1p6/2B5/1P1P4/K2N4"],
+    )?;
     check_projection::<NARROW_WIDTH>(
         &mut gpu,
         Profile::Pawns,
@@ -352,6 +363,26 @@ fn cuda_projection_agrees_with_integer_evaluation() -> Result<()> {
         Profile::RookPawns,
         &["1r5k/3p4/8/8/4P3/8/5K2/R7", "7k/2P5/8/3K4/2r5/8/8/R7"],
     )?;
+    Ok(())
+}
+
+#[test]
+#[ignore = "requires NVIDIA GPU, NVRTC and cuBLAS"]
+fn cuda_inactive_hidden_units_can_recover() -> Result<()> {
+    let mut gpu = Gpu::new(TrainingConfig::test().cold, 300)?;
+    let profile = Profile::Queenless;
+    let factors = Factors::get(profile);
+    let mut net = Network::zero(factors.rows);
+    net.dense.hidden_bias.fill(-0.1);
+    net.dense.output[0] = 1.;
+    let mut trainer = Trainer::new(&gpu, &net)?;
+    let mut data = Data::default();
+    let sample = Sample::test("8/4k3/8/8/2PP4/8/4K3/8 w", 100);
+    data.push(&mut Features::default(), &sample, 1, profile, factors, 300);
+    gpu.train(&mut trainer, &[data], gpu.schedule.rate, 0.)?;
+    trainer.finish(&mut net)?;
+    assert!(net.dense.hidden_bias[0] > -0.1);
+    assert_eq!(net.dense.hidden_bias[1], -0.1);
     Ok(())
 }
 
@@ -366,6 +397,9 @@ where
 {
     let mut network = Network::zero(profile.rows());
     network.initialize::<W>(&mut Random(233));
+    for i in (0..W).step_by(2) {
+        network.dense.bias[Network::channel::<W>(i)] = -0.5;
+    }
     let model = network.quantize::<W>(profile)?;
     let mut train_net = Network::from_model(&model);
     train_net
@@ -381,6 +415,7 @@ where
             data.push(
                 &mut Features::default(),
                 &s,
+                1,
                 profile,
                 Factors::get(profile),
                 300,

@@ -4,7 +4,6 @@
 use crate::{
     EvalBoard,
     bitboard::{distance, orient, passed_pawns, pawn_attacks, south_fill, square},
-    see::See,
 };
 use shakmaty::{Bitboard, Square, attacks};
 use std::mem::MaybeUninit;
@@ -74,8 +73,7 @@ impl Profile {
             Self::RookPawns => rook_pawns::ROWS,
             Self::Opening => OPENING_SQUARE.end,
             Self::Queenless | Self::TwoEach | Self::ThreeEach => TARGETS.end,
-            Self::Minors => MATERIAL_BY_PAWNS.end,
-            Self::Rooks => ROOK_PAWN_DISTANCE.end,
+            Self::Minors | Self::Rooks => MATERIAL_BY_PAWNS.end,
             _ => KING_PIECE_SQUARE.end,
         }
     }
@@ -218,7 +216,7 @@ impl<'a> Features<'a> {
         // Number only the target roles this material can contain. Both views
         // use the same numbering, with pawns always first.
         let mut roles = [0u8; 64];
-        if L::CONTACTS {
+        if L::LINKS {
             let pieces = [
                 board.knights,
                 board.bishops,
@@ -231,12 +229,7 @@ impl<'a> Features<'a> {
                     debug_assert_eq!(bits, 0, "unexpected piece for material profile");
                     continue;
                 }
-                let target = if L::TARGETS {
-                    // No queens in these endings, so the king follows the rook.
-                    (i + 1).min(4) as u8
-                } else {
-                    (L::MASK & ((2 << i) - 1)).count_ones() as u8
-                };
+                let target = (L::MASK & ((2 << i) - 1)).count_ones() as u8;
                 for sq in Bitboard(bits) {
                     roles[sq as usize] = target;
                 }
@@ -359,7 +352,8 @@ impl Squares {
         }
     }
 
-    // Accumulate a contact for each attacker, including defenders.
+    // Record which roles attack or defend each occupied square. The
+    // separate double-attack map retains threats from two of the same role.
     #[inline(always)]
     fn contacts<L: Layout>(
         &self,
@@ -369,23 +363,43 @@ impl Squares {
         roles: &[u8; 64],
         rows: &mut Indices,
     ) {
-        if !L::CONTACTS {
-            return;
-        }
-        let (table, roles_per_side, attacker) = if L::TARGETS {
-            (TARGETS, 5, role.min(4))
-        } else {
-            (
-                CONTACTS,
-                L::MASK.count_ones() as usize,
-                (L::MASK & ((1 << role) - 1)).count_ones() as usize,
-            )
-        };
+        let roles_per_side = L::MASK.count_ones() as usize;
+        let attacker = (L::MASK & ((1 << role) - 1)).count_ones() as usize;
         for to in Bitboard(targets) {
             let enemy = ((other >> to as usize) & 1) as usize;
             let target = usize::from(roles[to as usize]) + roles_per_side * enemy;
             let square = to as usize ^ self.flip;
-            rows.push(table.row((target * roles_per_side + attacker) * 64 + square));
+            rows.push(CONTACTS.row((target * roles_per_side + attacker) * 64 + square));
+        }
+    }
+
+    #[inline(always)]
+    fn queenless_contacts(
+        &self,
+        board: &EvalBoard,
+        moves: [u64; 6],
+        targets: u64,
+        other: u64,
+        rows: &mut Indices,
+    ) {
+        // Each role uses two of the low four bits. Their union distinguishes
+        // every single attacker from a combination. The high bits encode
+        // the target's role and color. Adjacent files share weights.
+        let [p, n, b, r, _, k] = moves;
+        let planes = [
+            p | n | b,
+            p | r,
+            n | r | k,
+            b | k,
+            board.knights | board.rooks,
+            board.bishops | board.rooks,
+            board.kings,
+            other,
+        ];
+        for sq in Bitboard(targets) {
+            let code = mask_bits(sq, planes);
+            let pair = (sq as usize ^ self.flip) >> 1;
+            rows.push(TARGETS.row(code * 32 + pair));
         }
     }
 
@@ -418,7 +432,9 @@ impl Squares {
                 ],
             );
             let square = sq as usize ^ (self.flip & 7);
-            rows.push(self.piece::<L>(0, square));
+            if L::ATTACK {
+                rows.push(self.piece::<L>(0, square));
+            }
             rows.push(pawn_state(square, flags));
             if !L::ATTACK {
                 let start = L::PROFILE.rows();
@@ -460,7 +476,6 @@ struct Pieces {
     own: u64,
     king: Square,
     wings: u16,
-    files: u8,
     zone: u64,
     pawns: u64,
     pawn_attacks: u64,
@@ -483,7 +498,6 @@ impl Pieces {
             own,
             king,
             wings: pawn_wings(files),
-            files,
             zone: attacks::king_attacks(king).0,
             pawns,
             pawn_attacks: pawn_attacks(pawns, white),
@@ -521,7 +535,6 @@ impl Pieces {
 
 struct Side {
     white: bool,
-    files: u8,
     own: u64,
     pawns: u64,
     passers: u64,
@@ -535,7 +548,7 @@ struct Side {
 }
 
 impl Side {
-    #[inline(never)]
+    #[inline(always)]
     fn new<L: Layout>(
         board: &EvalBoard,
         white: bool,
@@ -564,22 +577,11 @@ impl Side {
 
         let squares = Squares::new(white, king, enemy);
         let passers = squares.pawns::<L>(white, ours, theirs, rows);
-        let contacts = |rows: &mut Indices, role: usize, moves: u64| {
-            squares.contacts::<L>(role, moves & occupied.0, other, roles, rows);
-        };
-        if L::CONTACTS {
-            // Keep the two diagonals separate. A pawn defended by two
-            // pawns must contribute one contact for each origin.
-            contacts(rows, 0, forward(west, white));
-            contacts(rows, 0, forward(east, white));
-        }
-
         let mut record = |i: usize, sq: Square, reachable: u64| {
             moves[i] |= reachable;
             twice |= all & reachable;
             all |= reachable;
             rows.push(squares.piece::<L>(i, sq as usize ^ squares.flip));
-            contacts(rows, i, reachable);
             rows.push(ours.mobility::<L>(theirs, i, sq, reachable));
         };
         if L::DUEL {
@@ -613,11 +615,21 @@ impl Side {
                 add(4, board.queens, 9, attacks::queen_attacks);
             }
         }
-        contacts(rows, 5, zone);
+        if L::TARGETS {
+            squares.queenless_contacts(board, moves, all & occupied.0, other, rows);
+        } else if L::LINKS {
+            let mut add = |role: usize| {
+                squares.contacts::<L>(role, moves[role] & occupied.0, other, roles, rows)
+            };
+            add(0);
+            for role in 1..5 {
+                add(role);
+            }
+            add(5);
+        }
         rows.push(PIECE_SQUARE.row(5 * 128 + (king as usize ^ squares.flip ^ squares.flank)));
         Self {
             white,
-            files: ours.files,
             own,
             pawns,
             passers,
@@ -646,32 +658,6 @@ mod tests {
     use crate::bitboard::board;
 
     #[test]
-    fn a_pawn_that_can_challenge_a_knight_denies_an_outpost() {
-        for (fen, posts) in [("7k/8/8/3N4/2P5/8/8/K7", 1), ("7k/2p5/8/3N4/2P5/8/8/K7", 0)] {
-            let f = Features::extract(&board(fen), true, Profile::Attack);
-            assert!(
-                f.sides[0]
-                    .as_slice()
-                    .contains(&(KNIGHT_POSTS.row(posts * 8) as u16))
-            );
-        }
-    }
-
-    #[test]
-    fn a_safe_double_push_creates_a_rook_threat_for_either_color() {
-        for (fen, white, attacks) in [
-            ("7k/8/8/3r4/8/8/4P3/K7", true, 1),
-            ("k7/4p3/8/8/3R4/8/8/7K", false, 1),
-            ("7k/8/8/3r1p2/8/8/4P3/K7", true, 0), // f5 controls e4
-            ("7k/8/8/3r4/8/4B3/4P3/K7", true, 0), // e3 is blocked
-        ] {
-            let f = Features::extract(&board(fen), white, Profile::Attack);
-            let row = PAWN_THREATS.row(attacks * (16 + 4)) as u16;
-            assert!(f.sides[0].as_slice().contains(&row), "{fen}");
-        }
-    }
-
-    #[test]
     fn safe_rook_checks_exclude_squares_guarded_by_pawns() {
         for profile in [Profile::Attack, Profile::Queenless] {
             for (fen, checks) in [
@@ -683,6 +669,38 @@ mod tests {
                 assert!(f.sides[0].as_slice().contains(&row));
             }
         }
+    }
+
+    #[test]
+    fn non_pawn_material_keeps_the_values_of_both_sides() {
+        let b = board("4k3/2rp4/8/8/8/8/3P1P2/1NB1K3");
+        let f = Features::extract(&b, true, Profile::NoQueen);
+        for (side, (us, them)) in f.sides.iter().zip([(6, 5), (5, 6)]) {
+            let row = NON_PAWN_MATERIAL.row(us * 32 + them);
+            assert!(side.as_slice().contains(&(row as u16)));
+        }
+    }
+
+    #[test]
+    fn bishop_colors_are_relative_to_the_position() {
+        let index = |fen, white| {
+            let f = Features::extract(&board(fen), white, Profile::Attack);
+            f.sides[0]
+                .as_slice()
+                .iter()
+                .copied()
+                .map(usize::from)
+                .find(|i| (BISHOP_COLORS.start..BISHOP_COLORS.end).contains(i))
+                .unwrap()
+                - BISHOP_COLORS.start
+        };
+        let same = index("4kb2/8/8/8/8/8/8/2B1K3", true);
+        let opposite = index("2b1k3/8/8/8/8/8/8/2B1K3", true);
+        assert_eq!(same / 4, same % 4);
+        assert_ne!(opposite / 4, opposite % 4);
+        assert_eq!(same / 4, opposite / 4);
+        assert_eq!(same, index("2bk4/8/8/8/8/8/8/3K1B2", true));
+        assert_eq!(same, index("2b1k3/8/8/8/8/8/8/4KB2", false));
     }
 
     #[test]
@@ -879,7 +897,7 @@ mod tests {
     }
 
     #[test]
-    fn contacts_count_attackers_by_role_and_target_color_from_either_side() {
+    fn contacts_count_each_role_once_for_each_target_color() {
         // Both knights and the bishop cover the same pawn.
         for (fen, white, enemy) in [
             ("7k/8/8/8/8/2P5/8/KN1NB3", true, false),
@@ -888,7 +906,7 @@ mod tests {
             ("kn1nb3/8/2p5/8/8/8/8/7K", false, false),
         ] {
             let f = Features::extract(&board(fen), white, Profile::Attack);
-            for (attacker, n) in [(1, 2), (2, 1)] {
+            for attacker in [1, 2] {
                 let contacts = |pawn: usize| {
                     let index = (pawn * 6 + attacker) * 64 + Square::C3 as usize;
                     let row = CONTACTS.row(index) as u16;
@@ -898,14 +916,14 @@ mod tests {
                         .filter(|&&id| id == row)
                         .count()
                 };
-                assert_eq!(contacts(0), n * usize::from(!enemy));
-                assert_eq!(contacts(6), n * usize::from(enemy));
+                assert_eq!(contacts(0), usize::from(!enemy));
+                assert_eq!(contacts(6), usize::from(enemy));
             }
         }
     }
 
     #[test]
-    fn both_pawn_defenders_survive_mirroring() {
+    fn two_pawn_defenders_have_one_contact_under_mirroring() {
         let positions = [
             ("7k/8/8/8/8/2N5/1P1P4/K7", true),
             ("k7/8/8/8/8/5N2/4P1P1/7K", true),
@@ -916,21 +934,9 @@ mod tests {
             let features = Features::extract(&board(fen), white, Profile::Attack);
             let mut rows = features.sides[0].as_slice().to_vec();
             let id = CONTACTS.row(6 * 64 + Square::C3 as usize) as u16;
-            assert_eq!(rows.iter().filter(|&&row| row == id).count(), 2);
+            assert_eq!(rows.iter().filter(|&&row| row == id).count(), 1);
             rows.sort_unstable();
             assert_eq!(reference.get_or_insert_with(|| rows.clone()), &rows);
-        }
-    }
-
-    #[test]
-    fn rook_distance_tracks_both_rooks_from_the_pawn() {
-        for (fen, white) in [
-            ("7k/8/8/8/1P6/7r/1R6/K7", true),
-            ("k7/6r1/R7/6p1/8/8/8/7K", false),
-        ] {
-            let f = Features::extract(&board(fen), white, Profile::Rooks);
-            let id = ROOK_PAWN_DISTANCE.row(3 * 64 + 2 * 8 + 6);
-            assert!(f.sides[0].as_slice().contains(&(id as u16)));
         }
     }
 
@@ -966,15 +972,34 @@ mod tests {
     }
 
     #[test]
-    fn queenless_contacts_keep_target_color_and_multiplicity() {
+    fn queenless_contacts_preserve_target_color_and_group_defenders() {
         // Both white pawns protect the bishop, which attacks a black pawn.
         let b = board("6k1/8/8/8/1p6/2B5/1P1P4/K7");
         let f = Features::extract(&b, true, Profile::Queenless);
         let rows = f.sides[0].as_slice();
-        let defended = TARGETS.row(2 * 5 * 64 + Square::C3 as usize) as u16;
-        let attacked = TARGETS.row((5 * 5 + 2) * 64 + Square::B4 as usize) as u16;
-        assert_eq!(rows.iter().filter(|&&id| id == defended).count(), 2);
+        let defended = TARGETS.row((2 * 16 + 3) * 32 + (Square::C3 as usize >> 1)) as u16;
+        let attacked = TARGETS.row((8 * 16 + 9) * 32 + (Square::B4 as usize >> 1)) as u16;
+        assert_eq!(rows.iter().filter(|&&id| id == defended).count(), 1);
         assert!(rows.contains(&attacked));
+    }
+
+    #[test]
+    fn queenless_contacts_combine_distinct_attackers_on_both_sides() {
+        for (fen, white) in [
+            ("7k/8/8/8/8/2P5/1P6/K2N4", true),
+            ("k2n4/1p6/2p5/8/8/8/8/7K", false),
+        ] {
+            let f = Features::extract(&board(fen), white, Profile::Queenless);
+            let square = Square::C3 as usize / 2;
+            let has = |code: usize| {
+                f.sides[0]
+                    .as_slice()
+                    .contains(&(TARGETS.row(code * 32 + square) as u16))
+            };
+            // A pawn (0011) and knight (0101) both defend the c-pawn.
+            assert!(has(0b0111));
+            assert!(!has(0b0011) && !has(0b0101));
+        }
     }
 
     #[test]
@@ -1031,6 +1056,22 @@ mod tests {
         };
         assert!(supported(&clear));
         assert!(!supported(&blocked));
+    }
+
+    #[test]
+    fn two_attackers_can_overload_a_lone_defender() {
+        for (fen, gain) in [
+            ("7k/8/5n2/3r4/2P5/8/8/K7", 4),
+            ("7k/8/5n2/3r4/2P1P3/8/8/K7", 5),
+            ("7k/8/2p2n2/3r4/2P1P3/8/8/K7", 4),
+            ("7k/8/2p5/3r4/2B1B3/8/8/K7", 2),
+        ] {
+            assert_eq!(
+                Features::extract(&board(fen), true, Profile::Attack).capture,
+                gain,
+                "{fen}"
+            );
+        }
     }
 
     #[test]

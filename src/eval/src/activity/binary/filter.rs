@@ -50,24 +50,74 @@ fn material_contacts(keys: &[u32]) -> [[bool; 6]; 12] {
     available
 }
 
-// When both kings are on their home flanks, reflection puts ours on
-// a1–c1. Omit contacts with either king on an unreachable square.
-fn restrict_home_kings(keep: &mut [bool], mask: u32) {
-    keep[SHELTER.start + 3 * 512..SHELTER.end].fill(false);
-    if keep.len() != KING_PIECE_SQUARE.end {
-        return;
-    }
-    for (i, keep) in keep[CONTACTS.start..CONTACTS.end].iter_mut().enumerate() {
+// Files are reflected around our king. It lies on a–d, or a1–c1 on
+// routes requiring both kings on their home flanks.
+fn restrict_contacts(keep: &mut [bool], mask: u32) {
+    let home = matches!(mask, HOME | HOME_OPPOSITE);
+    for (i, row) in keep[CONTACTS.start..CONTACTS.end].iter_mut().enumerate() {
         let to = i % 64;
         let attacker = i / 64 % 6;
         let target = i / (6 * 64);
-        if attacker == 5 {
-            *keep &= to < 16 && to % 8 < 4;
+        *row &= match attacker {
+            0 => to >= 16,
+            5 if home => to < 16 && to % 8 < 4,
+            5 => to % 8 < 5,
+            _ => true,
+        };
+        *row &= match target {
+            0 | 6 => (8..56).contains(&to),
+            5 if home => to <= 2,
+            5 => to % 8 < 4,
+            11 if home => to >= 56 && mask & (1 << (to % 8)) != 0,
+            _ => true,
+        };
+    }
+}
+
+fn filter_attack_rows(keep: &mut [bool], profile: Profile, id: EvaluatorId, max_pawns: u32) {
+    // Double attacks are a subset of attacks. Every escape is unattacked.
+    for (i, row) in keep[KING_ZONE.start..KING_ZONE.end].iter_mut().enumerate() {
+        let (attacked, twice, escapes) = (i / 81, i / 9 % 9, i % 9);
+        *row = twice <= attacked && attacked + escapes <= 8;
+    }
+    let mask = id.king_buckets();
+    if profile.has_links() {
+        restrict_contacts(keep, mask);
+        for (i, row) in keep[QUEEN_MOBILITY.start..QUEEN_MOBILITY.end]
+            .iter_mut()
+            .enumerate()
+        {
+            // Safe queen moves in the king zone cannot exceed all safe moves.
+            *row = i / 32 <= i % 32;
         }
-        if target == 5 {
-            *keep &= to <= 2;
-        } else if target == 11 {
-            *keep &= to >= 56 && (mask & (1 << (to % 8))) != 0;
+        for (i, row) in keep[PAWN_BALANCE.start..PAWN_BALANCE.end]
+            .iter_mut()
+            .enumerate()
+        {
+            *row = (i / 16 / 9 + i / 16 % 9) <= max_pawns as usize;
+        }
+    }
+    for (i, flag) in keep[SHELTER.start..SHELTER.end].iter_mut().enumerate() {
+        *flag = (i % 512).count_ones() <= max_pawns;
+    }
+    let pst = if profile == Profile::Opening {
+        OPENING_SQUARE
+    } else {
+        KING_PIECE_SQUARE
+    };
+    if matches!(mask, HOME | HOME_OPPOSITE) {
+        keep[SHELTER.start + 3 * 512..SHELTER.end].fill(false);
+    }
+    for (bucket, rows) in keep[pst.start..pst.end]
+        .chunks_exact_mut(5 * 64)
+        .enumerate()
+    {
+        if mask & (1 << bucket) == 0 {
+            rows.fill(false);
+        } else {
+            // The first role in every king bucket is a pawn.
+            rows[..8].fill(false);
+            rows[56..64].fill(false);
         }
     }
 }
@@ -99,26 +149,7 @@ pub(super) fn checkpoint_rows(profile: Profile, route: Option<EvaluatorId>) -> V
     }
     let Some(id) = route else { return keep };
     if profile == Profile::Opening || profile.has_links() {
-        for (i, flag) in keep[SHELTER.start..SHELTER.end].iter_mut().enumerate() {
-            *flag = (i % 512).count_ones() <= max_pawns;
-        }
-        let pst = if profile == Profile::Opening {
-            OPENING_SQUARE
-        } else {
-            KING_PIECE_SQUARE
-        };
-        let mask = id.king_buckets();
-        if matches!(mask, HOME | HOME_OPPOSITE) {
-            restrict_home_kings(&mut keep, mask);
-        }
-        for (bucket, rows) in keep[pst.start..pst.end]
-            .chunks_exact_mut(5 * 64)
-            .enumerate()
-        {
-            if mask & (1 << bucket) == 0 {
-                rows.fill(false);
-            }
-        }
+        filter_attack_rows(&mut keep, profile, id, max_pawns);
     }
     let keys = id.material_keys();
     if keys.is_empty() {
@@ -142,21 +173,37 @@ pub(super) fn checkpoint_rows(profile: Profile, route: Option<EvaluatorId>) -> V
             }
         }
     }
-    // In the queenless target table, the king follows the rook.
-    let (mut row, roles): (usize, &[usize]) = if profile.has_links() {
-        (CONTACTS.start, &[0, 1, 2, 3, 4, 5])
-    } else if profile.full_rows() == TARGETS.end {
-        (TARGETS.start, &[0, 1, 2, 3, 5])
-    } else {
-        return keep;
-    };
-    for offset in [0, 6] {
-        for &to in roles {
-            for &from in roles {
-                if !possible[offset + to][from] {
+    if profile.has_links() {
+        let mut row = CONTACTS.start;
+        for target in possible {
+            for present in target {
+                if !present {
                     omit(row..row + 64);
                 }
                 row += 64;
+            }
+        }
+    } else if profile.full_rows() == TARGETS.end {
+        // Keep every reachable combination of queenless attackers.
+        let roles = [0, 1, 2, 3, 5]; // Pawn, knight, bishop, rook, king.
+        let codes = [0b0011, 0b0101, 0b1001, 0b0110, 0b1100];
+        for side in 0..2 {
+            for (target, role) in roles.into_iter().enumerate() {
+                let mut active = [false; 16];
+                active[0] = true;
+                for (attacker, code) in roles.into_iter().zip(codes) {
+                    if possible[side * 6 + role][attacker] {
+                        for i in 0..16 {
+                            active[i | code] |= active[i];
+                        }
+                    }
+                }
+                for (i, present) in active.into_iter().enumerate() {
+                    if !present {
+                        let row = TARGETS.row(((side * 8 + target) * 16 + i) * 32);
+                        omit(row..row + 32);
+                    }
+                }
             }
         }
     }
@@ -187,6 +234,19 @@ mod tests {
     }
 
     #[test]
+    fn saved_king_zone_counts_obey_the_eight_square_limit() {
+        let id = EvaluatorId::General(crate::GeneralId::Mid17To20FlanksClose2Q2R);
+        let rows = checkpoint_rows(Profile::Attack, Some(id));
+        let saved = |attacked: usize, twice: usize, free: usize| {
+            rows[KING_ZONE.row((attacked * 9 + twice) * 9 + free)]
+        };
+        assert!(saved(4, 4, 4));
+        assert!(saved(8, 0, 0));
+        assert!(!saved(4, 5, 0));
+        assert!(!saved(5, 0, 4));
+    }
+
+    #[test]
     fn home_king_restrictions_apply_to_both_ends_of_a_contact() {
         use crate::GeneralId::*;
         use shakmaty::Square::*;
@@ -209,6 +269,24 @@ mod tests {
     }
 
     #[test]
+    fn pawn_and_king_contacts_stop_at_their_relative_boundaries() {
+        use shakmaty::Square::*;
+        let mut rows = vec![true; CONTACTS.end];
+        restrict_contacts(&mut rows, u32::MAX);
+        let saved = |target: usize, attacker: usize, square| {
+            rows[CONTACTS.row((target * 6 + attacker) * 64 + square as usize)]
+        };
+        assert!(saved(6, 0, C3));
+        assert!(!saved(6, 0, C2));
+        assert!(!saved(0, 3, B1));
+        assert!(!saved(6, 3, B8));
+        assert!(saved(3, 5, E5));
+        assert!(!saved(3, 5, F5));
+        assert!(saved(5, 3, D4));
+        assert!(!saved(5, 3, E4));
+    }
+
+    #[test]
     fn saved_contacts_respect_both_colors_and_piece_multiplicity() {
         let rook_vs_bishop = 0x0100_0010;
         let contacts = material_contacts(&[rook_vs_bishop]);
@@ -226,8 +304,8 @@ mod tests {
         model.table = Rows::zeroed(profile.rows()).unwrap();
         let bishop = MOBILITY.row(64);
         let rook = MOBILITY.row(128);
-        let bishop_defends_rook = TARGETS.row((3 * 5 + 2) * 64);
-        let rook_takes_bishop = TARGETS.row(((5 + 2) * 5 + 3) * 64);
+        let bishop_defends_rook = TARGETS.row((3 * 16 + 9) * 32);
+        let rook_takes_bishop = TARGETS.row(((8 + 2) * 16 + 6) * 32);
         for row in [bishop, rook, bishop_defends_rook, rook_takes_bishop] {
             model.table[row].0[0] = 1;
         }
@@ -254,7 +332,7 @@ mod tests {
         let profile = Profile::Opening;
         let mut model = Activity::new(profile);
         model.table = Rows::zeroed(profile.rows()).unwrap();
-        let row = |bucket: usize| OPENING_SQUARE.row(bucket * 5 * 64);
+        let row = |bucket: usize| OPENING_SQUARE.row(bucket * 5 * 64 + 8);
         for bucket in 0..24 {
             model.table[row(bucket)].0[0] = 1;
         }

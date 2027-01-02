@@ -24,7 +24,6 @@ mod registry;
 mod rook_minor;
 #[cfg(feature = "scoring")]
 mod sample;
-mod see;
 mod single_pawn;
 #[cfg(feature = "training")]
 mod training;

@@ -78,6 +78,16 @@ impl Factors {
                     let rank = (i / 8 % 8).abs_diff(7 - bucket / 8);
                     i / 64 % 5 * 64 + rank * 8 + file
                 });
+                f.add(PAWN_BALANCE, 9 * 9, |i| i / 16);
+                f.add(PAWN_BALANCE, 17 * 16, |i| {
+                    (i / 16 / 9 + i / 16 % 9) * 16 + i % 16
+                });
+                f.add(QUEEN_MOBILITY, 32, |i| i % 32);
+                f.add(QUEEN_MOBILITY, 8, |i| i / 32);
+                f.add(KING_COVER, 9, |i| i % 9);
+                f.add(KING_COVER, 32, |i| i / 9);
+                f.add(EXCHANGES, 5 * 5 * 8, |i| i / 48 * 8 + i % 8);
+                f.add(EXCHANGES, 5 * 5 * 6, |i| i / 8);
                 f.add(CONTACTS, 12 * 6, |i| i / 64);
                 f.add(EXCHANGES, 5 * 5, |i| i / 48);
             }
@@ -86,16 +96,26 @@ impl Factors {
                 // Keep rank and passed status, then just one king's distance.
                 f.axes(PAWN_RANK_DISTANCE);
                 if profile == Profile::Queenless {
-                    f.add(TARGETS, 10 * 5, |i| i / 64);
+                    f.add(TARGETS, 13 * 16, |i| i / 32);
                 }
             }
         }
         if matches!(profile, Profile::Opening | Profile::Attack) {
+            // Fold the individual counts into the joint king-zone feature.
+            for divisor in [1, 9, 81] {
+                f.add(KING_ZONE, 9, |i| i / divisor % 9);
+            }
             // Pool mobility by role and its high bit (structure or long queen range).
             f.add(MOBILITY, 8, |i| i / 64 * 2 + ((i >> 4) & 1));
         }
         // Pawn flags by rank, irrespective of file.
         f.add(PAWN_STATE, 8 * 64, |i| i / 512 * 64 + i % 64);
+        if !matches!(profile, Profile::Opening | Profile::Attack) {
+            // The pawn state already encodes its square. Learn both axes
+            // independently during training and fold them into that row.
+            f.add(PAWN_STATE, 64, |i| i / 64);
+            f.add(PAWN_STATE, 64, |i| i % 64);
+        }
         // Learn each adjacent file pair even when the full wing is rare.
         for file in 0..3 {
             f.add(PAWN_WING, 16, |wing| {

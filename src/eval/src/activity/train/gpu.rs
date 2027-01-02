@@ -1,4 +1,4 @@
-//! ACT5 quantization-aware training. Overlap feature extraction for the
+//! ACT6 quantization-aware training. Overlap feature extraction for the
 //! next Parquet window with the current window's CUDA updates.
 mod cuda;
 mod factors;
@@ -20,10 +20,11 @@ struct Item {
     material: i16,
     capture: i16,
     target: f32,
+    weight: f32,
     slope: f32,
     scale: f32,
 }
-const _: () = assert!(size_of::<Item>() == 24);
+const _: () = assert!(size_of::<Item>() == 28);
 
 #[derive(Default)]
 struct Data {
@@ -36,6 +37,7 @@ impl Data {
         &mut self,
         f: &mut Features,
         s: &Sample,
+        weight: u32,
         profile: Profile,
         factors: &Factors,
         limit: i32,
@@ -49,9 +51,28 @@ impl Data {
             material: f.material.try_into().unwrap(),
             capture: f.capture.try_into().unwrap(),
             target: s.search_cp.clamp(-limit, limit) as f32,
+            weight: weight as f32,
             slope: s.wdl_scale() as f32,
             scale: UNITS / s.units_per_pawn as f32,
         });
+    }
+}
+
+// Keep one in four decisive endings when the material lead agrees with
+// the search. Weight the retained examples by the inverse sampling rate.
+const DECISIVE_STRIDE: u32 = 4;
+const DECISIVE_GAP: i32 = 2;
+
+fn sample_weight(s: &Sample, limit: i32) -> u32 {
+    if s.search_cp.abs() < limit || (s.board.white | s.board.black).count_ones() > 16 {
+        return 1;
+    }
+    let gap = s.board.material_balance();
+    let us = if s.white_to_move { gap } else { -gap };
+    if us * s.search_cp.signum() >= DECISIVE_GAP {
+        DECISIVE_STRIDE
+    } else {
+        1
     }
 }
 
@@ -68,8 +89,12 @@ fn prepare(
     for s in &samples {
         let id = s.board.evaluator_id().index();
         if let Some(route) = lookup[id] {
+            let weight = sample_weight(s, limit);
+            if weight > 1 && !rngs[route].next().is_multiple_of(weight) {
+                continue;
+            }
             counts[id] += 1;
-            buckets[route].push(s);
+            buckets[route].push((s, weight));
         }
     }
     for (rows, rng) in buckets.iter_mut().zip(rngs) {
@@ -83,7 +108,7 @@ fn prepare(
         .map(|((rows, &profile), hash)| {
             let factors = Factors::get(profile);
             // Hash the samples in the same order in which they reach the GPU.
-            for row in &rows {
+            for &(row, _) in &rows {
                 TrainingData::hash_sample(hash, row);
             }
             rows.par_chunks(CHUNK)
@@ -93,8 +118,8 @@ fn prepare(
                         items: Vec::with_capacity(rows.len()),
                         ids: Vec::with_capacity(rows.len() * 100),
                     };
-                    for &s in rows {
-                        data.push(&mut f, s, profile, factors, limit);
+                    for &(s, weight) in rows {
+                        data.push(&mut f, s, weight, profile, factors, limit);
                     }
                     debug_assert!(data.ids.iter().all(|&id| usize::from(id) < factors.rows));
                     data
@@ -122,9 +147,10 @@ impl<const W: usize> Model<W> {
 
 const CHUNK: usize = 16_384;
 const MIN_BATCH: usize = 16;
-const EMA_DECAY: f32 = 0.6;
+const EMA_DECAY: f32 = 0.92;
+const NEGATIVE_GRADIENT: f32 = 0.05;
 const RATE_FLOOR: f32 = 0.025;
-const DECAY: f32 = 1.75;
+const DECAY: f32 = 1.36;
 
 pub(in crate::activity) enum Target<'a> {
     Wide(&'a mut Activity),
@@ -255,7 +281,9 @@ impl<'a> TrainingBatch<'a> {
                     Target::Narrow(_) => NARROW_WIDTH,
                 };
                 let mut parameters = toml::toml! {
-                    format = "ACT5"
+                    format = "ACT6"
+                    negative_gradient = (decimal(NEGATIVE_GRADIENT))
+                    activation = "clipped_square"
                     profile = (format!("{:?}",route.profile))
                     width = (width)
                     hidden = (HIDDEN)
@@ -274,6 +302,8 @@ impl<'a> TrainingBatch<'a> {
                     seed = (seed)
                     shuffle_seed = (seed.wrapping_add(route.id.index() as u64))
                     limit_cp = (limit)
+                    decisive_endgame_stride = (DECISIVE_STRIDE)
+                    decisive_endgame_gap = (DECISIVE_GAP)
                     beta1 = (decimal(schedule.beta1))
                     beta2 = (decimal(schedule.beta2))
                     table_decay = (decimal(schedule.table_decay))
@@ -444,9 +474,51 @@ fn cold_training_seeds_only_the_dense_layer() {
 }
 
 #[test]
+fn decisive_sampling_requires_a_material_lead_for_the_predicted_winner() {
+    let mut s = Sample::test("8/4k3/8/8/2PP4/8/4K3/8 w", 300);
+    assert_eq!(sample_weight(&s, 300), DECISIVE_STRIDE);
+    s.white_to_move = false;
+    assert_eq!(sample_weight(&s, 300), 1);
+    s.search_cp = -301;
+    assert_eq!(sample_weight(&s, 300), DECISIVE_STRIDE);
+    s.search_cp = -299;
+    assert_eq!(sample_weight(&s, 300), 1);
+    let one = Sample::test("8/4k3/8/8/3P4/8/4K3/8 w", 301);
+    assert_eq!(sample_weight(&one, 300), 1);
+    let opening = Sample::test("rnb1kbnr/pppppppp/8/8/8/8/PPPPPPPP/RNBQKBNR w", 401);
+    assert_eq!(sample_weight(&opening, 300), 1);
+}
+
+#[test]
+fn only_retained_examples_count_towards_a_fit() {
+    let s = Sample::test("8/4k3/8/8/2PP4/8/4K3/8 w", 320);
+    let mut lookup = vec![None; EvaluatorId::all().count()];
+    let id = s.board.evaluator_id().index();
+    lookup[id] = Some(0);
+    let mut hashes = [blake3::Hasher::new()];
+    let (routes, counts) = prepare(
+        vec![s; 128],
+        &lookup,
+        &[Profile::Pawns],
+        &mut [Random(77)],
+        &mut hashes,
+        300,
+    );
+    let items = &routes[0][0].items;
+    assert!((1..128).contains(&items.len()));
+    assert_eq!(counts[id], items.len() as u64);
+    let mut hash = blake3::Hasher::new();
+    for item in items {
+        assert_eq!(item.weight, DECISIVE_STRIDE as f32);
+        TrainingData::hash_sample(&mut hash, &s);
+    }
+    assert_eq!(hashes[0].finalize(), hash.finalize());
+}
+
+#[test]
 fn parallel_feature_extraction_preserves_shuffled_batches() {
     let mut lookup = vec![None; EvaluatorId::all().count()];
-    let mut sample = Sample::test("8/2p4p/3k4/1pPP4/1P3P2/P3K3/8/8 w", 0);
+    let mut sample = Sample::test("8/2p1pp1p/3k4/1pPP4/1P3P2/P3K3/8/8 w", 0);
     let id = sample.board.evaluator_id().index();
     lookup[id] = Some(0);
     let rows: Vec<_> = (0..CHUNK + 1)

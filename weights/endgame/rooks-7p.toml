@@ -1,4 +1,4 @@
-hash = "44dadb69f2a143b566a511d02f22c7028ed122b69120f482fed291352f963685"
+hash = "ed2815406875778dca36dcbb739bea6ca25f7c73a290b212f3ba85cc1fff8e3f"
 
 [[history]]
 evaluator = "endgame/rooks-7p"
@@ -6,44 +6,46 @@ kind = "fit"
 
 [history.training]
 warm = false
-positions = 192051
-elapsed_ns = 133983212
+positions = 108799
+elapsed_ns = 82033775
 
 [history.data]
 source = "data/positions"
-samples_blake3 = "3721c532eef99d7bf274733dd044ee737b39b9b981e1346c71baf4579099ee47"
-group_positions = 192051
-group = ["endgame/rooks-7p"]
+samples_blake3 = "9cde482a2602ed470f0bd0a45f6b18b1d1b609f8023b19dec0ba4d684ec295e8"
 split = "train"
 start = 0
-stride = 24
+stride = 18
 train_positions = 12543989990
 window_positions = 4000000
 
 [history.parameters]
-batch_size = 256
+activation = "clipped_square"
+batch_size = 192
 beta1 = 0.8
-beta2 = 0.95
+beta2 = 0.988
 capture = 0.1
 chunk_positions = 16384
 cross_range = 0.7
-decay = 1.75
+decay = 1.36
+decisive_endgame_gap = 2
+decisive_endgame_stride = 4
 dense_epsilon = 0.00000001
-dense_multiplier = 4.0
-ema_decay = 0.6
+dense_multiplier = 24.0
+ema_decay = 0.92
 ema_warmup = true
-format = "ACT5"
-hidden = 16
+format = "ACT6"
+hidden = 8
 hidden_bias = 0.25
 initial_table = "zero"
 initialization = "mirrored"
 input_bias = 0.3
 limit_cp = 300
 material = 0.2
-method = "pretrain"
+method = "cuda"
 min_batch = 16
+negative_gradient = 0.05
 profile = "Rooks"
-rate = 0.00054
+rate = 0.00025
 rate_floor = 0.025
 schedule = "cold"
 seed = 624
@@ -53,34 +55,3 @@ table_epsilon = 0.0000125
 target_batches = 32
 tempo = 0.1
 width = 64
-
-[[history]]
-evaluator = "endgame/rooks-7p"
-parent_hash = "b9d63af054eaea1205ecf3a8be0d86a2afa996805add4d6d31e822837b7b49c2"
-kind = "fit"
-
-[history.training]
-warm = true
-positions = 3107
-elapsed_ns = 9410284
-
-[history.data]
-source = "data/positions"
-samples_blake3 = "af1c9041a8e802e2e895bdc405698c45abcba8ec57621e8d49630ea83a2c9460"
-split = "train"
-train_positions = 9000000
-
-[history.parameters]
-damping = 0.3
-hidden = 8
-iterations = 20
-label_mix = 0.15
-limit_cp = 300
-max_step = 0.3
-method = "distill"
-min_weight = 0.02
-momentum = 0.65
-prior_count = 256
-rate = 0.24
-ridge = 0.001
-ridge_scale = 30.0

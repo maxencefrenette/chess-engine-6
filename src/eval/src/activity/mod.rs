@@ -82,12 +82,11 @@ impl<const W: usize> Clone for Rows<W> {
     }
 }
 
-// Consecutive inputs share a multiply-add. The two views have W/2
-// pairs each, with the moving player's pairs first.
+// One contiguous dot product per hidden unit, with the moving side first.
 #[derive(Clone)]
 #[repr(align(64))]
 struct Head<const W: usize> {
-    weights: [[[i16; 2]; HIDDEN]; W],
+    weights: [[[i16; W]; 2]; HIDDEN],
     bias: [f32; HIDDEN],
     output: [f32; HIDDEN],
 }
@@ -125,7 +124,7 @@ impl<const W: usize> Model<W> {
             bias: Row([0; W]),
             cross: Row([0; W]),
             head: Box::new(Head {
-                weights: [[[0; 2]; HIDDEN]; W],
+                weights: [[[0; W]; 2]; HIDDEN],
                 bias: [0.; HIDDEN],
                 output: [0.; HIDDEN],
             }),
@@ -217,10 +216,12 @@ mod tests {
     fn bishop_pair() -> Activity {
         let mut model = Activity::new(Profile::Attack);
         model.table = Rows::zeroed(model.profile.rows()).unwrap();
-        model.table[layout::BISHOPS.row(2)].0[0] = (INPUT_SCALE / 2) as i8;
+        for other in 0..4 {
+            model.table[layout::BISHOP_COLORS.row(3 * 4 + other)].0[0] = (INPUT_SCALE / 2) as i8;
+        }
         let head = &mut model.head;
-        head.weights[0][0][0] = 2 * WEIGHT_SCALE as i16;
-        head.weights[WIDTH / 2][0][0] = -2 * WEIGHT_SCALE as i16;
+        head.weights[0][0][0] = 4 * WEIGHT_SCALE as i16;
+        head.weights[0][1][0] = -4 * WEIGHT_SCALE as i16;
         head.bias[0] = 1.0;
         head.output[0] = 1.0;
         model.offset = -1.0;
