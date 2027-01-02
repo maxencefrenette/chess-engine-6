@@ -1,0 +1,62 @@
+hash = "9520d7164e610bf4b98936c6f142a27815cd4e59b6621efe7bd5ebdcd5bd7469"
+
+[[history]]
+evaluator = "endgame/rnvr/1-3p"
+kind = "fit"
+
+[history.training]
+warm = false
+positions = 3730077
+elapsed_ns = 2419566944
+
+[history.data]
+source = "data/positions"
+samples_blake3 = "fed623d656b8cb4fe7b22c5e9225e074cbef713dcb083a2cc5963e60e46d967a"
+split = "train"
+start = 0
+stride = 18
+train_positions = 12543989990
+window_positions = 4000000
+
+[history.parameters]
+activation = "clipped_square"
+batch_size = 192
+beta1 = 0.8
+beta2 = 0.988
+capture = 0.1
+center_gain = 2.0
+center_limit_pawns = 0.4
+chunk_positions = 16384
+cross_range = 0.7
+decay = 1.36
+decisive_endgame_gap = 2
+decisive_endgame_stride = 4
+dense_epsilon = 0.00000001
+dense_multiplier = 24.0
+ema_decay = 0.92
+ema_warmup = true
+format = "ACT7"
+hidden = 8
+hidden_bias = 0.25
+hidden_slope = 0.1
+initial_table = "zero"
+initialization = "mirrored"
+input_bias = 0.3
+input_scale = 256
+limit_cp = 300
+material = 0.2
+method = "cuda"
+min_batch = 16
+profile = "Attack"
+rate = 0.00025
+rate_floor = 0.025
+recipe = "default"
+schedule = "cold"
+score_gradient = "straight_through"
+seed = 624
+shuffle_seed = 640
+table_decay = 0.1
+table_epsilon = 0.0000125
+target_batches = 32
+tempo = 0.1
+width = 64

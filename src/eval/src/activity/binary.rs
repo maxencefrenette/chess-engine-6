@@ -68,7 +68,7 @@ impl Profile {
     // Only pawn-state rows use a different page order in search.
     fn slots(self) -> impl Iterator<Item = (usize, usize)> {
         self.row_ids().enumerate().map(move |(slot, id)| {
-            if !matches!(self, Self::Pawns | Self::RookPawns)
+            if !matches!(self, Self::Pawns | Self::PiecePawns)
                 && (PAWN_STATE.start..PAWN_STATE.end).contains(&id)
             {
                 let i = id - PAWN_STATE.start;
@@ -111,7 +111,7 @@ impl Profile {
     fn header<const W: usize, const H: usize>(self) -> [u8; 8] {
         let kind = match self {
             Self::Pawns => b'P',
-            Self::RookPawns => b'D',
+            Self::PiecePawns => b'D',
             Self::Opening => b'O',
             Self::Minors => b'M',
             Self::TwoEach | Self::ThreeEach | Self::Queenless => b'E',
@@ -122,11 +122,11 @@ impl Profile {
             b'A',
             b'C',
             b'T',
-            b'6',
+            b'7',
             kind,
             W as u8,
             H as u8,
-            super::INPUT_SCALE as u8,
+            super::INPUT_SCALE.ilog2() as u8,
         ]
     }
 }
@@ -305,7 +305,7 @@ mod tests {
     fn each_profile_maps_checkpoint_rows_to_distinct_slots() {
         use Profile::*;
         for profile in [
-            Pawns, RookPawns, Opening, Attack, NoQueen, Queens, QueenRook, QueenMinor, RookBishop,
+            Pawns, PiecePawns, Opening, Attack, Imbalanced, NoQueen, Queens, QueenRook, RookBishop,
             RookKnight, Queenless, Minors, TwoEach, ThreeEach, Rooks,
         ] {
             let mut used = vec![false; profile.rows()];

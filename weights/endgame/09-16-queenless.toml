@@ -1,0 +1,62 @@
+hash = "1d6c80df33b9a294b7abc7fa5ad87f822b0e97a93dde7b155ef417a9fc6ecb49"
+
+[[history]]
+evaluator = "endgame/09-16-queenless"
+kind = "fit"
+
+[history.training]
+warm = false
+positions = 32243077
+elapsed_ns = 20914925699
+
+[history.data]
+source = "data/positions"
+samples_blake3 = "fe17acc02afdb06aba06ab12af7045c16a605603862922a967bc9448899f7557"
+split = "train"
+start = 0
+stride = 18
+train_positions = 12543989990
+window_positions = 4000000
+
+[history.parameters]
+activation = "clipped_square"
+batch_size = 192
+beta1 = 0.8
+beta2 = 0.988
+capture = 0.1
+center_gain = 2.0
+center_limit_pawns = 0.4
+chunk_positions = 16384
+cross_range = 0.7
+decay = 1.36
+decisive_endgame_gap = 2
+decisive_endgame_stride = 4
+dense_epsilon = 0.00000001
+dense_multiplier = 12.0
+ema_decay = 0.92
+ema_warmup = true
+format = "ACT7"
+hidden = 8
+hidden_bias = 0.25
+hidden_slope = 0.1
+initial_table = "zero"
+initialization = "mirrored"
+input_bias = 0.3
+input_scale = 256
+limit_cp = 300
+material = 0.2
+method = "cuda"
+min_batch = 16
+profile = "Attack"
+rate = 0.00017
+rate_floor = 0.025
+recipe = "common_endgames"
+schedule = "cold"
+score_gradient = "straight_through"
+seed = 624
+shuffle_seed = 645
+table_decay = 0.1
+table_epsilon = 0.0000125
+target_batches = 32
+tempo = 0.1
+width = 64

@@ -1,4 +1,4 @@
-hash = "27f24e6b964589e834aa5a77a475f4b8f6e196b105b42b50f5790514bd07f058"
+hash = "987864f3e53049614432e754694951f51d0032212a74905d6d77f29c3ac5e893"
 
 [[history]]
 evaluator = "endgame/rooks/KRPPPvKR"
@@ -6,12 +6,12 @@ kind = "fit"
 
 [history.training]
 warm = false
-positions = 479823
-elapsed_ns = 361783586
+positions = 478404
+elapsed_ns = 310323487
 
 [history.data]
 source = "data/positions"
-samples_blake3 = "6ad42c10499df381ab483a5b6382052b21ade8ec64fe9b75e3dd4e93c6081c5a"
+samples_blake3 = "bac96aabb303fbc89267246452810f7ff59bfb3018a91c8305e83c783b378344"
 split = "train"
 start = 0
 stride = 18
@@ -24,6 +24,8 @@ batch_size = 192
 beta1 = 0.8
 beta2 = 0.988
 capture = 0.1
+center_gain = 2.0
+center_limit_pawns = 0.4
 chunk_positions = 16384
 cross_range = 0.7
 decay = 1.36
@@ -33,23 +35,26 @@ dense_epsilon = 0.00000001
 dense_multiplier = 24.0
 ema_decay = 0.92
 ema_warmup = true
-format = "ACT6"
+format = "ACT7"
 hidden = 8
 hidden_bias = 0.25
+hidden_slope = 0.1
 initial_table = "zero"
 initialization = "mirrored"
 input_bias = 0.3
+input_scale = 256
 limit_cp = 300
 material = 0.2
 method = "cuda"
 min_batch = 16
-negative_gradient = 0.05
-profile = "Rooks"
+profile = "PiecePawns"
 rate = 0.00025
 rate_floor = 0.025
+recipe = "default"
 schedule = "cold"
+score_gradient = "straight_through"
 seed = 624
-shuffle_seed = 1101
+shuffle_seed = 652
 table_decay = 0.1
 table_epsilon = 0.0000125
 target_batches = 32

@@ -25,12 +25,28 @@ beta1 = 0.9
 beta2 = 0.995
 table_decay = 0.0
 
-# Named recipes override the phase stride and cold/warm defaults by exact path.
-# [recipes.pawns]
-# evaluators = ["endgame/pawns"]
-# stride = 12
-# cold.batch_size = 96
-# warm.rate = 0.00004
+[recipes.early]
+evaluators = [
+    "openings/26-32-equal",
+    "openings/26-32-pawn-gap",
+    "openings/26-32-piece-gap",
+    "middlegame/17-25-queenless-close",
+    "middlegame/17-25-queenless-wide",
+    "middlegame/17-25-queens-close",
+    "middlegame/17-25-queens-wide",
+]
+cold.rate = 0.00016
+cold.dense_multiplier = 10.0
+
+[recipes.common_endgames]
+evaluators = [
+    "endgame/09-16-queenless",
+    "endgame/09-16-queens",
+    "endgame/rook-and-minor",
+    "endgame/rooks/5-16p",
+]
+cold.rate = 0.00017
+cold.dense_multiplier = 12.0
 
 [trees]
 train_positions = 27000000

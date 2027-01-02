@@ -12,7 +12,7 @@ use cudarc::{
 };
 use std::sync::Arc;
 
-const _: () = assert!(INPUT_SCALE == 128 && WEIGHT_SCALE == 4096);
+const _: () = assert!(WEIGHT_SCALE == 4096);
 
 #[derive(Clone, Copy, PartialEq, Eq, Hash)]
 pub(super) struct Shape {
@@ -166,7 +166,10 @@ impl Gpu {
             CompileOptions {
                 options: vec![
                     "--use_fast_math".into(),
-                    format!("-DNEGATIVE_GRADIENT={NEGATIVE_GRADIENT:?}f"),
+                    format!("-DHIDDEN_SLOPE={HIDDEN_SLOPE:?}f"),
+                    format!("-DINPUT_SCALE={INPUT_SCALE}.f"),
+                    format!("-DCENTER_GAIN={CENTER_GAIN:?}f"),
+                    format!("-DCENTER_LIMIT={CENTER_LIMIT:?}f"),
                     format!("-DW={}", shape.width),
                     format!("-DH={}", shape.hidden),
                 ],
@@ -363,7 +366,7 @@ fn batches_cover_even_tiny_batches_and_fit_the_scratch_buffers() {
 #[test]
 #[ignore = "requires NVIDIA GPU, NVRTC and cuBLAS"]
 fn cuda_projection_agrees_with_integer_evaluation() -> Result<()> {
-    check_projection::<64, 8>(
+    check_projection::<64, 4>(
         Profile::Opening,
         &[
             "rnbqkbnr/pppppppp/8/8/8/8/PPPPPPPP/RNBQKBNR",
@@ -374,14 +377,25 @@ fn cuda_projection_agrees_with_integer_evaluation() -> Result<()> {
         Profile::Attack,
         &["r3k2r/5pp1/1np1b2p/4p3/2B1P2Q/1P3N2/P4PPP/3R2K1"],
     )?;
+    check_projection::<64, 8>(
+        Profile::Imbalanced,
+        &[
+            "r2q1rk1/ppp2ppp/4n3/8/3P4/2B5/PPPP1PPP/R2Q1RK1",
+            "6k1/8/b7/8/8/R7/8/R5K1",
+        ],
+    )?;
     check_projection::<64, 8>(Profile::Queenless, &["6k1/8/8/8/1p6/2B5/1P1P4/K2N4"])?;
-    check_projection::<32, 8>(
+    check_projection::<64, 8>(
         Profile::Pawns,
         &["3k4/7p/P7/8/8/8/8/K7", "8/2p4p/3k4/1pPP4/1P3P2/P3K3/8/8"],
     )?;
     check_projection::<32, 8>(
-        Profile::RookPawns,
+        Profile::PiecePawns,
         &["1r5k/3p4/8/8/4P3/8/5K2/R7", "7k/2P5/8/3K4/2r5/8/8/R7"],
+    )?;
+    check_projection::<64, 8>(
+        Profile::PiecePawns,
+        &["2b3k1/1p3p2/8/8/3P4/P7/8/1N2K3", "7k/8/8/3q4/8/3R4/6P1/4K3"],
     )?;
     let positions = &["6k1/8/8/8/1p6/2B5/1P1P4/K2N4"];
     check_projection::<32, 4>(Profile::Queenless, positions)?;

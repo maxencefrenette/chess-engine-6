@@ -141,12 +141,7 @@ fn selected_material(ids: &[EvaluatorId]) -> Vec<u32> {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use chess_eval::{
-        EvaluatorId::{General, Narrow, Queenless},
-        GeneralId::*,
-        NarrowId,
-        QueenlessId::*,
-    };
+    use chess_eval::{ActivityId::*, EvaluatorId::Activity};
     use polars::prelude::*;
 
     #[test]
@@ -169,59 +164,54 @@ mod tests {
     fn exact_names_select_one_evaluator_and_wildcards_select_children() {
         let available: Vec<_> = EvaluatorId::trainable().collect();
         let family = Targets::resolve("endgame/bvn/*", &available).unwrap();
-        assert!(family.contains(&Queenless(KNPvKB)));
-        assert!(!family.contains(&Queenless(BishopKnight)));
-        assert_eq!(
-            Targets::resolve("endgame/bvn", &available).unwrap(),
-            [Queenless(BishopKnight)]
-        );
-        let name = "openings/25-32-unequal-material";
-        assert_eq!(Targets::resolve(name, &available).unwrap().len(), 1);
-        let children = Targets::resolve(&format!("{name}-*"), &available).unwrap();
-        assert!(children.len() > 1);
-        assert!(children.iter().all(|id| id.name() != name));
-        assert_eq!(
-            Targets::source("endgame/bvn").unwrap(),
-            Queenless(BishopKnight)
-        );
-        assert!(Targets::source("KBPvKBP").is_err());
+        assert!(family.contains(&Activity(BishopKnightFew)));
+        assert!(family.contains(&Activity(BishopKnight)));
+        for id in family {
+            assert_eq!(Targets::resolve(id.name(), &available).unwrap(), [id]);
+            assert_eq!(Targets::source(id.name()).unwrap(), id);
+        }
+        let openings = Targets::resolve("openings/26-32-*", &available).unwrap();
+        assert!(openings.len() > 1);
+        assert!(openings.iter().all(|id| id.name().starts_with("openings/")));
+        assert!(Targets::source("endgame/bvn").is_err());
     }
 
     #[test]
     fn phases_select_only_their_own_weight_files() {
         let available: Vec<_> = EvaluatorId::trainable().collect();
         let endgames = Targets::resolve("endgame", &available).unwrap();
-        assert!(endgames.contains(&Narrow(NarrowId::KRPvKR)));
-        assert!(endgames.contains(&Queenless(End9To10CloseQueenless)));
-        assert!(!endgames.contains(&General(Mid17To18CloseTwoQueens)));
+        assert!(endgames.contains(&Activity(KRPvKR)));
+        assert!(endgames.contains(&Activity(EndQueenless)));
+        assert!(!endgames.contains(&Activity(MiddleQueensClose)));
         assert_eq!(
             Targets::resolve("endgame/rooks/KRPvKR", &available).unwrap(),
-            [Narrow(NarrowId::KRPvKR)]
+            [Activity(KRPvKR)]
         );
         assert_eq!(
             Targets::resolve("KRPvKR", &available).unwrap(),
-            [Narrow(NarrowId::KRPvKR)]
+            [Activity(KRPvKR)]
         );
         let rooks = Targets::resolve("endgame/rooks/*", &available).unwrap();
-        assert!(!rooks.contains(&Queenless(Rooks8PlusP)));
-        assert!(
-            Targets::resolve("endgame/rooks-*", &available)
-                .unwrap()
-                .contains(&Queenless(Rooks8PlusP))
-        );
-        assert!(rooks.contains(&Queenless(KRPPvKRP)));
+        assert!(rooks.contains(&Activity(Rooks)));
+        assert!(rooks.contains(&Activity(KRPPvKRP)));
         assert!(rooks.iter().all(|id| id.material_keys() == [0x0100_0100]));
-        assert!(Targets::resolve("endgame/rook", &available).is_err());
+        assert!(Targets::resolve("endgame/roo", &available).is_err());
         assert!(Targets::resolve("end", &available).is_err());
     }
 
     #[test]
-    fn exact_endgames_select_material_and_piece_count() {
+    fn endgames_select_material_and_piece_count() {
         let rows =
             df!("material"=>[0x0100_0100i64,0x0100_0100,0x1000_1000,0x0110_0110,0x0110_0101],
                    "piece_count"=>[7i64,8,5,10,10])
             .unwrap();
-        for id in [Queenless(KRPPvKRP), General(KQPvKQ), Queenless(KRBPPvKRBPP)] {
+        for (id, expected) in [
+            (Activity(KRPPvKRP), 1),
+            (Activity(KRPPvKRPP), 1),
+            (Activity(Rooks), 0),
+            (Activity(QueensFew), 1),
+            (Activity(RookAndMinor), 2),
+        ] {
             let (lo, hi) = id.piece_range();
             let selected = rows
                 .clone()
@@ -234,7 +224,7 @@ mod tests {
                 )
                 .collect()
                 .unwrap();
-            assert_eq!(selected.height(), 1);
+            assert_eq!(selected.height(), expected);
         }
     }
 
@@ -244,7 +234,7 @@ mod tests {
             df!("material" => [0i64, 0x0001_0001, 0x0010_0001, 0x0010_0010, 0x0100_0100]).unwrap();
         for (id, expected) in [
             (EvaluatorId::Draw, 5),
-            (General(Equal0P), 5),
+            (Activity(SmallQueens), 5),
             (EvaluatorId::MinorDuel, 3),
         ] {
             let filter = Targets(vec![id]).material_predicate();
@@ -262,19 +252,57 @@ mod tests {
 
     #[test]
     fn material_filter_uses_the_union_until_a_route_is_unrestricted() {
-        let mut ids = vec![
-            Queenless(KRPPvKRP),
-            General(KQPvKQ),
-            Narrow(NarrowId::KRPvKR),
-        ];
+        let mut ids = vec![Activity(KRPPvKRP), Activity(QueensFew), Activity(KRPvKR)];
         assert_eq!(selected_material(&ids), [0x0100_0100, 0x1000_1000]);
-        ids.push(General(OpeningEqualPawns));
+        ids.push(Activity(OpeningEqual));
         assert!(selected_material(&ids).is_empty());
     }
 
     #[test]
+    fn partition_filters_never_exclude_a_routed_position() {
+        // Combine subsets of the starting pieces with every pair of pawn counts.
+        // A too-narrow predicate would silently drop training and validation rows.
+        for back in 0..=u16::MAX {
+            if back & 0x1010 != 0x1010 {
+                continue; // both kings
+            }
+            let pieces = u64::from(back & 255) | (u64::from(back >> 8) << 56);
+            let role = |mask: u64| pieces & (mask | mask << 56);
+            for a in 0..=8 {
+                for b in 0..=8 {
+                    let pawns = ((1u64 << a) - 1) << 8 | ((1u64 << b) - 1) << 48;
+                    let board = chess_eval::EvalBoard {
+                        white: (pieces | pawns) & 0xffff,
+                        black: (pieces | pawns) & (0xffff << 48),
+                        pawns,
+                        knights: role(0x42),
+                        bishops: role(0x24),
+                        rooks: role(0x81),
+                        queens: role(0x08),
+                        kings: role(0x10),
+                    };
+                    let id = board.evaluator_id();
+                    let (lo, hi) = id.piece_range();
+                    let count = (pieces | pawns).count_ones();
+                    assert!((lo..=hi).contains(&count), "{id:?}, {count}");
+                    let keys = id.material_keys();
+                    if !keys.is_empty() {
+                        let material = crate::Position {
+                            board,
+                            white_to_move: true,
+                            score: 0,
+                        }
+                        .material();
+                        assert!(keys.contains(&material), "{id:?}, {material:#x}");
+                    }
+                }
+            }
+        }
+    }
+
+    #[test]
     fn mixed_selection_keeps_disjoint_piece_ranges() {
-        let targets = Targets(vec![Queenless(KRPPvKRP), General(OpeningEqualPawns)]);
+        let targets = Targets(vec![Activity(KRPPvKRP), Activity(OpeningEqual)]);
         assert!(targets.partition_filter(7).is_some());
         assert!(targets.partition_filter(15).is_none());
         assert!(targets.partition_filter(32).is_some());

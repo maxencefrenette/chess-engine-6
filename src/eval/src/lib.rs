@@ -38,17 +38,15 @@ pub use sample::total_error;
 pub use sample::{Sample, boards, samples, wdl_cross_entropy, win_rate_params};
 
 use activity::Instance;
-pub use registry::{EvaluatorId, GeneralId, NarrowId, QueenlessId, SinglePawnId};
+pub use registry::{ActivityId, EvaluatorId, SinglePawnId};
 use std::sync::LazyLock;
 
 /// Opaque to C++. Rust owns the evaluator instances for the process lifetime.
 #[derive(Clone)]
 pub struct EvalState {
-    general: Box<[Instance]>,
-    queenless: Box<[Instance]>,
+    activity: Box<[Instance]>,
     rvb: rook_minor::RookMinor,
     rvn: rook_minor::RookMinor,
-    narrow: Box<[Instance]>,
     single_pawn: Box<[single_pawn::SinglePawn]>,
 }
 
@@ -92,12 +90,10 @@ pub trait Evaluator: Send + Sync {
 impl EvalState {
     pub fn evaluator(&self, id: EvaluatorId) -> &dyn Evaluator {
         match id {
-            EvaluatorId::Queenless(id) => &self.queenless[id as usize],
-            EvaluatorId::General(id) => &self.general[id as usize],
+            EvaluatorId::Activity(id) => &self.activity[id as usize],
             EvaluatorId::KRvKB => &self.rvb,
             EvaluatorId::KRvKN => &self.rvn,
             EvaluatorId::SinglePawn(id) => &self.single_pawn[id as usize],
-            EvaluatorId::Narrow(id) => &self.narrow[id as usize],
             EvaluatorId::KRvK => &endgame::LoneMajor::<false>,
             EvaluatorId::KQvK => &endgame::LoneMajor::<true>,
             EvaluatorId::KRvKR => &endgame::MajorDuel::<false>,
@@ -124,8 +120,10 @@ impl EvalState {
 
 impl Evaluator for EvalState {
     fn eval(&self, board: &EvalBoard, white_to_move: bool) -> i32 {
-        self.evaluator(board.evaluator_id())
-            .eval(board, white_to_move)
+        match board.evaluator_id() {
+            EvaluatorId::Activity(id) => self.activity[id as usize].eval(board, white_to_move),
+            other => self.evaluator(other).eval(board, white_to_move),
+        }
     }
 }
 

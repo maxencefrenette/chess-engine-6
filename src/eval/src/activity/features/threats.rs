@@ -63,22 +63,7 @@ impl Side {
         attackers & them.own
     }
 
-    // Pawn, minor, rook, queen, or king. Callers handle undefended squares.
-    #[inline(always)]
-    fn cheapest<L: Layout>(&self, sq: Square) -> usize {
-        let [p, n, b, r, q, _] = self.moves;
-        if L::DUEL {
-            let bit = 1u64 << sq as u32;
-            let piece = if L::MINORS { n | b } else { r };
-            let value = 1 + usize::from(L::ROOKS);
-            return value * usize::from(bit & p == 0)
-                + (4 - value) * usize::from(bit & (piece | p) == 0);
-        }
-        mask_bits(sq, [p, n | b, r, q, u64::MAX, 0]).trailing_zeros() as usize
-    }
-
     // Store the cheapest attacker and the defenders of each threatened piece.
-    #[inline(always)]
     fn attacked<L: Layout>(&self, board: &EvalBoard, them: &Side, pinned: u64, rows: &mut Indices) {
         let low = board.pawns | board.knights | board.rooks;
         let minor = board.bishops | board.knights;
@@ -95,20 +80,44 @@ impl Side {
                 + 2 * usize::from(bit & minor != 0)
                 + 4 * usize::from(bit & major != 0)
         };
-        for square in Bitboard(self.own & them.all & !board.kings) {
+        let victim = self.own & them.all & !board.kings;
+        // A nibble holds pawn, minor, rook and queen attacks in order
+        // of increasing value. The sentinel bit represents the king.
+        let cheapest = |bits: usize| (bits | 16).trailing_zeros() as usize;
+        let [p, n, b, r, q, _] = them.moves;
+        for square in Bitboard(victim) {
             let bit = 1u64 << square as u32;
-            let attacker = them.cheapest::<L>(square);
-            if L::LINKS {
-                let defender = self.cheapest::<L>(square) + usize::from(bit & self.all == 0);
-                let flags = mask_bits(square, [self.twice, them.twice, pinned, low, minor, major]);
-                let contest = flags & 7;
-                let exchange = (((flags >> 3) - 1) * 5 + attacker) * 6 + defender;
-                rows.push(EXCHANGES.row(exchange * 8 + contest));
-            } else {
+            if L::EXCHANGES {
+                let [pawn, knight, bishop, rook, queen, _] = self.moves;
+                let both = mask_bits(square, [p, n | b, r, q, pawn, knight | bishop, rook, queen]);
+                let attacker = cheapest(both);
+                let defender = cheapest(both >> 4) + usize::from(bit & self.all == 0);
                 let flags = mask_bits(
                     square,
-                    [self.all, self.twice, them.twice, self.moves[0], 0, 0],
+                    [
+                        self.twice, them.twice, pinned, self.xray, them.xray, low, minor, major,
+                    ],
                 );
+                let contest = flags & 31;
+                let exchange = (((flags >> 5) - 1) * 5 + attacker) * 6 + defender;
+                rows.push(EXCHANGES.row(exchange * 32 + contest));
+            } else {
+                // Pack attacker and defense flags into the same lookup.
+                let bits = mask_bits(
+                    square,
+                    [
+                        self.all,
+                        self.twice,
+                        them.twice,
+                        self.moves[0],
+                        p,
+                        n | b,
+                        r,
+                        q,
+                    ],
+                );
+                let flags = bits & 15;
+                let attacker = cheapest(bits >> 4);
                 rows.push(ATTACKED.row(piece(bit) * 80 + attacker * 16 + flags));
             }
         }
@@ -161,18 +170,7 @@ impl Side {
             rows.push(KING_ZONE.row((attacked * 9 + twice) * 9 + escapes));
             let rays = count(self.diagonal | self.straight);
             rows.push(KING_COVER.row(rays * 9 + count(king & self.pawns)));
-            if L::LINKS {
-                let moves = safe & q;
-                rows.push(
-                    QUEEN_MOBILITY.row(count(moves & zone).min(7) * 32 + count(moves).min(31)),
-                );
-                let escapes = count(king & !self.own & !them.all).min(3);
-                let pressure = usize::from(checkers != 0)
-                    | (usize::from(checkers & self.all != 0) << 1)
-                    | (usize::from(pinned & them.own != 0) << 2)
-                    | (escapes << 3)
-                    | (usize::from(checkers & (board.queens | board.rooks) != 0) << 5);
-                rows.push(KING_PRESSURE.row(pressure));
+            if L::EXCHANGES {
                 self.balance(them, rows);
             }
         } else {
@@ -219,7 +217,28 @@ impl Side {
             let flags = usize::from(path & rel(self.own | them.own) == 0)
                 | (usize::from(path & rel(them.all) == 0) << 1)
                 | (usize::from((bit << 8) & rel(self.all) != 0) << 2);
-            rows.push(PASSER_PATH.row(square.rank() as usize * 8 + flags));
+            let rank = square.rank() as usize;
+            rows.push(PASSER_PATH.row(rank * 8 + flags));
+            // Compare the kings' arrival times at the push and promotion squares.
+            let flip = if self.white { 0 } else { 56 };
+            let distances = |to: u32| {
+                let target = Square::new(to ^ flip);
+                rank * 64 + distance(self.king, target) * 8 + distance(them.king, target)
+            };
+            rows.push(PUSH_DISTANCE.row(distances((square as u32 + 8).min(63))));
+            rows.push(FINISH_DISTANCE.row(distances(56 + square.file() as u32)));
+            let control = mask_bits(
+                square,
+                [
+                    rel(them.all),
+                    rel(self.all),
+                    rel(them.all) >> 8,
+                    rel(self.all) >> 8,
+                    rel(self.own | them.own) >> 8,
+                    rel(self.twice) >> 8,
+                ],
+            );
+            rows.push(PASSER_CONTROL.row(rank * 64 + control));
         }
         let advanced = count(self.passers & 0x00ff_ff00_0000_0000).min(2);
         rows.push(ADVANCED_PASSERS.row(count(self.passers).min(7) + 8 * advanced));

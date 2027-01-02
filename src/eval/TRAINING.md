@@ -8,7 +8,7 @@ mise run train -- --cold --weights results/new
 mise run benchmark -- --weights results/new
 ```
 
-Assign neural dimensions in [EvaluatorId::network](src/registry.rs). Changing
+Assign neural dimensions in [ActivityId::model](src/registry.rs). Changing
 dimensions requires compatible starting weights or a cold start for that evaluator.
 [Named recipes](../../config/train.toml) can override sampling stride and
 cold or warm optimizer settings by exact evaluator path. Different shapes and

@@ -1,243 +1,60 @@
 use super::*;
 use crate::bitboard::board;
-use EvaluatorId::General as Route;
-use GeneralId::*;
-use QueenlessId::*;
+use ActivityId::*;
+use EvaluatorId::Activity;
 
 #[test]
-fn routes_openings_and_preserves_color_symmetry() {
-    let state = test_state();
+fn opening_and_middlegame_routes_follow_material_and_phase() {
     for (fen, id) in [
+        ("rnbqkbnr/pppppppp/8/8/8/8/PPPPPPPP/RNBQKBNR", OpeningEqual),
         (
-            "rnbqkbnr/pppppppp/8/8/8/8/PPPPPPPP/RNBQKBNR",
-            OpeningEqualPawnsFullMinors,
+            "rnbqkbnr/ppppppp1/8/8/8/8/PPPPPPPP/RNBQKBNR",
+            OpeningPawnGap,
         ),
+        ("rnbqkbnr/pppppp2/8/8/8/8/PPPPPPPP/RNBQKBNR", OpeningPawnGap),
+        ("r1bqkbnr/pppppppp/8/8/8/8/PPPPP3/RNBQKBNR", OpeningPieceGap), // A knight for three pawns.
+        ("rnb1kbnr/pppppppp/8/8/8/8/PPPPPPPP/RNB1KBNR", OpeningEqual),
         (
-            "2kr1bnr/pppppppp/2n1bq2/8/8/2N1BN2/PPPPPPPP/R2Q1BKR",
-            OpeningEqualPawnsFullMinorsOppositeFlanks,
+            "rnb1kbnr/ppppppp1/8/8/8/8/PPPPPPPP/RNB1KBNR",
+            OpeningPawnGap,
         ),
+        ("rnbqkbnr/ppppp3/8/8/8/8/PPPPP3/RNBQKBNR", OpeningEqual), // 26 pieces
+        ("rnbqkbnr/pppp4/8/8/8/8/PPPPP3/RNBQKBNR", MiddleQueensClose), // 25 pieces
+        ("rnbqkbnr/ppp5/8/8/8/8/P7/RNBQKBNR", MiddleQueensWide),
+        ("rnbqkbnr/8/8/8/8/8/P7/RNBQKBNR", MiddleQueensClose), // 17 pieces
         (
-            "rnbqkb1r/ppppp3/8/8/8/8/PPPPPP2/RNBQKB1R",
-            OpeningUnequalPawns,
-        ), // 25 pieces, three minors each
+            "2kr3r/ppppppp1/8/8/8/8/PPPPPPP1/R4RK1",
+            MiddleQueenlessClose,
+        ),
+        ("2kr3r/pppppppp/8/8/8/8/PPPPPP2/R4RK1", MiddleQueenlessWide),
     ] {
         let b = board(fen);
-        assert_eq!(b.evaluator_id(), Route(id));
-        assert_eq!(
-            state.eval(&b, true),
-            state.general[id as usize].eval(&b, true)
-        );
-    }
-    let a = board("rnbqkbnr/pppppppp/8/8/4P3/5N2/PPPP1PPP/RNBQKB1R");
-    let b = board("rnbqkb1r/pppp1ppp/5n2/4p3/8/8/PPPPPPPP/RNBQKBNR");
-    assert_eq!(state.eval(&a, false), state.eval(&b, true));
-}
-
-#[test]
-fn central_pawn_structure_routes_within_the_same_material() {
-    // Eight minors, seven pawns per side. An empty file wins over a lock on the other.
-    for (ranks, expected) in [
-        ("ppppppp1/8/8/8/8/PPPPPPP1", OpeningEqualPawnsFullMinors),
-        ("ppppppp1/8/8/8/8/PPP1PPPP", EqualPawns8MinorsSemiOpen),
-        ("ppp1pppp/8/8/8/8/PPP1PPPP", EqualPawns8MinorsOpen),
-        ("pppp1pp1/8/4p3/4P3/8/PPPP1PP1", EqualPawns8MinorsLocked),
-        ("ppp2ppp/8/4p3/4P3/8/PPP2PPP", EqualPawns8MinorsOpen),
-    ] {
-        let b = board(&format!("rnbqkbnr/{ranks}/RNBQKBNR"));
-        assert_eq!(b.evaluator_id(), Route(expected), "{ranks}");
-    }
-}
-
-#[test]
-fn king_placement_refines_some_opening_centers() {
-    for (back, expected) in [
-        ("R1BQKBNR", EqualPawnsOpen),
-        ("R1BQ1RK1", UnequalMaterialFlankKingsOpen),
-        ("RNBQBRK1", EqualPawnsFlankKingsOpen),
-    ] {
-        let b = board(&format!("r1bqnrk1/ppp1pppp/2b5/8/8/8/PPP1PPPP/{back}"));
-        assert_eq!(b.evaluator_id(), Route(expected));
-    }
-}
-
-#[test]
-fn routes_general_by_count_and_material() {
-    let state = test_state();
-
-    for (fen, expected) in [
-        (
-            "rnb1kbnr/pppppppp/8/8/8/8/PPPPPPPP/RNB1KBNR",
-            Route(OpeningEqualMaterialQueenless),
-        ), // 30
-        (
-            "r1bqkb1r/ppppp3/8/8/8/8/PPPPPP2/RNBQKBNR",
-            Route(OpeningUnequalMaterial),
-        ), // 25
-        (
-            "rnbqkbnr/pppp4/8/8/8/8/PPPP4/RNBQKBNR",
-            Route(Mid23To24Close2Q4R),
-        ), // 24
-        (
-            "rnbqkbnr/ppppp3/8/8/8/8/PPP5/RNBQKBNR",
-            Route(Mid21To24Wide2Q4R),
-        ),
-        (
-            "2kr3r/pppppppp/8/8/8/8/PPPPPPPP/R4RK1",
-            Route(MidOppositeFlanksCloseNoQueen),
-        ),
-        (
-            "r4rk1/pppppppp/8/8/8/8/PPPPPPPP/R4RK1",
-            Route(Mid21To24FlanksCloseNoQueen4R),
-        ),
-        (
-            "2kr1q1r/pppppppp/8/8/8/8/PPPPPPPP/R2Q1RK1",
-            Route(MidOppositeFlanksCloseTwoQueens),
-        ),
-        (
-            "2kr3r/pppppppp/8/8/8/8/PPPPPP2/R4RK1",
-            Route(Mid17To20WideNoQueen),
-        ),
-        (
-            "2kr3r/pppppppp/8/8/8/8/PPPPPPPP/R3K2R",
-            Route(Mid21To22CloseNoQueen),
-        ),
-        (
-            "rnbqkbnr/pp6/8/8/8/8/PP6/RNBQKBNR",
-            Route(Mid19To20CloseTwoQueens),
-        ), // 20
-        (
-            "rnbqkbnr/pppp4/8/8/8/8/P7/RNBQKBNR",
-            Route(Mid21To24Wide2Q4R),
-        ), // 21
-        (
-            "rnbqkbnr/8/8/8/8/8/P7/RNBQKBNR",
-            Route(Mid17To18CloseTwoQueens),
-        ), // 17
-        ("rnbqkbnr/8/8/8/8/8/8/RNBQKBNR", Route(End15To16CloseQueens)), // 16
-        (
-            "r3k2r/pppp4/8/8/8/8/PPP5/R3K2R",
-            EvaluatorId::Queenless(KRRPPPPvKRRPPP),
-        ), // 13
-        (
-            "r3k2r/ppp5/8/8/8/8/PPP5/R3K2R",
-            EvaluatorId::Queenless(KRRPPPvKRRPPP),
-        ), // 12
-        (
-            "r3k2r/ppp5/8/8/8/8/8/R3K2R",
-            EvaluatorId::Queenless(End9To12WideOddQueenless),
-        ), // 9, odd and unbalanced
-        (
-            "r3k2r/pp6/8/8/8/8/P7/R3K2R",
-            EvaluatorId::Queenless(KRRPPvKRRP),
-        ), // 9
-        (
-            "r3k2r/ppp5/8/8/8/8/P7/R3K2R",
-            EvaluatorId::Queenless(KRRPPPvKRRP),
-        ),
-        ("r3k2r/p7/8/8/8/8/P7/R3K2R", Route(Equal2P)), // 8
-        ("r3k2r/8/8/8/8/8/PP6/R3K2R", Route(UnequalWideWithRook2P)),
-        ("r3k2r/8/8/8/8/8/P7/R3K2R", Route(UnequalClose0To1PQ)),
-        ("4k2r/8/8/8/8/8/8/3QK3", Route(EqualWideNoMinor0To1PQ)),
-        ("4k2r/8/8/8/8/8/8/3BK3", EvaluatorId::KRvKB),
-        (
-            "rnb1kbnr/pppppppp/8/8/8/8/PPPPPPPP/RNBQKBN1",
-            Route(OpeningUnequalMaterial),
-        ),
-        (
-            "rnb1kbnr/pppppppp/8/8/8/8/PPPPPPPP/RNB1KBN1",
-            Route(OpeningUnequalMaterialQueenless),
-        ),
-    ] {
-        let b = board(fen);
-        assert_eq!(b.evaluator_id(), expected, "{fen}");
-        assert_eq!(
-            chess_evaluate(state, &b, true),
-            state.evaluator(expected).eval(&b, true),
-            "{fen}"
-        );
-    }
-}
-
-#[test]
-fn distinguishes_material_within_a_piece_count_bucket() {
-    use EvaluatorId::Queenless;
-    for (fen, id) in [
-        (
-            "rnbqkbnr/pppppppp/8/8/8/8/PPPPPPP1/RNBQKBNR",
-            Route(OpeningUnequalPawnsFullMinors),
-        ),
-        (
-            "rnbqkb1r/pppppppp/8/8/8/8/PPPPPPPP/RNBQKB1R",
-            Route(OpeningEqualPawns),
-        ),
-        (
-            "r2qk3/pppppp2/8/8/8/8/PPPPPP2/R2QK3",
-            Route(Mid17To18Close2Q2R),
-        ),
-        (
-            "r2bk3/pppppp2/8/8/8/8/PPPPPP2/R2BK3",
-            Route(Mid17To18CloseNoQueen2R),
-        ),
-        ("r2bk3/pp6/8/8/8/8/PP6/R2BK3", Queenless(KRBPPvKRBPP)),
-        ("r2bk3/pp6/8/8/8/8/PP6/R1B1K3", Queenless(SameKRBPPvKRBPP)),
-        (
-            "1n1bk3/pp6/8/8/8/8/PP6/1N1BK3",
-            Queenless(End9To10CloseNoMajors),
-        ),
-        (
-            "r2bk3/pppp4/8/8/8/8/P7/R2BK3",
-            Queenless(End9To12WideOddOneRookEach),
-        ),
-        (
-            "3qk3/pppp4/8/8/8/8/P7/3QK3",
-            Route(End9To12WideOddQueenDuel),
-        ),
-        (
-            "3qk3/ppppp3/8/8/8/8/P7/3QK3",
-            Route(End9To12WideEvenQueenDuel),
-        ),
-    ] {
-        let b = board(fen);
-        assert_eq!(b.evaluator_id(), id, "{fen}");
+        assert_eq!(b.evaluator_id(), Activity(id), "{fen}");
         let reversed = EvalBoard {
             white: b.black,
             black: b.white,
             ..b
         };
-        assert_eq!(reversed.evaluator_id(), id, "{fen}");
+        assert_eq!(reversed.evaluator_id(), Activity(id), "{fen}");
     }
 }
 
 #[test]
-fn queen_presence_and_piece_count_select_the_trained_weights() {
-    for (fen, name) in [
-        ("r3k2r/pp6/8/8/8/8/P7/R3K2R", "endgame/rrvrr/KRRPPvKRRP"),
-        ("q3k2r/pp6/8/8/8/8/P7/Q3K2R", "endgame/09-10-gap0-1-queens"),
-        (
-            "r2qk2r/pppp4/8/8/8/8/P7/R2QK2R",
-            "endgame/13-16-gap2plus-odd-queens",
-        ),
-        (
-            "r2qk2r/pppp4/8/8/8/8/PP6/R2QK2R",
-            "endgame/13-16-gap2plus-even-queens",
-        ),
-        (
-            "r2qk2r/ppppp3/8/8/8/8/PPPPP3/R2QK2R",
-            "middlegame/17-18-gap0-1-2q",
-        ),
-        (
-            "r2bk2r/ppppp3/8/8/8/8/PPPPP3/R2BK2R",
-            "middlegame/17-18-gap0-1-noq",
-        ),
+fn general_endings_are_split_by_queen_presence() {
+    for (fen, id) in [
+        ("rnbqkbnr/8/8/8/8/8/8/RNBQKBNR", Activity(EndQueens)), // 16
+        ("1n2k2r/pp6/8/8/8/8/P7/1N2K1N1", Activity(EndQueenless)), // 9
+        ("1n2k2r/p7/8/8/8/8/P7/1N2K1N1", Activity(SmallQueenless)), // 8
+        ("3qk3/8/8/8/8/8/PP6/1N1QK3", Activity(SmallQueens)),
+        ("4k3/p7/8/8/8/8/8/3QK3", EvaluatorId::QueenConversion),
     ] {
-        assert_eq!(board(fen).evaluator_id().name(), name, "{fen}");
+        assert_eq!(board(fen).evaluator_id(), id, "{fen}");
     }
 }
 
 #[test]
 fn material_names_route_to_their_own_evaluators() {
     // Put each side's pieces on its home rank and pawns one rank ahead.
-    // Shift one bishop by a file for the same-color family.
     fn ranks(side: &str) -> (String, String) {
         let pieces = side.trim_end_matches('P');
         let pawns = &side[pieces.len()..];
@@ -271,25 +88,8 @@ fn material_names_route_to_their_own_evaluators() {
         assert_eq!(id.material_keys(), &[a.max(b) << 16 | a.min(b)], "{label}");
         let (w, wp) = ranks(white);
         let (b, bp) = ranks(black);
-        let b = if id.name().starts_with("endgame/bvb-same/") {
-            "K1B5".to_owned()
-        } else if id.name().starts_with("endgame/rbvrb-same/") {
-            "KR1B4".to_owned()
-        } else {
-            b
-        };
         let top = format!("{b}/{bp}").to_ascii_lowercase();
-        // Put an advanced pawn on the other wing to avoid the quiet draw route.
-        let position = if id.name().starts_with("endgame/bvb-opposite/") && white == black {
-            let n = white.len() - 2;
-            let pawns = format!("{}{}", 8 - n, "p".repeat(n));
-            board(&format!(
-                "{}/8/8/8/8/{pawns}/{wp}/{w}",
-                b.to_ascii_lowercase()
-            ))
-        } else {
-            board(&format!("{top}/8/8/8/8/{wp}/{w}"))
-        };
+        let position = board(&format!("{top}/8/8/8/8/{wp}/{w}"));
         assert_eq!(position.evaluator_id(), id, "{label}");
         let reversed = EvalBoard {
             white: position.black,
@@ -301,17 +101,21 @@ fn material_names_route_to_their_own_evaluators() {
 }
 
 #[test]
-fn exact_endgames_preserve_pawn_ownership_under_color_reversal() {
-    use EvaluatorId::Queenless;
+fn related_endings_share_weights_across_pawn_counts_and_colors() {
     for (fen, id) in [
-        ("4k2r/p7/8/8/8/8/PP6/4K2R", Queenless(KRPPvKRP)),
-        ("4k2r/8/8/8/8/8/PPP5/4K2R", Queenless(KRPPPvKR)),
-        ("4k2q/8/8/8/8/8/P7/4K2Q", Route(KQPvKQ)),
-        ("4k2q/p7/8/8/8/8/PP6/4K2Q", Route(KQPPvKQP)),
-        ("4k2q/p7/8/8/8/8/P7/4K2Q", Route(KQPvKQP)),
-        ("r2nk3/pp6/8/8/8/8/P7/R2BK3", Queenless(KRNPPvKRBP)),
-        ("r2nk3/p7/8/8/8/8/PP6/R2BK3", Queenless(KRBPPvKRNP)),
-        ("r2nk3/p7/8/8/8/8/PP6/R2NK3", Queenless(KRNPPvKRNP)),
+        ("4k2r/pp6/8/8/8/8/PPP5/4K2R", Activity(Rooks)),
+        ("4k2r/ppp5/8/8/8/8/PPP5/4K2R", Activity(Rooks)),
+        ("4k2q/8/8/8/8/8/P7/4K2Q", Activity(QueensFew)),
+        ("4k2q/p7/8/8/8/8/PP6/4K2Q", Activity(QueensFew)),
+        ("4k2q/pp6/8/8/8/8/PPP5/4K2Q", Activity(Queens)),
+        ("r2nk3/pp6/8/8/8/8/P7/R2BK3", Activity(RookAndMinor)),
+        ("r2nk3/p7/8/8/8/8/PP6/R2BK3", Activity(RookAndMinor)),
+        ("r2nk3/p7/8/8/8/8/PP6/R2NK3", Activity(RookAndMinor)),
+        ("r3k2r/p7/8/8/8/8/PP6/R3K2R", Activity(TwoRooks)),
+        ("2b1kb2/p7/8/8/8/8/PP6/1N2K1N1", Activity(TwoMinors)),
+        ("r1b1kb2/p7/8/8/8/8/PP6/RN2K1N1", Activity(RookAndTwoMinors)),
+        ("r1b1k2r/p7/8/8/8/8/PP6/RN2K2R", Activity(TwoRooksAndMinor)),
+        ("2bqk3/p7/8/8/8/8/PP6/1N1QK3", Activity(QueenAndPiece)),
     ] {
         let b = board(fen);
         let reversed = EvalBoard {
@@ -325,52 +129,23 @@ fn exact_endgames_preserve_pawn_ownership_under_color_reversal() {
 }
 
 #[test]
-fn rook_endings_cap_the_pawn_bucket_at_eight() {
+fn rook_endings_route_across_the_full_pawn_range() {
     for count in 1..=16 {
         let mut b = board("4k2r/8/8/8/8/8/8/R3K3");
         b.pawns = ((1 << count) - 1) << 8;
         b.white |= b.pawns & 0xff00;
         b.black |= b.pawns & 0xff0000;
         let id = b.evaluator_id();
-        assert_eq!(
-            id.name(),
-            match count {
-                1..=4 => format!("endgame/rooks/KR{}vKR", "P".repeat(count)),
-                5..=7 => format!("endgame/rooks-{count}p"),
-                _ => "endgame/rooks-8pplus".to_owned(),
-            }
-        );
+        let expected = match count {
+            1 => Activity(KRPvKR),
+            2 => Activity(KRPPvKR),
+            3 => Activity(KRPPPvKR),
+            4 => Activity(KRPPPPvKR),
+            _ => Activity(Rooks),
+        };
+        assert_eq!(id, expected);
         let (lo, hi) = id.piece_range();
         assert!((lo..=hi).contains(&(count as u32 + 4)));
-    }
-}
-
-#[test]
-fn routes_material_endings_by_pawns_queens_and_minors() {
-    for (fen, name) in [
-        (
-            "4k3/8/8/8/8/8/PPP5/2B1K3",
-            "endgame/unequal-gap2plus-rookless-3pplus",
-        ),
-        ("4k3/8/8/8/8/8/PPP5/R3K3", "endgame/rook-conversion"),
-        ("4k2r/8/8/8/8/8/PP6/2B1K3", "endgame/rvb/KBPPvKR"),
-        (
-            "4k2r/8/8/8/8/8/8/3QK3",
-            "endgame/equal-gap4plus-no-minor-0-1pq",
-        ),
-        ("4k3/p7/8/8/8/8/8/3QK3", "endgame/queen-conversion"),
-        (
-            "4k1n1/8/8/8/8/8/8/3QK3",
-            "endgame/equal-gap4plus-minor-0-1pq",
-        ),
-        ("4k1n1/p7/8/8/8/8/P7/3QK3", "endgame/queen-conversion"),
-        (
-            "4k3/p7/8/8/8/2n5/P7/3QK3",
-            "endgame/equal-gap4plus-minor-2pluspq",
-        ),
-    ] {
-        let b = board(fen);
-        assert_eq!(b.evaluator_id().name(), name, "{fen}");
     }
 }
 
@@ -390,11 +165,11 @@ fn mirrored_positions_score_equally() {
 #[test]
 fn selects_one_minor_per_side_with_pawns() {
     for (fen, name) in [
-        ("2b4k/8/8/8/8/8/P7/4KB2", "endgame/bvb-same"),
+        ("2b4k/8/8/8/8/8/P7/4KB2", "endgame/bvb-same/1-4p"),
         ("2b4k/8/8/8/8/8/P7/2B1K3", "endgame/bvb-opposite/KBPvKB"),
-        ("2b4k/8/8/8/8/8/P7/1N2K3", "endgame/bvn/KNPvKB"),
-        ("1n5k/8/8/8/8/8/P7/2B1K3", "endgame/bvn/KBPvKN"),
-        ("1n5k/8/8/8/8/8/P7/1N2K3", "endgame/nvn/KNPvKN"),
+        ("2b4k/8/8/8/8/8/P7/1N2K3", "endgame/bvn/1-4p"),
+        ("1n5k/8/8/8/8/8/P7/2B1K3", "endgame/bvn/1-4p"),
+        ("1n5k/8/8/8/8/8/P7/1N2K3", "endgame/nvn/1-4p"),
     ] {
         let b = board(fen);
         assert_eq!(b.evaluator_id().name(), name);
@@ -426,17 +201,11 @@ fn color_reversal_preserves_minor_scores() {
 #[test]
 fn requires_one_rook_each_and_at_least_one_pawn() {
     for (fen, expected) in [
-        (
-            "4k2r/8/8/8/8/8/P7/R3K3",
-            EvaluatorId::Narrow(NarrowId::KRPvKR),
-        ),
-        (
-            "4k2r/pppppppp/8/8/8/8/PPPPPPPP/R3K3",
-            EvaluatorId::Queenless(Rooks8PlusP),
-        ),
+        ("4k2r/8/8/8/8/8/P7/R3K3", Activity(KRPvKR)),
+        ("4k2r/pppppppp/8/8/8/8/PPPPPPPP/R3K3", Activity(Rooks)),
         ("4k2r/8/8/8/8/8/8/R3K3", EvaluatorId::KRvKR),
         ("4k3/8/8/8/8/8/P7/R3K2R", EvaluatorId::RookConversion),
-        ("4k2r/8/8/8/8/8/P7/RN2K3", Route(KRNPvKR)),
+        ("4k2r/8/8/8/8/8/P7/RN2K3", Activity(RookKnightVsRookFew)),
     ] {
         assert_eq!(board(fen).evaluator_id(), expected);
     }
@@ -455,22 +224,13 @@ fn color_reversal_preserves_rooks_scores() {
 #[test]
 fn routes_only_multi_pawn_endings() {
     for (fen, expected) in [
-        ("7k/4p3/8/8/8/8/P7/K7", EvaluatorId::Narrow(NarrowId::KPvKP)),
-        (
-            "7k/4p3/8/8/8/8/PP6/K7",
-            EvaluatorId::Narrow(NarrowId::KPPvKP),
-        ),
-        (
-            "7k/4pp2/8/8/8/8/P7/K7",
-            EvaluatorId::Narrow(NarrowId::KPPvKP),
-        ),
-        ("7k/8/8/8/8/8/PP6/K7", EvaluatorId::Narrow(NarrowId::KPPvK)),
-        (
-            "7k/pppppppp/8/8/8/8/PPPPPPPP/K7",
-            EvaluatorId::Narrow(NarrowId::Pawns),
-        ),
+        ("7k/4p3/8/8/8/8/P7/K7", Activity(Pawns)),
+        ("7k/4p3/8/8/8/8/PP6/K7", Activity(Pawns)),
+        ("7k/4pp2/8/8/8/8/P7/K7", Activity(Pawns)),
+        ("7k/8/8/8/8/8/PP6/K7", Activity(Pawns)),
+        ("7k/pppppppp/8/8/8/8/PPPPPPPP/K7", Activity(Pawns)),
         ("7k/8/8/8/8/8/P7/K7", EvaluatorId::KPvK),
-        ("7k/8/8/8/8/8/PP6/KN6", Route(UnequalWideRookless2P)),
+        ("7k/8/8/8/8/8/PP6/KN6", Activity(KnightVsKing)),
     ] {
         assert_eq!(board(fen).evaluator_id(), expected);
     }

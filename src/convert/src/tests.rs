@@ -114,7 +114,8 @@ fn targeted_scan_skips_unrelated_piece_counts() -> Result<()> {
     convert(&input, &output)?;
     fs::remove_dir_all(output.join("piece_count=4"))?;
 
-    let targets = Targets::exact(vec![Targets::source("KBPvKN")?]);
+    let id = Targets::source("endgame/bvn/1-4p")?;
+    let targets = Targets::exact(vec![id]);
     let mut rows = [0; 2];
     config(&output, 26, 2).for_each_batch(&targets, |data| {
         for test in data.column("validation")?.bool()?.no_null_iter() {
@@ -126,7 +127,7 @@ fn targeted_scan_skips_unrelated_piece_counts() -> Result<()> {
 
     fs::remove_file(output.join("piece_count=5/test.parquet"))?;
     let frames = config(&output, 26, 2).training_frames(&targets, 26)?;
-    let frame = &frames[Targets::source("KBPvKN")?.index()];
+    let frame = &frames[id.index()];
     assert_eq!(frame.height(), 13);
     assert!(frame.column("validation").is_err());
     Ok(())
@@ -266,7 +267,7 @@ fn gpu_windows_resume_without_reading_other_partitions_or_test_rows() -> Result<
     assert!(dataset.training_stream(54, None).is_err());
     assert!(dataset.training_stream(1, Some(0)).is_err());
     fs::remove_dir_all(output.join("piece_count=4"))?;
-    let selected = read(0, None, &[Targets::source("KBPvKN")?], 4)?;
+    let selected = read(0, None, &[Targets::source("endgame/bvn/1-4p")?], 4)?;
     assert_eq!(
         selected,
         all.into_iter()
@@ -274,6 +275,6 @@ fn gpu_windows_resume_without_reading_other_partitions_or_test_rows() -> Result<
             .step_by(4)
             .collect::<Vec<_>>()
     );
-    assert!(read(0, None, &[Targets::source("KBPvKP")?], 1)?.is_empty());
+    assert!(read(0, None, &[Targets::source("KRPvKR")?], 1)?.is_empty());
     Ok(())
 }

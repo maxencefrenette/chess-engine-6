@@ -1,0 +1,62 @@
+hash = "c4a763421eff2b4fdfcbbcf2939e4b9baf1ad7ba77a823d3a176b43003d8c7ad"
+
+[[history]]
+evaluator = "endgame/bvn/1-4p"
+kind = "fit"
+
+[history.training]
+warm = false
+positions = 6397098
+elapsed_ns = 4149567653
+
+[history.data]
+source = "data/positions"
+samples_blake3 = "1f530f76fd7d96e4ca2673936e25e84ee9422f266be5b7635b72609895c014c4"
+split = "train"
+start = 0
+stride = 18
+train_positions = 12543989990
+window_positions = 4000000
+
+[history.parameters]
+activation = "clipped_square"
+batch_size = 192
+beta1 = 0.8
+beta2 = 0.988
+capture = 0.1
+center_gain = 2.0
+center_limit_pawns = 0.4
+chunk_positions = 16384
+cross_range = 0.7
+decay = 1.36
+decisive_endgame_gap = 2
+decisive_endgame_stride = 4
+dense_epsilon = 0.00000001
+dense_multiplier = 24.0
+ema_decay = 0.92
+ema_warmup = true
+format = "ACT7"
+hidden = 8
+hidden_bias = 0.25
+hidden_slope = 0.1
+initial_table = "zero"
+initialization = "mirrored"
+input_bias = 0.3
+input_scale = 256
+limit_cp = 300
+material = 0.2
+method = "cuda"
+min_batch = 16
+profile = "PiecePawns"
+rate = 0.00025
+rate_floor = 0.025
+recipe = "default"
+schedule = "cold"
+score_gradient = "straight_through"
+seed = 624
+shuffle_seed = 648
+table_decay = 0.1
+table_epsilon = 0.0000125
+target_batches = 32
+tempo = 0.1
+width = 64

@@ -128,9 +128,9 @@ impl Trial {
             Change::Control => unreachable!(),
             Change::Ablate(how, level, phase) => {
                 let mut state = load(base)?;
-                for id in EvaluatorId::trainable().filter(|id| id.name().starts_with(phase)) {
-                    state.ablate(id, how, level);
-                }
+                let changed: Vec<_> = EvaluatorId::trainable()
+                    .filter(|id| id.name().starts_with(phase) && state.ablate(*id, how, level))
+                    .collect();
                 state
                     .instances()
                     .collect::<Vec<_>>()
@@ -138,9 +138,7 @@ impl Trial {
                     .try_for_each(|(id, m)| -> Result<()> {
                         let src = id.weight_path(base);
                         let path = id.weight_path(tmp.path());
-                        if !id.name().starts_with(phase)
-                            || !matches!(id, EvaluatorId::General(_) | EvaluatorId::Queenless(_))
-                        {
+                        if !changed.contains(&id) {
                             return copy_artifact(&src, &path);
                         }
                         let old = Artifact::read(&src, &fs::read(&src)?)?;

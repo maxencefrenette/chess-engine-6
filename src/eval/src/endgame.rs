@@ -453,7 +453,7 @@ mod tests {
             "2b4k/P7/8/8/4p3/8/8/2B4K",
             "2b4k/8/8/4p3/3P4/8/P7/2B4K",
         ] {
-            assert!(matches!(board(fen).evaluator_id(), Queenless(_)), "{fen}");
+            assert!(matches!(board(fen).evaluator_id(), Activity(_)), "{fen}");
         }
     }
 

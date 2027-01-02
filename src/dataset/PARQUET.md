@@ -19,13 +19,13 @@ count contributes a proportional prefix, so targeting one evaluator gives
 it the same examples as a full run.
 
 ```sh
-mise run train -- --weights results/trial KRPPPvKRPPP
-mise run benchmark -- --fast --weights results/trial KRPPPvKRPPP
+mise run train -- --weights results/trial endgame/rook-and-minor
+mise run benchmark -- --fast --weights results/trial endgame/rook-and-minor
 ```
 
 Use `--list` for evaluator names. An exact path selects one evaluator.
-Quote family patterns such as `'endgame/bvn/*'` or `'openings/25-32-unequal-material-*'`
-to select descendants. Pass the exact path too to include the parent.
+Quote family patterns such as `'endgame/rooks/*'` or `'endgame/09-16-*'`
+to select descendants.
 
 See [training](../eval/TRAINING.md) and
 [baseline comparisons](../benchmark/CALIBRATION.md).

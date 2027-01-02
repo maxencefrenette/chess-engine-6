@@ -200,16 +200,11 @@ mod tests {
         let profile = Profile::Minors;
         let mut net = Network::<64, 8>::zero(profile.rows());
         let scale = INPUT_SCALE as f32;
-        net.table[0][..4].copy_from_slice(&[-2., -0.25, 0.5, 2.]);
+        net.table[0][..4].copy_from_slice(&[-2., -32. / scale, 64. / scale, 2.]);
         net.dense.bias[0] = 2.;
 
         let model = net.quantize(profile).unwrap();
-        let row = [
-            i8::MIN,
-            -(INPUT_SCALE / 4) as i8,
-            (INPUT_SCALE / 2) as i8,
-            i8::MAX,
-        ];
+        let row = [i8::MIN, -32, 64, i8::MAX];
         assert_eq!(model.table[0].0[..4], row);
         let warm = Network::from_model(&model);
         assert_eq!(warm.table[0][..4], row.map(|w| f32::from(w) / scale));
@@ -226,6 +221,7 @@ mod tests {
             let copied = Network::from_model(&loaded).quantize(profile).unwrap();
             assert_eq!(model.encode(), copied.encode());
         }
+        check::<64, 4>(Profile::Opening);
         check::<64, 8>(Profile::Queenless);
         check::<64, 16>(Profile::Opening);
         check::<128, 16>(Profile::Attack);

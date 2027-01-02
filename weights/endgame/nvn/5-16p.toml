@@ -1,0 +1,62 @@
+hash = "0aeccbaf79e0256ddbd402acc3cda4071b69819df8886d5151f5fde2acc9aae8"
+
+[[history]]
+evaluator = "endgame/nvn/5-16p"
+kind = "fit"
+
+[history.training]
+warm = false
+positions = 3587312
+elapsed_ns = 2326960418
+
+[history.data]
+source = "data/positions"
+samples_blake3 = "9f81ecde223eaec5c30818ea1da09dd91f7fcc405e4b6cfd7d3d6c92584c7b2c"
+split = "train"
+start = 0
+stride = 18
+train_positions = 12543989990
+window_positions = 4000000
+
+[history.parameters]
+activation = "clipped_square"
+batch_size = 192
+beta1 = 0.8
+beta2 = 0.988
+capture = 0.1
+center_gain = 2.0
+center_limit_pawns = 0.4
+chunk_positions = 16384
+cross_range = 0.7
+decay = 1.36
+decisive_endgame_gap = 2
+decisive_endgame_stride = 4
+dense_epsilon = 0.00000001
+dense_multiplier = 24.0
+ema_decay = 0.92
+ema_warmup = true
+format = "ACT7"
+hidden = 8
+hidden_bias = 0.25
+hidden_slope = 0.1
+initial_table = "zero"
+initialization = "mirrored"
+input_bias = 0.3
+input_scale = 256
+limit_cp = 300
+material = 0.2
+method = "cuda"
+min_batch = 16
+profile = "Minors"
+rate = 0.00025
+rate_floor = 0.025
+recipe = "default"
+schedule = "cold"
+score_gradient = "straight_through"
+seed = 624
+shuffle_seed = 659
+table_decay = 0.1
+table_epsilon = 0.0000125
+target_batches = 32
+tempo = 0.1
+width = 64

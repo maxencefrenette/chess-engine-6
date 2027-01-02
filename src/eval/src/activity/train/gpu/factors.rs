@@ -2,7 +2,7 @@
 //! itself. Fold those rows into the original table once before quantizing.
 //! Different evaluators never share parameters.
 use super::{Network, Profile};
-use crate::activity::features::{pawns, rook_pawns};
+use crate::activity::features::{pawns, piece_pawns};
 use crate::activity::layout::*;
 use std::sync::LazyLock;
 
@@ -13,7 +13,7 @@ const PROFILES: [Profile; 7] = [
     Profile::Minors,
     Profile::Rooks,
     Profile::Pawns,
-    Profile::RookPawns,
+    Profile::PiecePawns,
 ];
 static FACTORS: LazyLock<[Factors; PROFILES.len()]> = LazyLock::new(|| PROFILES.map(Factors::new));
 
@@ -27,6 +27,12 @@ pub(super) struct Factors {
 
 impl Factors {
     pub(super) fn get(profile: Profile) -> &'static Self {
+        // Imbalanced middlegames use the same row IDs, without activating contacts.
+        let profile = if profile == Profile::Imbalanced {
+            Profile::Attack
+        } else {
+            profile
+        };
         let index = PROFILES.iter().position(|&p| p == profile).unwrap();
         &FACTORS[index]
     }
@@ -54,8 +60,8 @@ impl Factors {
                 f.add(d, 6 * 2 * 8, |i| i / 256 * 8 + i % 8);
                 return f;
             }
-            Profile::RookPawns => {
-                f.rook_pawns();
+            Profile::PiecePawns => {
+                f.piece_pawns();
                 return f;
             }
             Profile::Opening => {
@@ -78,18 +84,20 @@ impl Factors {
                     let rank = (i / 8 % 8).abs_diff(7 - bucket / 8);
                     i / 64 % 5 * 64 + rank * 8 + file
                 });
+                f.distances(PUSH_DISTANCE);
+                f.distances(FINISH_DISTANCE);
+                f.add(PASSER_CONTROL, 64, |i| i % 64);
                 f.add(PAWN_BALANCE, 9 * 9, |i| i / 16);
                 f.add(PAWN_BALANCE, 17 * 16, |i| {
                     (i / 16 / 9 + i / 16 % 9) * 16 + i % 16
                 });
-                f.add(QUEEN_MOBILITY, 32, |i| i % 32);
-                f.add(QUEEN_MOBILITY, 8, |i| i / 32);
                 f.add(KING_COVER, 9, |i| i % 9);
                 f.add(KING_COVER, 32, |i| i / 9);
-                f.add(EXCHANGES, 5 * 5 * 8, |i| i / 48 * 8 + i % 8);
-                f.add(EXCHANGES, 5 * 5 * 6, |i| i / 8);
+                // Share the ordinary exchange with its x-ray variants.
+                f.add(EXCHANGES, 5 * 5 * 6 * 8, |i| i / 32 * 8 + i % 8);
+                f.add(EXCHANGES, 5 * 5 * 6, |i| i / 32);
                 f.add(CONTACTS, 12 * 6, |i| i / 64);
-                f.add(EXCHANGES, 5 * 5, |i| i / 48);
+                f.add(EXCHANGES, 5 * 5, |i| i / 192);
             }
             _ => {
                 f.add(PIECE_SQUARE, 6 * 64, |i| i / 128 * 64 + i % 64);
@@ -146,14 +154,17 @@ impl Factors {
         self.add(table, groups * 15, |i| i / 64 * 15 + i / 8 % 8 + 7 - i % 8);
     }
 
-    fn rook_pawns(&mut self) {
-        use rook_pawns::*;
-        for table in [DISTANCES, PROMOTION, ROOKS] {
+    fn piece_pawns(&mut self) {
+        use piece_pawns::*;
+        self.add(STRUCTURE, 6 * 32, |i| i / 128 * 32 + i % 32);
+        self.add(STRUCTURE, 24, |i| i / 32);
+        self.add(STRUCTURE, 32, |i| i % 32);
+        for table in [DISTANCES, PROMOTION, PIECE_DISTANCE] {
             self.distances(table);
         }
         for table in [OWN_KING, DEFENDER, SUPPORT, BLOCKADE] {
             self.axes(table);
-            // Transfer rook and king placement across files. Keep both
+            // Transfer piece and king placement across files. Keep both
             // ranks and the lateral distance from the pawn's file.
             self.add(table, 6 * 64, |i| {
                 let file = i / 64 % 4;

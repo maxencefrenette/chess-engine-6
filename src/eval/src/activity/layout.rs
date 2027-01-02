@@ -48,16 +48,17 @@ pub(super) const GAP_AFTER_CAPTURE: Table = MATERIAL_GAP.next(22);
 pub(super) const SAFE_CHECKS: Table = GAP_AFTER_CAPTURE.next(16);
 pub(super) const KING_ZONE: Table = SAFE_CHECKS.next(9 * 9 * 9);
 pub(super) const KING_COVER: Table = KING_ZONE.next(9 * 32);
-pub(super) const QUEEN_MOBILITY: Table = KING_COVER.next(8 * 32);
-pub(super) const SHELTER: Table = QUEEN_MOBILITY.next(4 * 512);
+pub(super) const SHELTER: Table = KING_COVER.next(4 * 512);
 pub(super) const OPENING_SQUARE: Table = SHELTER.next(24 * 5 * 64);
 
-pub(super) const EXCHANGES: Table = SHELTER.next(5 * 5 * 6 * 8);
-pub(super) const KING_PRESSURE: Table = EXCHANGES.next(64);
-pub(super) const NON_PAWN_MATERIAL: Table = KING_PRESSURE.next(32 * 32);
+pub(super) const EXCHANGES: Table = SHELTER.next(5 * 5 * 6 * 32);
+pub(super) const NON_PAWN_MATERIAL: Table = EXCHANGES.next(32 * 32);
 pub(super) const PAWN_BALANCE: Table = NON_PAWN_MATERIAL.next(9 * 9 * 16);
 pub(super) const PASSER_PATH: Table = PAWN_BALANCE.next(8 * 8);
-pub(super) const ADVANCED_PASSERS: Table = PASSER_PATH.next(24);
+pub(super) const PUSH_DISTANCE: Table = PASSER_PATH.next(8 * 64);
+pub(super) const FINISH_DISTANCE: Table = PUSH_DISTANCE.next(8 * 64);
+pub(super) const PASSER_CONTROL: Table = FINISH_DISTANCE.next(8 * 64);
+pub(super) const ADVANCED_PASSERS: Table = PASSER_CONTROL.next(24);
 
 // Each contact is indexed by target color, target role, attacker role and square.
 // Bit order is pawn, knight, bishop, rook, queen, king.
@@ -143,19 +144,20 @@ fn tables_keep_their_expected_offsets() {
     assert_eq!(SAFE_CHECKS.start, 5948);
     assert_eq!(KING_ZONE.start, 5964);
     assert_eq!(KING_COVER.start, 6693);
-    assert_eq!(QUEEN_MOBILITY.start, 6981);
-    assert_eq!(SHELTER.start, 7237);
-    assert_eq!(EXCHANGES.start, 9285);
-    assert_eq!(KING_PRESSURE.start, 10485);
-    assert_eq!(NON_PAWN_MATERIAL.start, 10549);
-    assert_eq!(PAWN_BALANCE.start, 11573);
-    assert_eq!(PASSER_PATH.start, 12869);
-    assert_eq!(ADVANCED_PASSERS.start, 12933);
-    assert_eq!(CONTACTS.start, 12957);
-    assert_eq!(KING_PIECE_SQUARE.start, 17565);
-    assert_eq!(KING_PIECE_SQUARE.end, 25245);
-    assert_eq!(OPENING_SQUARE.start, 9285);
-    assert_eq!(OPENING_SQUARE.end, 16965);
+    assert_eq!(SHELTER.start, 6981);
+    assert_eq!(EXCHANGES.start, 9029);
+    assert_eq!(NON_PAWN_MATERIAL.start, 13829);
+    assert_eq!(PAWN_BALANCE.start, 14853);
+    assert_eq!(PASSER_PATH.start, 16149);
+    assert_eq!(PUSH_DISTANCE.start, 16213);
+    assert_eq!(FINISH_DISTANCE.start, 16725);
+    assert_eq!(PASSER_CONTROL.start, 17237);
+    assert_eq!(ADVANCED_PASSERS.start, 17749);
+    assert_eq!(CONTACTS.start, 17773);
+    assert_eq!(KING_PIECE_SQUARE.start, 22381);
+    assert_eq!(KING_PIECE_SQUARE.end, 30061);
+    assert_eq!(OPENING_SQUARE.start, 9029);
+    assert_eq!(OPENING_SQUARE.end, 16709);
     assert_eq!(CHECKERS.start, 5964);
     assert_eq!(PAWN_COUNT.start, 5972);
     assert_eq!(PIECE_COUNT.start, 5988);

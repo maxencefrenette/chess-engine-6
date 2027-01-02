@@ -340,7 +340,7 @@ fn cpu_recipes_have_separate_sample_counts() {
 
 #[test]
 fn named_recipes_inherit_defaults_and_reject_ambiguous_assignments() {
-    let id = EvaluatorId::Narrow(crate::NarrowId::Pawns);
+    let id = EvaluatorId::Activity(crate::ActivityId::Pawns);
     let path = id.name();
     let text = format!(
         r#"

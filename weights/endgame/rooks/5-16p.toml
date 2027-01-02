@@ -1,0 +1,62 @@
+hash = "3ac1913d50927088f6caa74386b9800c5ff75bb7a0e7e3ca91b806eabdac3842"
+
+[[history]]
+evaluator = "endgame/rooks/5-16p"
+kind = "fit"
+
+[history.training]
+warm = false
+positions = 26603957
+elapsed_ns = 17257031144
+
+[history.data]
+source = "data/positions"
+samples_blake3 = "f83a9c1d306d46d4536dbc5348cffd11c1ec9e3fd40426c1c74d7c9be04ab832"
+split = "train"
+start = 0
+stride = 18
+train_positions = 12543989990
+window_positions = 4000000
+
+[history.parameters]
+activation = "clipped_square"
+batch_size = 192
+beta1 = 0.8
+beta2 = 0.988
+capture = 0.1
+center_gain = 2.0
+center_limit_pawns = 0.4
+chunk_positions = 16384
+cross_range = 0.7
+decay = 1.36
+decisive_endgame_gap = 2
+decisive_endgame_stride = 4
+dense_epsilon = 0.00000001
+dense_multiplier = 12.0
+ema_decay = 0.92
+ema_warmup = true
+format = "ACT7"
+hidden = 8
+hidden_bias = 0.25
+hidden_slope = 0.1
+initial_table = "zero"
+initialization = "mirrored"
+input_bias = 0.3
+input_scale = 256
+limit_cp = 300
+material = 0.2
+method = "cuda"
+min_batch = 16
+profile = "Rooks"
+rate = 0.00017
+rate_floor = 0.025
+recipe = "common_endgames"
+schedule = "cold"
+score_gradient = "straight_through"
+seed = 624
+shuffle_seed = 660
+table_decay = 0.1
+table_epsilon = 0.0000125
+target_batches = 32
+tempo = 0.1
+width = 64

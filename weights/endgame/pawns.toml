@@ -1,4 +1,4 @@
-hash = "862b9c1dd7245e3b7ab03e20022e3fcbabbd7750d745e0011a63bae81fe89399"
+hash = "c244529cee73e5854be60ff2afd4cabe11e334a5e312da59381d0354708fbfc8"
 
 [[history]]
 evaluator = "endgame/pawns"
@@ -6,12 +6,12 @@ kind = "fit"
 
 [history.training]
 warm = false
-positions = 182321
-elapsed_ns = 137468911
+positions = 6675679
+elapsed_ns = 4330273140
 
 [history.data]
 source = "data/positions"
-samples_blake3 = "6c7a98f4111a8f8b92e351305d5af59d32aca4cfa99abe8b53c8134137b2f65c"
+samples_blake3 = "07880131cb8ddb58cdacfff831cb53cfa5f0d427b06e34ae8b6513423c3a5420"
 split = "train"
 start = 0
 stride = 18
@@ -24,6 +24,8 @@ batch_size = 192
 beta1 = 0.8
 beta2 = 0.988
 capture = 0.1
+center_gain = 2.0
+center_limit_pawns = 0.4
 chunk_positions = 16384
 cross_range = 0.7
 decay = 1.36
@@ -33,25 +35,28 @@ dense_epsilon = 0.00000001
 dense_multiplier = 24.0
 ema_decay = 0.92
 ema_warmup = true
-format = "ACT6"
+format = "ACT7"
 hidden = 8
 hidden_bias = 0.25
+hidden_slope = 0.1
 initial_table = "zero"
 initialization = "mirrored"
 input_bias = 0.3
+input_scale = 256
 limit_cp = 300
 material = 0.2
 method = "cuda"
 min_batch = 16
-negative_gradient = 0.05
 profile = "Pawns"
 rate = 0.00025
 rate_floor = 0.025
+recipe = "default"
 schedule = "cold"
+score_gradient = "straight_through"
 seed = 624
-shuffle_seed = 1126
+shuffle_seed = 670
 table_decay = 0.1
 table_epsilon = 0.0000125
 target_batches = 32
 tempo = 0.1
-width = 32
+width = 64

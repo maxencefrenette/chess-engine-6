@@ -1,4 +1,4 @@
-//! ACT6 quantization-aware training. Overlap feature extraction for the
+//! ACT7 quantization-aware training. Overlap feature extraction for the
 //! next Parquet window with the current window's CUDA updates.
 mod cuda;
 mod factors;
@@ -164,7 +164,6 @@ impl<const W: usize, const H: usize> Model<W, H> {
 const CHUNK: usize = 16_384;
 const MIN_BATCH: usize = 16;
 const EMA_DECAY: f32 = 0.92;
-const NEGATIVE_GRADIENT: f32 = 0.05;
 const RATE_FLOOR: f32 = 0.025;
 const DECAY: f32 = 1.36;
 
@@ -194,8 +193,9 @@ fn batch_len(routes: &[Route], mut available: usize) -> Result<usize> {
 fn full(profile: Profile) -> Profile {
     match profile {
         Profile::Pawns
-        | Profile::RookPawns
+        | Profile::PiecePawns
         | Profile::Opening
+        | Profile::Imbalanced
         | Profile::Minors
         | Profile::Rooks => profile,
         Profile::Queenless | Profile::TwoEach | Profile::ThreeEach => Profile::Queenless,
@@ -207,7 +207,7 @@ impl EvalState {
     /// Optimize the complete feature tables, then pack only reachable rows for inference.
     pub fn for_training() -> Self {
         let mut state = Self::empty();
-        for model in state.general.iter_mut().chain(&mut state.queenless) {
+        for model in &mut state.activity {
             with_model!(model,m => m.profile = full(m.profile));
         }
         state
@@ -285,10 +285,14 @@ impl<'a> TrainingBatch<'a> {
                 let seed = config.seed;
                 let (recipe, schedule) = config.schedule(route.id, cold);
                 let mut parameters = toml::toml! {
-                    format = "ACT6"
-                    negative_gradient = (decimal(NEGATIVE_GRADIENT))
+                    format = "ACT7"
+                    hidden_slope = (decimal(HIDDEN_SLOPE))
                     activation = "clipped_square"
                     profile = (format!("{:?}",route.profile))
+                    input_scale = (INPUT_SCALE)
+                    center_gain = (decimal(CENTER_GAIN))
+                    center_limit_pawns = (decimal(CENTER_LIMIT))
+                    score_gradient = "straight_through"
                     width = (route.shape.width)
                     hidden = (route.shape.hidden)
                     recipe = (recipe)
@@ -460,6 +464,7 @@ fn direct_training_starts_with_mirrored_pairs() {
     }
     check::<32, 4>();
     check::<32, 8>();
+    check::<64, 4>();
     check::<64, 8>();
     check::<64, 16>();
     check::<128, 16>();

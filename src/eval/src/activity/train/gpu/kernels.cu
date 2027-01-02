@@ -8,12 +8,12 @@ struct Item {
 };
 static_assert(sizeof(Item) == 28);
 __device__ inline float bounded(float x) {
-    return fmaxf(-31.9921875f, fminf(31.9921875f, x));
+    return fmaxf(-4095.f / INPUT_SCALE, fminf(4095.f / INPUT_SCALE, x));
 }
 __device__ inline float activate(float x) {
     // Match the engine's rounded input and integer square, including negative inputs.
-    float v = floorf(128.f * fmaxf(-1.f, fminf(1.f, x)) + .5f);
-    return floorf(v * v / 32.f) / 512.f;
+    float v = floorf(INPUT_SCALE * fmaxf(-1.f, fminf(1.f, x)) + .5f);
+    return floorf(v * v * (512.f / (INPUT_SCALE * INPUT_SCALE)) + .5f) / 512.f;
 }
 __device__ inline float derivative(float x, float activation) {
     return activation < 1.f ? copysignf(2.f * sqrtf(activation), x) : 0.f;
@@ -58,9 +58,12 @@ extern "C" __global__ void loss(const Item *data, const float *weights, const fl
     float act[H];
 #pragma unroll
     for (int j = 0; j < H; j++) {
-        act[j] = fmaxf(0.f, hidden[i * H + j] + hb[j]);
+        float x = hidden[i * H + j] + hb[j];
+        act[j] = fmaxf(x, HIDDEN_SLOPE * x);
         val += act[j] * o[j];
     }
+    // Use the engine score for the loss and pass its gradient straight through.
+    val += fmaxf(-CENTER_LIMIT, fminf(CENTER_LIMIT, CENTER_GAIN * val));
     float z = roundf(val * 300.f) * (r.scale / 300.f);
     float zc = fminf(limit, fmaxf(-limit, z));
     float q = r.target * .01f;
@@ -72,8 +75,7 @@ extern "C" __global__ void loss(const Item *data, const float *weights, const fl
     d *= r.scale * r.weight;
 #pragma unroll
     for (int j = 0; j < H; j++) {
-        // Pass a small gradient through inactive units so they can recover.
-        dh[i * H + j] = d * o[j] * (act[j] > 0.f ? 1.f : NEGATIVE_GRADIENT);
+        dh[i * H + j] = d * o[j] * (act[j] > 0.f ? 1.f : HIDDEN_SLOPE);
         readout_grad[i * (H + 3) + j] = d * act[j];
     }
     readout_grad[i * (H + 3) + H] = d;
@@ -148,10 +150,10 @@ extern "C" __global__ void reduce(const float *proj, const float *dh, const floa
 // Clamp the floating point table itself. Only round the inference copy.
 __device__ inline void quantize(float &w, float &out, int i, int table) {
     if (i < table) {
-        w = fmaxf(-1.f, fminf(127.f / 128.f, w));
-        out = rintf(w * 128.f) / 128.f;
+        w = fmaxf(-128.f / INPUT_SCALE, fminf(127.f / INPUT_SCALE, w));
+        out = rintf(w * INPUT_SCALE) / INPUT_SCALE;
     } else if (i < table + 2 * W + 2 * W * H) {
-        float scale = i < table + W ? 128.f : 4096.f;
+        float scale = i < table + W ? INPUT_SCALE : 4096.f;
         out = fmaxf(-32768.f, fminf(32767.f, rintf(w * scale))) / scale;
     } else
         out = w;

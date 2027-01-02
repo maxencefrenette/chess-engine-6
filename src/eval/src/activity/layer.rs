@@ -1,8 +1,9 @@
 //! Each half of a 128-channel dot product fits in i32. Widen before combining.
 use super::{INPUT_SCALE, Row, WEIGHT_SCALE};
 
-const SQUARE_SHIFT: i32 = 5;
-const ACTIVATION_SCALE: i32 = (INPUT_SCALE * INPUT_SCALE) >> SQUARE_SHIFT;
+const ACTIVATION_SCALE: i32 = 512;
+const SQUARE_SHIFT: i32 = 7;
+const _: () = assert!(INPUT_SCALE * INPUT_SCALE == ACTIVATION_SCALE << SQUARE_SHIFT);
 
 type Inputs<const W: usize> = [[i16; W]; 2];
 type Weights<const W: usize, const H: usize> = [[[i16; W]; 2]; H];
@@ -70,6 +71,7 @@ pub(super) fn apply<const W: usize, const H: usize>(
 fn integer_layer_matches_scalar_at_the_limits() {
     check_layer::<32, 4>();
     check_layer::<32, 8>();
+    check_layer::<64, 4>();
     check_layer::<64, 8>();
     check_layer::<64, 16>();
     check_layer::<128, 16>();
@@ -119,7 +121,7 @@ pub(super) fn scalar_inputs<const W: usize>(
             let cross = i32::from(enemy) * i32::from(cross.0[i]);
             let scaled = (cross + WEIGHT_SCALE / 2) >> WEIGHT_SCALE.ilog2();
             let v = (common + scaled).clamp(-INPUT_SCALE, INPUT_SCALE);
-            ((v * v) >> SQUARE_SHIFT) as i16
+            ((v * v + (1 << (SQUARE_SHIFT - 1))) >> SQUARE_SHIFT) as i16
         })
     })
 }
@@ -155,8 +157,10 @@ pub(super) fn inputs<const W: usize>(
                     _mm256_max_epi16(_mm256_set1_epi16(-INPUT_SCALE as i16), v),
                     _mm256_set1_epi16(INPUT_SCALE as i16),
                 );
-                out[s].as_chunks_mut::<16>().0[i] =
-                    bytemuck::cast(_mm256_srli_epi16::<SQUARE_SHIFT>(_mm256_mullo_epi16(v, v)));
+                // mulhrs squares, rounds and shifts right by 15. Shift both
+                // factors left first so that a clipped input maps to 512.
+                let v = _mm256_slli_epi16::<{ (15 - SQUARE_SHIFT) / 2 }>(v);
+                out[s].as_chunks_mut::<16>().0[i] = bytemuck::cast(_mm256_mulhrs_epi16(v, v));
             }
         }
         out
@@ -166,7 +170,7 @@ pub(super) fn inputs<const W: usize>(
 #[test]
 fn projection_squares_both_polarities_after_clipping() {
     let mut row = Row([0; 32]);
-    row.0[..9].copy_from_slice(&[-192, -128, -64, -6, 0, 6, 64, 128, 192]);
+    row.0[..9].copy_from_slice(&[-384, -256, -128, -12, 0, 12, 128, 256, 384]);
     let zero = Row([0; 32]);
     let [us, them] = inputs(&[row, zero], &zero, &zero);
     assert_eq!(&us[..9], &[512, 512, 128, 1, 0, 1, 128, 512, 512]);
@@ -216,9 +220,46 @@ pub(super) fn readout<const H: usize>(
     offset: f32,
 ) -> f32 {
     let scale = (ACTIVATION_SCALE * WEIGHT_SCALE) as f32;
-    let lanes: [f32; H] =
-        std::array::from_fn(|i| (hidden[i] / scale + bias[i]).max(0.) * output[i]);
+    #[cfg(all(target_arch = "x86_64", target_feature = "avx2"))]
+    if H == 8 {
+        use std::arch::x86_64::*;
+        // SAFETY: AVX2 is enabled at compile time and H == 8 ensures
+        // each input contains one complete vector. Preserve scalar sum order.
+        unsafe {
+            let load = |r: &[f32; H]| bytemuck::cast::<[f32; 8], __m256>(r.as_chunks::<8>().0[0]);
+            let x = _mm256_add_ps(
+                _mm256_mul_ps(load(hidden), _mm256_set1_ps(1.0 / scale)),
+                load(bias),
+            );
+            let activated = _mm256_max_ps(x, _mm256_mul_ps(x, _mm256_set1_ps(super::HIDDEN_SLOPE)));
+            let total = _mm256_mul_ps(activated, load(output));
+            let halves = _mm_add_ps(
+                _mm256_castps256_ps128(total),
+                _mm256_extractf128_ps::<1>(total),
+            );
+            let [a, b, c, d] = bytemuck::cast::<_, [f32; 4]>(halves);
+            return offset + ((a + c) + (b + d));
+        }
+    }
+    let lanes: [f32; H] = std::array::from_fn(|i| {
+        let x = hidden[i] / scale + bias[i];
+        x.max(x * super::HIDDEN_SLOPE) * output[i]
+    });
     let sums: [f32; 4] =
         std::array::from_fn(|i| (1..H / 4).fold(lanes[i], |acc, j| acc + lanes[i + j * 4]));
     offset + ((sums[0] + sums[2]) + (sums[1] + sums[3]))
+}
+
+#[test]
+fn readout_preserves_negative_responses_and_sum_order() {
+    let inputs = [2., -5., -10., 1., 13., 0., -3., 4.];
+    let hidden = inputs.map(|x| x * (ACTIVATION_SCALE * WEIGHT_SCALE) as f32);
+    let biases = [0.5, -0.5, -1., 2., 0., 0.25, 5., -8.];
+    let output = [0.2, 1., -0.7, 1.5, 2.25, 0.75, -1., -1.1];
+    let [a, b, c, d, e, f, g, h] = std::array::from_fn(|i| {
+        let x = inputs[i] + biases[i];
+        (if x >= 0. { x } else { x * super::HIDDEN_SLOPE }) * output[i]
+    });
+    let expected = 0.25 + (((a + e) + (c + g)) + ((b + f) + (d + h)));
+    assert_eq!(readout(&hidden, &biases, &output, 0.25), expected);
 }

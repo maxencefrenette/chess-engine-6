@@ -1,0 +1,62 @@
+hash = "5afd33debae65cbf2126412dc0024e10de5a7304e1d3ecd2a08cfcba60f0fdbb"
+
+[[history]]
+evaluator = "middlegame/17-25-queens-close"
+kind = "fit"
+
+[history.training]
+warm = false
+positions = 111314131
+elapsed_ns = 69375904272
+
+[history.data]
+source = "data/positions"
+samples_blake3 = "e04bf62b5de1f39935da4430f1ca0406d7f34a46afde9a61c81b8ab3703152fe"
+split = "train"
+start = 0
+stride = 16
+train_positions = 12543989990
+window_positions = 4000000
+
+[history.parameters]
+activation = "clipped_square"
+batch_size = 192
+beta1 = 0.8
+beta2 = 0.988
+capture = 0.1
+center_gain = 2.0
+center_limit_pawns = 0.4
+chunk_positions = 16384
+cross_range = 0.7
+decay = 1.36
+decisive_endgame_gap = 2
+decisive_endgame_stride = 4
+dense_epsilon = 0.00000001
+dense_multiplier = 10.0
+ema_decay = 0.92
+ema_warmup = true
+format = "ACT7"
+hidden = 8
+hidden_bias = 0.25
+hidden_slope = 0.1
+initial_table = "zero"
+initialization = "mirrored"
+input_bias = 0.3
+input_scale = 256
+limit_cp = 300
+material = 0.2
+method = "cuda"
+min_batch = 16
+profile = "Attack"
+rate = 0.00016
+rate_floor = 0.025
+recipe = "early"
+schedule = "cold"
+score_gradient = "straight_through"
+seed = 624
+shuffle_seed = 629
+table_decay = 0.1
+table_epsilon = 0.0000125
+target_batches = 32
+tempo = 0.1
+width = 64
