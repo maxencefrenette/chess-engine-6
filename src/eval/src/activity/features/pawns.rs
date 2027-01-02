@@ -1,7 +1,7 @@
 //! Pure pawn endings. Use king distances, defended pushes and the outcome
 //! of each passer in isolation to distinguish similar-looking pawn races.
 use super::*;
-use crate::{activity::NARROW_WIDTH, kpk::KPK};
+use crate::kpk::KPK;
 
 const KING: Table = Table { start: 0, end: 64 };
 const DEFENDER: Table = KING.next(64);
@@ -20,7 +20,7 @@ impl Features<'_> {
     pub(super) fn pawns(&mut self, b: &EvalBoard, white: bool) {
         let mut counts = [0; 2];
         for (i, rows) in self.sides.iter_mut().enumerate() {
-            let mut push = |row| rows.push_row::<NARROW_WIDTH>(row);
+            let mut push = |row| rows.push(row);
             let us = white == (i == 0);
             let rel = orient(us);
             let own = rel(if us { b.white } else { b.black });

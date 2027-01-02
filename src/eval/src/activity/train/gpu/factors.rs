@@ -194,7 +194,7 @@ impl Factors {
         (ids.len() - start).try_into().unwrap()
     }
 
-    pub(super) fn fold(&self, net: &mut Network) {
+    pub(super) fn fold<const W: usize, const H: usize>(&self, net: &mut Network<W, H>) {
         let n = self.parents.len();
         let (table, extra) = net.table.split_at_mut(n);
         for (i, row) in table.iter_mut().enumerate() {
@@ -248,7 +248,7 @@ fn piece_square_factors_transfer_across_king_placements() {
 fn folding_preserves_sums_including_repeated_features() {
     for profile in PROFILES {
         let factors = Factors::get(profile);
-        let mut net = Network::zero(factors.rows);
+        let mut net = Network::<32, 8>::zero(factors.rows);
         for (i, row) in net.table.iter_mut().enumerate() {
             row.fill(((i % 31) as f32 - 15.) / 128.);
         }

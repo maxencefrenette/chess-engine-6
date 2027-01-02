@@ -25,6 +25,13 @@ beta1 = 0.9
 beta2 = 0.995
 table_decay = 0.0
 
+# Named recipes override the phase stride and cold/warm defaults by exact path.
+# [recipes.pawns]
+# evaluators = ["endgame/pawns"]
+# stride = 12
+# cold.batch_size = 96
+# warm.rate = 0.00004
+
 [trees]
 train_positions = 27000000
 learning_rate = 0.28

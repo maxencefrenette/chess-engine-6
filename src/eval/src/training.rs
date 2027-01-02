@@ -47,8 +47,19 @@ pub struct TrainingConfig {
     stride: Stride,
     pub(crate) cold: Schedule,
     pub(crate) warm: Schedule,
+    #[serde(default)]
+    recipes: std::collections::BTreeMap<String, Recipe>,
     pub(crate) trees: TreeConfig,
     pub(crate) rook_minor: RookMinorConfig,
+}
+
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+struct Recipe {
+    evaluators: Vec<String>,
+    stride: Option<std::num::NonZeroUsize>,
+    cold: Schedule,
+    warm: Schedule,
 }
 
 #[derive(Deserialize)]
@@ -101,9 +112,27 @@ impl TrainingConfig {
         }
     }
 
+    fn recipe(&self, id: EvaluatorId) -> Option<(&str, &Recipe)> {
+        self.recipes
+            .iter()
+            .find(|(_, r)| r.evaluators.iter().any(|name| name == id.name()))
+            .map(|(name, r)| (name.as_str(), r))
+    }
+
+    pub(crate) fn schedule(&self, id: EvaluatorId, cold: bool) -> (&str, Schedule) {
+        if let Some((name, r)) = self.recipe(id) {
+            (name, if cold { r.cold } else { r.warm })
+        } else {
+            ("default", if cold { self.cold } else { self.warm })
+        }
+    }
+
     pub fn stride(&self, id: EvaluatorId) -> Option<usize> {
         if !id.is_activity() {
             return None;
+        }
+        if let Some(stride) = self.recipe(id).and_then(|(_, r)| r.stride) {
+            return Some(stride.get());
         }
         let stride = &self.stride;
         let value = match id.name().split('/').next() {
@@ -117,8 +146,12 @@ impl TrainingConfig {
 
     #[cfg(feature = "experiment")]
     pub fn finetune(mut self, rate: f32) -> Result<Self> {
-        self.warm.rate = rate;
-        self.warm.target_batches = 24;
+        for warm in
+            std::iter::once(&mut self.warm).chain(self.recipes.values_mut().map(|r| &mut r.warm))
+        {
+            warm.rate = rate;
+            warm.target_batches = 24;
+        }
         self.validate()?;
         Ok(self)
     }
@@ -130,13 +163,52 @@ impl TrainingConfig {
     }
 
     fn parse(text: &str) -> Result<Self> {
-        let config: Self = toml::from_str(text)?;
+        let mut table: toml::Table = toml::from_str(text)?;
+        // Resolve partial schedules once, before validation and GPU initialization.
+        if let Some(mut recipes) = table.remove("recipes") {
+            for (name, recipe) in recipes.as_table_mut().context("expected named recipes")? {
+                let recipe = recipe.as_table_mut().context("expected a recipe table")?;
+                for phase in ["cold", "warm"] {
+                    let mut merged = table
+                        .get(phase)
+                        .and_then(toml::Value::as_table)
+                        .context("missing default schedule")?
+                        .clone();
+                    if let Some(overrides) = recipe.remove(phase) {
+                        let toml::Value::Table(overrides) = overrides else {
+                            anyhow::bail!("expected recipes.{name}.{phase} table")
+                        };
+                        merged.extend(overrides);
+                    }
+                    recipe.insert(phase.into(), toml::Value::Table(merged));
+                }
+            }
+            table.insert("recipes".into(), recipes);
+        }
+        let config: Self = table.try_into()?;
         config.validate()?;
         Ok(config)
     }
 
     fn validate(&self) -> Result<()> {
-        for schedule in [self.cold, self.warm] {
+        let mut assigned = std::collections::HashSet::new();
+        for (name, recipe) in &self.recipes {
+            ensure!(
+                !name.is_empty() && name != "default" && !recipe.evaluators.is_empty(),
+                "invalid recipe {name}"
+            );
+            for path in &recipe.evaluators {
+                ensure!(
+                    EvaluatorId::trainable().any(|id| id.is_activity() && id.name() == path),
+                    "unknown neural evaluator {path}"
+                );
+                ensure!(assigned.insert(path), "multiple recipes for {path}");
+            }
+        }
+        for schedule in [self.cold, self.warm]
+            .into_iter()
+            .chain(self.recipes.values().flat_map(|r| [r.cold, r.warm]))
+        {
             ensure!(
                 (1..=16384).contains(&schedule.batch_size) && schedule.target_batches > 0,
                 "invalid activity batch size"
@@ -176,7 +248,14 @@ impl TrainingConfig {
 
     #[cfg(test)]
     pub(crate) fn test() -> Self {
-        Self::parse(include_str!("../../../config/train.toml")).unwrap()
+        Self::test_recipes("").unwrap()
+    }
+
+    #[cfg(test)]
+    pub(crate) fn test_recipes(recipes: &str) -> Result<Self> {
+        let mut defaults: toml::Table = toml::from_str(include_str!("../../../config/train.toml"))?;
+        defaults.remove("recipes");
+        Self::parse(&format!("{}\n{recipes}", toml::to_string(&defaults)?))
     }
 }
 
@@ -257,4 +336,37 @@ fn cpu_recipes_have_separate_sample_counts() {
         }
     }
     assert!(ids.is_empty());
+}
+
+#[test]
+fn named_recipes_inherit_defaults_and_reject_ambiguous_assignments() {
+    let id = EvaluatorId::Narrow(crate::NarrowId::Pawns);
+    let path = id.name();
+    let text = format!(
+        r#"
+[recipes.quick]
+evaluators=["{path}"]
+stride=2
+cold.batch_size=64
+warm.rate=0.001
+"#
+    );
+    let config = TrainingConfig::test_recipes(&text).unwrap();
+    assert_eq!(config.stride(id), Some(2));
+    assert_eq!(config.schedule(id, true).1.batch_size, 64);
+    assert_eq!(config.schedule(id, true).1.rate, config.cold.rate);
+    assert_eq!(config.schedule(id, false).1.rate, 0.001);
+    assert_eq!(
+        config.schedule(id, false).1.batch_size,
+        config.warm.batch_size
+    );
+    for bad in ["cold.rate=-1.0", "warm.typo=1"] {
+        assert!(TrainingConfig::test_recipes(&format!("{text}{bad}")).is_err());
+    }
+    for other in [path, "invalid"] {
+        assert!(
+            TrainingConfig::test_recipes(&format!("{text}[recipes.other]\nevaluators=[{other:?}]"))
+                .is_err()
+        );
+    }
 }

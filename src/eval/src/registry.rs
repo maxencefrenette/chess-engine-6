@@ -1,6 +1,6 @@
 //! Stable CLI names and weight paths. Evaluator indices are internal to this build.
 use crate::EvalState;
-use crate::activity::{Model, Profile};
+use crate::activity::{Instance, Model, Profile};
 
 // Same QRBN counts as the Parquet material key, larger side first.
 // An empty filter accepts every material configuration.
@@ -947,13 +947,24 @@ impl QueenlessId {
     }
 }
 
-fn models<T: Copy, const W: usize>(
+impl EvaluatorId {
+    fn network(self, profile: Profile) -> Instance {
+        match self {
+            Self::Narrow(_) => Instance::W32H8(Model::new(profile)),
+            Self::General(_) | Self::Queenless(_) => Instance::W64H8(Model::new(profile)),
+            _ => unreachable!("non-neural evaluator"),
+        }
+    }
+}
+
+fn models<T: Copy>(
     entries: &[Entry<T>],
+    id: fn(T) -> EvaluatorId,
     profile: impl Fn(T) -> Profile,
-) -> Box<[Model<W>]> {
+) -> Box<[Instance]> {
     entries
         .iter()
-        .map(|entry| Model::new(profile(entry.id)))
+        .map(|entry| id(entry.id).network(profile(entry.id)))
         .collect()
 }
 
@@ -1005,13 +1016,17 @@ impl EvalState {
 
     fn unloaded() -> Self {
         Self {
-            general: models(GENERAL_REGISTRY, GeneralId::profile),
-            queenless: models(QUEENLESS_REGISTRY, QueenlessId::profile),
+            general: models(GENERAL_REGISTRY, EvaluatorId::General, GeneralId::profile),
+            queenless: models(
+                QUEENLESS_REGISTRY,
+                EvaluatorId::Queenless,
+                QueenlessId::profile,
+            ),
             single_pawn: SINGLE_PAWN_REGISTRY
                 .iter()
                 .map(|_| Default::default())
                 .collect(),
-            narrow: models(NARROW_REGISTRY, |id| match id {
+            narrow: models(NARROW_REGISTRY, EvaluatorId::Narrow, |id| match id {
                 NarrowId::KRPvKR | NarrowId::KRPvKRP => Profile::RookPawns,
                 _ => Profile::Pawns,
             }),

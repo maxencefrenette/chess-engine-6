@@ -12,10 +12,25 @@ use cudarc::{
 };
 use std::sync::Arc;
 
-const DENSE: usize = size_of::<Dense>() / 4;
-const _: () = assert!(
-    WIDTH == 64 && HIDDEN == 8 && DENSE == 1171 && INPUT_SCALE == 128 && WEIGHT_SCALE == 4096
-);
+const _: () = assert!(INPUT_SCALE == 128 && WEIGHT_SCALE == 4096);
+
+#[derive(Clone, Copy, PartialEq, Eq, Hash)]
+pub(super) struct Shape {
+    pub width: usize,
+    pub hidden: usize,
+    dense: usize,
+}
+
+impl Shape {
+    pub fn of<const W: usize, const H: usize>() -> Self {
+        Self {
+            width: W,
+            hidden: H,
+            dense: size_of::<Dense<W, H>>() / size_of::<f32>(),
+        }
+    }
+}
+
 type Buffer = CudaSlice<f32>;
 
 // Rare material classes need several updates even with few examples.
@@ -41,12 +56,13 @@ pub(super) struct Trainer {
 }
 
 impl Trainer {
-    pub fn bytes(profile: Profile) -> usize {
+    pub fn bytes(profile: Profile, shape: Shape) -> usize {
         // Weights, both Adam moments, and the moving average.
-        4 * (Factors::get(profile).rows * WIDTH + DENSE) * size_of::<f32>()
+        4 * (Factors::get(profile).rows * shape.width + shape.dense) * size_of::<f32>()
     }
 
-    pub fn new(gpu: &Gpu, net: &Network) -> Result<Self> {
+    pub fn new<const W: usize, const H: usize>(gpu: &Gpu, net: &Network<W, H>) -> Result<Self> {
+        assert!(gpu.shape == Shape::of::<W, H>());
         let mut weights = net.table.as_flattened().to_vec();
         weights.extend_from_slice(bytemuck::cast_slice(std::slice::from_ref(&net.dense)));
         let stream = &gpu.stream;
@@ -59,13 +75,13 @@ impl Trainer {
         })
     }
 
-    pub fn finish(self, net: &mut Network) -> Result<()> {
+    pub fn finish<const W: usize, const H: usize>(self, net: &mut Network<W, H>) -> Result<()> {
         let values = self.average.stream().clone_dtoh(&self.average)?;
         anyhow::ensure!(
             values.iter().all(|v| v.is_finite()),
             "non-finite trained weights"
         );
-        let (table, dense) = values.split_at(net.table.len() * WIDTH);
+        let (table, dense) = values.split_at(net.table.len() * W);
         net.table.as_flattened_mut().copy_from_slice(table);
         net.dense = bytemuck::pod_read_unaligned(bytemuck::cast_slice(dense));
         Ok(())
@@ -92,7 +108,7 @@ pub(super) struct Gpu {
     dx: Buffer,
     projection: Buffer,
     scores: Buffer,
-    pub schedule: Schedule,
+    pub shape: Shape,
     limit: f32,
 }
 
@@ -133,7 +149,7 @@ impl Gpu {
         Ok(free.saturating_sub((free / 10).max(256 << 20)))
     }
 
-    pub fn new(schedule: Schedule, limit: i32) -> Result<Self> {
+    pub fn new(shape: Shape, batch: usize, limit: i32) -> Result<Self> {
         // Probe before cudarc's lazy symbol lookup, which panics on a missing library.
         anyhow::ensure!(
             unsafe {
@@ -151,18 +167,20 @@ impl Gpu {
                 options: vec![
                     "--use_fast_math".into(),
                     format!("-DNEGATIVE_GRADIENT={NEGATIVE_GRADIENT:?}f"),
-                    format!("-DBETA1={:?}f", schedule.beta1),
-                    format!("-DTABLE_DECAY={:?}f", schedule.table_decay),
-                    format!("-DBETA2={:?}f", schedule.beta2),
-                    format!("-DDENSE_MULTIPLIER={:?}f", schedule.dense_multiplier),
+                    format!("-DW={}", shape.width),
+                    format!("-DH={}", shape.hidden),
                 ],
                 ..Default::default()
             },
         )?;
         let module = ctx.load_module(ptx)?;
-        let batch = schedule.batch_size;
+        let Shape {
+            width,
+            hidden,
+            dense,
+        } = shape;
         let scratch = |width| stream.alloc_zeros(batch * width);
-        let len = Factors::max_rows() * WIDTH + DENSE;
+        let len = Factors::max_rows() * width + dense;
         Ok(Self {
             bound: module.load_function("bound")?,
             project: module.load_function("project")?,
@@ -173,27 +191,27 @@ impl Gpu {
             average: module.load_function("average")?,
             rounded: stream.alloc_zeros(len)?,
             gradient: stream.alloc_zeros(len)?,
-            sums: scratch(2 * WIDTH)?,
-            inputs: scratch(2 * WIDTH)?,
-            hidden: scratch(HIDDEN)?,
-            dh: scratch(HIDDEN)?,
-            readout: scratch(HIDDEN + 3)?,
-            dx: scratch(2 * WIDTH)?,
-            projection: scratch(2 * WIDTH)?,
+            sums: scratch(2 * width)?,
+            inputs: scratch(2 * width)?,
+            hidden: scratch(hidden)?,
+            dh: scratch(hidden)?,
+            readout: scratch(hidden + 3)?,
+            dx: scratch(2 * width)?,
+            projection: scratch(2 * width)?,
             scores: scratch(1)?,
             blas: CudaBlas::new(stream.clone())?,
             stream,
-            schedule,
+            shape,
             limit: limit as f32 / 100.,
         })
     }
 
-    fn step(&mut self, t: &mut Trainer, n: i32, lr: f32) -> Result<()> {
+    fn step(&mut self, t: &mut Trainer, schedule: Schedule, n: i32, lr: f32) -> Result<()> {
         let len = t.weights.len() as i32;
-        let table = len - DENSE as i32;
+        let table = len - self.shape.dense as i32;
         t.step += 1;
-        let alpha = lr * (1. - self.schedule.beta2.powi(t.step)).sqrt()
-            / (1. - self.schedule.beta1.powi(t.step));
+        let alpha =
+            lr * (1. - schedule.beta2.powi(t.step)).sqrt() / (1. - schedule.beta1.powi(t.step));
         let inv = 1. / n as f32;
         launch!(
             self,
@@ -206,15 +224,26 @@ impl Gpu {
             &mut t.second,
             &table,
             &alpha,
-            &self.schedule.epsilon,
-            &inv
+            &schedule.epsilon,
+            &inv,
+            &schedule.beta1,
+            &schedule.beta2,
+            &schedule.dense_multiplier,
+            &schedule.table_decay
         );
         Ok(())
     }
 
-    pub fn train(&mut self, t: &mut Trainer, chunks: &[Data], lr: f32, decay: f32) -> Result<()> {
+    pub fn train(
+        &mut self,
+        t: &mut Trainer,
+        chunks: &[Data],
+        schedule: Schedule,
+        rate_scale: f32,
+        decay: f32,
+    ) -> Result<()> {
         for data in chunks {
-            self.batches(t, data, lr)?;
+            self.batches(t, data, schedule, schedule.rate * rate_scale)?;
         }
         // Average once per window, regardless of sample count.
         let len = t.weights.len() as i32;
@@ -222,24 +251,25 @@ impl Gpu {
         Ok(())
     }
 
-    fn batches(&mut self, t: &mut Trainer, data: &Data, lr: f32) -> Result<()> {
+    fn batches(&mut self, t: &mut Trainer, data: &Data, schedule: Schedule, lr: f32) -> Result<()> {
+        let Shape { width, hidden, .. } = self.shape;
         let ids = self.stream.clone_htod(&data.ids)?;
         let items = self.stream.clone_htod(&data.items)?;
         let len = t.weights.len() as i32;
-        let table = len - DENSE as i32;
-        let rows = table / WIDTH as i32;
+        let table = len - self.shape.dense as i32;
+        let rows = table / width as i32;
         assert!(t.weights.len() <= self.rounded.len());
         // SAFETY: signatures mirror kernels.cu. The table matches the profile
         // used to extract ids. Scratch space covers the largest model and batch.
         launch!(self, bound, len, &mut t.weights, &mut self.rounded, &table);
-        let start = table as usize + 2 * WIDTH;
-        let range = start..start + 2 * WIDTH * HIDDEN;
-        for batch in batches(items.len(), self.schedule) {
+        let start = table as usize + 2 * width;
+        let range = start..start + 2 * width * hidden;
+        for batch in batches(items.len(), schedule) {
             let n = batch.len() as i32;
             let data = items.slice(batch);
-            let w = 2 * WIDTH as i32;
-            let h = HIDDEN as i32;
-            let channels = n * WIDTH as i32;
+            let w = 2 * width as i32;
+            let h = hidden as i32;
+            let channels = n * width as i32;
             launch!(
                 self,
                 project,
@@ -308,7 +338,7 @@ impl Gpu {
                 &n,
                 &rows
             );
-            self.step(t, n, lr)?;
+            self.step(t, schedule, n, lr)?;
         }
         Ok(())
     }
@@ -333,53 +363,48 @@ fn batches_cover_even_tiny_batches_and_fit_the_scratch_buffers() {
 #[test]
 #[ignore = "requires NVIDIA GPU, NVRTC and cuBLAS"]
 fn cuda_projection_agrees_with_integer_evaluation() -> Result<()> {
-    let mut gpu = Gpu::new(TrainingConfig::test().warm, 300)?;
-
-    check_projection::<WIDTH>(
-        &mut gpu,
+    check_projection::<64, 8>(
         Profile::Opening,
         &[
             "rnbqkbnr/pppppppp/8/8/8/8/PPPPPPPP/RNBQKBNR",
             "4k3/ppp5/3r4/5p2/4P3/8/PPP5/4K3",
         ],
     )?;
-    check_projection::<WIDTH>(
-        &mut gpu,
+    check_projection::<64, 8>(
         Profile::Attack,
         &["r3k2r/5pp1/1np1b2p/4p3/2B1P2Q/1P3N2/P4PPP/3R2K1"],
     )?;
-    check_projection::<WIDTH>(
-        &mut gpu,
-        Profile::Queenless,
-        &["6k1/8/8/8/1p6/2B5/1P1P4/K2N4"],
-    )?;
-    check_projection::<NARROW_WIDTH>(
-        &mut gpu,
+    check_projection::<64, 8>(Profile::Queenless, &["6k1/8/8/8/1p6/2B5/1P1P4/K2N4"])?;
+    check_projection::<32, 8>(
         Profile::Pawns,
         &["3k4/7p/P7/8/8/8/8/K7", "8/2p4p/3k4/1pPP4/1P3P2/P3K3/8/8"],
     )?;
-    check_projection::<NARROW_WIDTH>(
-        &mut gpu,
+    check_projection::<32, 8>(
         Profile::RookPawns,
         &["1r5k/3p4/8/8/4P3/8/5K2/R7", "7k/2P5/8/3K4/2r5/8/8/R7"],
     )?;
+    let positions = &["6k1/8/8/8/1p6/2B5/1P1P4/K2N4"];
+    check_projection::<32, 4>(Profile::Queenless, positions)?;
+    check_projection::<64, 16>(Profile::Queenless, positions)?;
+    check_projection::<128, 16>(Profile::Queenless, positions)?;
     Ok(())
 }
 
 #[test]
 #[ignore = "requires NVIDIA GPU, NVRTC and cuBLAS"]
 fn cuda_inactive_hidden_units_can_recover() -> Result<()> {
-    let mut gpu = Gpu::new(TrainingConfig::test().cold, 300)?;
+    let cfg = TrainingConfig::test().cold;
+    let mut gpu = Gpu::new(Shape::of::<64, 8>(), cfg.batch_size, 300)?;
     let profile = Profile::Queenless;
     let factors = Factors::get(profile);
-    let mut net = Network::zero(factors.rows);
+    let mut net = Network::<64, 8>::zero(factors.rows);
     net.dense.hidden_bias.fill(-0.1);
     net.dense.output[0] = 1.;
     let mut trainer = Trainer::new(&gpu, &net)?;
     let mut data = Data::default();
     let sample = Sample::test("8/4k3/8/8/2PP4/8/4K3/8 w", 100);
     data.push(&mut Features::default(), &sample, 1, profile, factors, 300);
-    gpu.train(&mut trainer, &[data], gpu.schedule.rate, 0.)?;
+    gpu.train(&mut trainer, &[data], cfg, 1., 0.)?;
     trainer.finish(&mut net)?;
     assert!(net.dense.hidden_bias[0] > -0.1);
     assert_eq!(net.dense.hidden_bias[1], -0.1);
@@ -387,25 +412,21 @@ fn cuda_inactive_hidden_units_can_recover() -> Result<()> {
 }
 
 #[cfg(test)]
-fn check_projection<const W: usize>(
-    gpu: &mut Gpu,
+fn check_projection<const W: usize, const H: usize>(
     profile: Profile,
     positions: &[&str],
-) -> Result<()>
-where
-    Model<W>: Evaluator,
-{
-    let mut network = Network::zero(profile.rows());
-    network.initialize::<W>(&mut Random(233));
+) -> Result<()> {
+    let cfg = TrainingConfig::test().warm;
+    let mut gpu = Gpu::new(Shape::of::<W, H>(), cfg.batch_size, 300)?;
+    let mut network = Network::<W, H>::zero(profile.rows());
+    network.initialize(&mut Random(233));
     for i in (0..W).step_by(2) {
-        network.dense.bias[Network::channel::<W>(i)] = -0.5;
+        network.dense.bias[i] = -0.5;
     }
-    let model = network.quantize::<W>(profile)?;
+    let model = network.quantize(profile)?;
     let mut train_net = Network::from_model(&model);
-    train_net
-        .table
-        .resize(Factors::get(profile).rows, [0.; WIDTH]);
-    let mut trainer = Trainer::new(gpu, &train_net)?;
+    train_net.table.resize(Factors::get(profile).rows, [0.; W]);
+    let mut trainer = Trainer::new(&gpu, &train_net)?;
     let mut data = Data::default();
     let mut expected = Vec::new();
     for fen in positions {
@@ -423,7 +444,7 @@ where
             expected.push(model.eval(&board, white));
         }
     }
-    gpu.train(&mut trainer, &[data], gpu.schedule.rate, 0.)?;
+    gpu.train(&mut trainer, &[data], cfg, 1., 0.)?;
     let scores = gpu.stream.clone_dtoh(&gpu.scores)?;
     for (value, score) in scores.into_iter().zip(expected) {
         assert_eq!((value * UNITS).round() as i32, score);

@@ -37,18 +37,18 @@ pub use sample::total_error;
 #[cfg(feature = "scoring")]
 pub use sample::{Sample, boards, samples, wdl_cross_entropy, win_rate_params};
 
-use activity::Activity;
+use activity::Instance;
 pub use registry::{EvaluatorId, GeneralId, NarrowId, QueenlessId, SinglePawnId};
 use std::sync::LazyLock;
 
 /// Opaque to C++. Rust owns the evaluator instances for the process lifetime.
 #[derive(Clone)]
 pub struct EvalState {
-    general: Box<[Activity]>,
-    queenless: Box<[Activity]>,
+    general: Box<[Instance]>,
+    queenless: Box<[Instance]>,
     rvb: rook_minor::RookMinor,
     rvn: rook_minor::RookMinor,
-    narrow: Box<[activity::Narrow]>,
+    narrow: Box<[Instance]>,
     single_pawn: Box<[single_pawn::SinglePawn]>,
 }
 

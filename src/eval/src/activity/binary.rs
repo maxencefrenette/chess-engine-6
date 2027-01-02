@@ -4,7 +4,7 @@ use super::layout::{
     ALL, CONTACTS, KING_PIECE_SQUARE, PAWN_DISTANCE_ROWS, PAWN_FILE_DISTANCE, PAWN_RANK_DISTANCE,
     PAWN_STATE, pawn_state,
 };
-use super::{FeatureRow, HIDDEN, Head, Model, Profile, Row, Rows};
+use super::{FeatureRow, Head, Model, Profile, Row, Rows};
 #[cfg(any(test, feature = "training"))]
 use crate::EvaluatorId;
 use anyhow::{Result, ensure};
@@ -108,7 +108,7 @@ impl Profile {
         cache.into_boxed_slice()
     }
 
-    fn header<const W: usize>(self) -> [u8; 8] {
+    fn header<const W: usize, const H: usize>(self) -> [u8; 8] {
         let kind = match self {
             Self::Pawns => b'P',
             Self::RookPawns => b'D',
@@ -125,25 +125,25 @@ impl Profile {
             b'6',
             kind,
             W as u8,
-            HIDDEN as u8,
+            H as u8,
             super::INPUT_SCALE as u8,
         ]
     }
 }
 
-impl<const W: usize> Model<W> {
+impl<const W: usize, const H: usize> Model<W, H> {
     pub(crate) fn decode(profile: Profile, bytes: &[u8]) -> Result<Self> {
         ensure!(
-            bytes.starts_with(&profile.header::<W>()),
-            "incompatible activity weights"
+            bytes.starts_with(&profile.header::<W, H>()),
+            "incompatible activity weights (expected {W}x{H} for {profile:?})"
         );
         let bitmap_len = profile.full_rows().div_ceil(8);
         ensure!(bytes.len() >= 8 + bitmap_len, "truncated activity bitmap");
         let (bitmap, data) = bytes[8..].split_at(bitmap_len);
         let count: usize = bitmap.iter().map(|v| v.count_ones() as usize).sum();
         let row_bytes = count * size_of::<FeatureRow<W>>();
-        let fixed_bytes = row_bytes + (2 + 2 * HIDDEN) * size_of::<[i16; W]>();
-        let size = fixed_bytes + 4 * (2 * HIDDEN + 3);
+        let fixed_bytes = row_bytes + (2 + 2 * H) * size_of::<[i16; W]>();
+        let size = fixed_bytes + 4 * (2 * H + 3);
         ensure!(data.len() == size, "incorrect activity weights length");
         let (fixed, floats) = data.split_at(fixed_bytes);
         let (rows, fixed) = fixed.split_at(row_bytes);
@@ -181,7 +181,7 @@ impl<const W: usize> Model<W> {
             .iter()
             .map(|&v| i16::from_le_bytes(v));
         let mut row = || Row(std::array::from_fn(|_| fixed.next().unwrap()));
-        let bias = row();
+        let input_bias = row();
         let cross = row();
         let mut floats = floats
             .as_chunks::<4>()
@@ -194,6 +194,8 @@ impl<const W: usize> Model<W> {
         );
         let mut read = || floats.next().unwrap();
         let head = Box::new(Head {
+            input_bias,
+            cross,
             weights: std::array::from_fn(|_| {
                 std::array::from_fn(|_| std::array::from_fn(|_| fixed.next().unwrap()))
             }),
@@ -204,8 +206,6 @@ impl<const W: usize> Model<W> {
             profile,
             table,
             material,
-            bias,
-            cross,
             head,
             offset: read(),
             base: [read(), read()],
@@ -220,7 +220,7 @@ impl<const W: usize> Model<W> {
     #[cfg(any(test, feature = "training"))]
     pub(super) fn encode_for(&self, route: Option<EvaluatorId>) -> Vec<u8> {
         let head = &self.head;
-        let mut bytes = self.profile.header::<W>().to_vec();
+        let mut bytes = self.profile.header::<W, H>().to_vec();
         bytes.resize(8 + self.profile.full_rows().div_ceil(8), 0);
         let keep = filter::checkpoint_rows(self.profile, route);
         for (id, slot) in self.profile.slots().take(self.table.len()) {
@@ -234,7 +234,7 @@ impl<const W: usize> Model<W> {
             bytes[8 + id / 8] |= 1 << (id % 8);
             bytes.extend_from_slice(bytemuck::bytes_of(row));
         }
-        for row in [&self.bias, &self.cross] {
+        for row in [&head.input_bias, &head.cross] {
             bytes.extend(row.0.into_iter().flat_map(i16::to_le_bytes));
         }
         let hidden = head.weights.as_flattened().as_flattened();
@@ -250,6 +250,14 @@ impl<const W: usize> Model<W> {
 mod tests {
     use super::*;
     use crate::activity::{Activity, WIDTH};
+
+    #[test]
+    fn warm_start_requires_matching_dimensions() {
+        let profile = Profile::Attack;
+        let bytes = Activity::new(profile).encode();
+        assert!(Model::<32, 8>::decode(profile, &bytes).is_err());
+        assert!(Model::<64, 16>::decode(profile, &bytes).is_err());
+    }
 
     #[test]
     fn pawn_distance_sums_must_fit_without_clipping() {

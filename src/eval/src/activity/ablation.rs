@@ -1,6 +1,6 @@
 //! Change weights once, before serialization. All variants keep the same
 //! feature extraction, routing and inference code in a runtime-weights engine.
-use super::{Model, Profile, layout::*};
+use super::{Instance, Model, Profile, layout::*};
 use crate::{EvalState, EvaluatorId};
 
 #[derive(Clone, Copy, Debug)]
@@ -26,11 +26,11 @@ impl EvalState {
             EvaluatorId::Queenless(i) => &mut self.queenless[i as usize],
             _ => return,
         };
-        model.change(how, level);
+        with_model!(model, m => m.change(how,level));
     }
 }
 
-impl<const W: usize> Model<W> {
+impl<const W: usize, const H: usize> Model<W, H> {
     fn change(&mut self, how: Ablation, level: i32) {
         let factor = (100 - level) as f32 / 100.;
         let range = match how {

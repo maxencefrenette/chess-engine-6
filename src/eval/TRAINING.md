@@ -8,8 +8,12 @@ mise run train -- --cold --weights results/new
 mise run benchmark -- --weights results/new
 ```
 
-The [recipe](../../config/train.toml) sets the sampling stride for each phase.
-CUDA trains each activity model independently with eight hidden units.
+Assign neural dimensions in [EvaluatorId::network](src/registry.rs). Changing
+dimensions requires compatible starting weights or a cold start for that evaluator.
+[Named recipes](../../config/train.toml) can override sampling stride and
+cold or warm optimizer settings by exact evaluator path. Different shapes and
+recipes share a CUDA training pass when stride, start mode and memory allow.
+
 Trees and rook-minor evaluators fit on the CPU. `--train-positions` limits the
 input before sampling and routing. CUDA reductions can vary slightly across runs.
 

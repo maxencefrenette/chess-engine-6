@@ -1,40 +1,42 @@
-//! Dense integer layer. Inputs in [0, 512] times 128 signed 16-bit weights
-//! fit exactly in an i32, even at the two extremes.
-use super::{HIDDEN, INPUT_SCALE, Row, WEIGHT_SCALE};
+//! Each half of a 128-channel dot product fits in i32. Widen before combining.
+use super::{INPUT_SCALE, Row, WEIGHT_SCALE};
 
-// Squared clipped activations. Retain nine fractional bits so the
-// largest dot product still fits a signed 32-bit accumulator.
 const SQUARE_SHIFT: i32 = 5;
 const ACTIVATION_SCALE: i32 = (INPUT_SCALE * INPUT_SCALE) >> SQUARE_SHIFT;
 
 type Inputs<const W: usize> = [[i16; W]; 2];
-type Weights<const W: usize> = [[[i16; W]; 2]; HIDDEN];
+type Weights<const W: usize, const H: usize> = [[[i16; W]; 2]; H];
 
 #[cfg(not(all(target_arch = "x86_64", target_feature = "avx2")))]
 pub(super) use scalar as apply;
 
 #[cfg(any(test, not(all(target_arch = "x86_64", target_feature = "avx2"))))]
 #[inline]
-pub(super) fn scalar<const W: usize>(inputs: &Inputs<W>, weights: &Weights<W>) -> [i32; HIDDEN] {
+pub(super) fn scalar<const W: usize, const H: usize>(
+    inputs: &Inputs<W>,
+    weights: &Weights<W, H>,
+) -> [f32; H] {
     std::array::from_fn(|i| {
         inputs
             .as_flattened()
             .iter()
             .zip(weights[i].as_flattened())
-            .map(|(&x, &w)| i32::from(x) * i32::from(w))
-            .sum()
+            .map(|(&x, &w)| i64::from(x) * i64::from(w))
+            .sum::<i64>() as f32
     })
 }
 
 #[cfg(all(target_arch = "x86_64", target_feature = "avx2"))]
 #[inline]
-pub(super) fn apply<const W: usize>(inputs: &Inputs<W>, weights: &Weights<W>) -> [i32; HIDDEN] {
+pub(super) fn apply<const W: usize, const H: usize>(
+    inputs: &Inputs<W>,
+    weights: &Weights<W, H>,
+) -> [f32; H] {
     use std::arch::x86_64::*;
-    const { assert!(W.is_multiple_of(16)) };
-    // AVX2 is enabled at compile time. Load each group of inputs once
-    // for all eight dot products, then reduce the two 128-bit halves.
+    const { assert!(W <= 128 && W.is_multiple_of(16) && H.is_multiple_of(4)) };
+    // AVX2 is enabled at compile time. Each half reduces four outputs at once.
     unsafe {
-        let mut sums = [_mm256_setzero_si256(); HIDDEN];
+        let mut sums = [_mm256_setzero_si256(); H];
         for (i, &chunk) in inputs.as_flattened().as_chunks::<16>().0.iter().enumerate() {
             let x = bytemuck::cast(chunk);
             for (sum, row) in sums.iter_mut().zip(weights) {
@@ -42,35 +44,49 @@ pub(super) fn apply<const W: usize>(inputs: &Inputs<W>, weights: &Weights<W>) ->
                 *sum = _mm256_add_epi32(*sum, _mm256_madd_epi16(x, w));
             }
         }
-        let [a, b, c, d, e, f, g, h] = sums;
-        let abcd = _mm256_hadd_epi32(_mm256_hadd_epi32(a, b), _mm256_hadd_epi32(c, d));
-        let efgh = _mm256_hadd_epi32(_mm256_hadd_epi32(e, f), _mm256_hadd_epi32(g, h));
-        bytemuck::cast(_mm256_add_epi32(
-            _mm256_permute2x128_si256::<0x20>(abcd, efgh),
-            _mm256_permute2x128_si256::<0x31>(abcd, efgh),
-        ))
+        let mut result = [0.; H];
+        for (out, &[a, b, c, d]) in result
+            .as_chunks_mut::<4>()
+            .0
+            .iter_mut()
+            .zip(sums.as_chunks::<4>().0)
+        {
+            let pair = _mm256_hadd_epi32(_mm256_hadd_epi32(a, b), _mm256_hadd_epi32(c, d));
+            let lo = _mm256_castsi256_si128(pair);
+            let hi = _mm256_extracti128_si256::<1>(pair);
+            if W <= 64 {
+                *out = bytemuck::cast(_mm_cvtepi32_ps(_mm_add_epi32(lo, hi)));
+            } else {
+                let wide = _mm256_add_epi64(_mm256_cvtepi32_epi64(lo), _mm256_cvtepi32_epi64(hi));
+                *out = bytemuck::cast::<_, [i64; 4]>(wide).map(|x| x as f32);
+            }
+        }
+        result
     }
 }
 
 #[cfg(test)]
 #[test]
 fn integer_layer_matches_scalar_at_the_limits() {
-    check_layer::<32>();
-    check_layer::<64>();
+    check_layer::<32, 4>();
+    check_layer::<32, 8>();
+    check_layer::<64, 8>();
+    check_layer::<64, 16>();
+    check_layer::<128, 16>();
 }
 
 #[cfg(test)]
-fn check_layer<const WIDTH: usize>() {
+fn check_layer<const WIDTH: usize, const H: usize>() {
     let inputs = [[ACTIVATION_SCALE as i16; WIDTH]; 2];
     for weight in [i16::MIN, i16::MAX] {
-        let weights = [[[weight; WIDTH]; 2]; HIDDEN];
-        let want = 2 * WIDTH as i32 * ACTIVATION_SCALE * i32::from(weight);
-        assert_eq!(apply(&inputs, &weights), [want; HIDDEN]);
-        assert_eq!(scalar(&inputs, &weights), [want; HIDDEN]);
+        let weights = [[[weight; WIDTH]; 2]; H];
+        let want = (2 * WIDTH as i64 * i64::from(ACTIVATION_SCALE) * i64::from(weight)) as f32;
+        assert_eq!(apply(&inputs, &weights), [want; H]);
+        assert_eq!(scalar(&inputs, &weights), [want; H]);
     }
     let inputs: Inputs<WIDTH> =
         std::array::from_fn(|s| std::array::from_fn(|i| (s * WIDTH + i) as i16));
-    let weights: Weights<WIDTH> = std::array::from_fn(|i| {
+    let weights: Weights<WIDTH, H> = std::array::from_fn(|i| {
         std::array::from_fn(|s| {
             std::array::from_fn(|j| (i * WIDTH + j) as i16 - (s * WIDTH) as i16)
         })
@@ -161,6 +177,7 @@ fn projection_squares_both_polarities_after_clipping() {
 fn projection_matches_scalar_across_lanes_and_at_saturation() {
     check_inputs::<32>();
     check_inputs::<64>();
+    check_inputs::<128>();
 }
 
 #[cfg(test)]
@@ -192,15 +209,16 @@ fn check_inputs<const WIDTH: usize>() {
 }
 
 #[inline]
-pub(super) fn readout(
-    hidden: &[i32; HIDDEN],
-    bias: &[f32; HIDDEN],
-    output: &[f32; HIDDEN],
+pub(super) fn readout<const H: usize>(
+    hidden: &[f32; H],
+    bias: &[f32; H],
+    output: &[f32; H],
     offset: f32,
 ) -> f32 {
     let scale = (ACTIVATION_SCALE * WEIGHT_SCALE) as f32;
-    let lanes: [f32; HIDDEN] =
-        std::array::from_fn(|i| (hidden[i] as f32 / scale + bias[i]).max(0.) * output[i]);
-    let sums: [f32; 4] = std::array::from_fn(|i| lanes[i] + lanes[i + 4]);
+    let lanes: [f32; H] =
+        std::array::from_fn(|i| (hidden[i] / scale + bias[i]).max(0.) * output[i]);
+    let sums: [f32; 4] =
+        std::array::from_fn(|i| (1..H / 4).fold(lanes[i], |acc, j| acc + lanes[i + j * 4]));
     offset + ((sums[0] + sums[2]) + (sums[1] + sums[3]))
 }

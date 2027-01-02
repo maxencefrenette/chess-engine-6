@@ -6,9 +6,10 @@ use super::*;
 use crate::{
     EvalState, EvaluatorId, Fit, Sample, TrainingBatch, TrainingConfig, TrainingData, TrainingStep,
 };
-use cuda::{Gpu, Trainer};
+use cuda::{Gpu, Shape, Trainer};
 use factors::Factors;
 use rayon::prelude::*;
+use std::collections::HashMap;
 use std::time::Instant;
 
 #[repr(C)]
@@ -130,16 +131,31 @@ fn prepare(
     (data, counts)
 }
 
-impl<const W: usize> Model<W> {
-    fn network(&self, seed: u64) -> Network {
+impl<const W: usize, const H: usize> Model<W, H> {
+    fn shape(&self) -> Shape {
+        Shape::of::<W, H>()
+    }
+    fn network(&self, seed: u64) -> Network<W, H> {
         if !self.table.is_empty() {
             return Network::from_model(self);
         }
         // Start with no residuals on top of the material and tempo prior.
-        Network::new::<W>(self.profile, &mut Random(seed))
+        Network::new(self.profile, &mut Random(seed))
     }
 
-    fn update(&mut self, net: &Network) -> Result<()> {
+    fn start(&self, gpu: &Gpu, seed: u64) -> Result<Trainer> {
+        let mut network = self.network(seed);
+        network
+            .table
+            .resize(Factors::get(self.profile).rows, [0.; W]);
+        Trainer::new(gpu, &network)
+    }
+
+    fn finish(&mut self, trainer: Trainer) -> Result<()> {
+        let factors = Factors::get(self.profile);
+        let mut net = Network::<W, H>::zero(factors.rows);
+        trainer.finish(&mut net)?;
+        factors.fold(&mut net);
         *self = net.quantize(self.profile)?;
         Ok(())
     }
@@ -152,33 +168,16 @@ const NEGATIVE_GRADIENT: f32 = 0.05;
 const RATE_FLOOR: f32 = 0.025;
 const DECAY: f32 = 1.36;
 
-pub(in crate::activity) enum Target<'a> {
-    Wide(&'a mut Activity),
-    Narrow(&'a mut Narrow),
-}
-
 pub(crate) struct Route<'a> {
     profile: Profile,
     id: EvaluatorId,
-    target: Target<'a>,
-}
-
-impl Route<'_> {
-    fn finish(&mut self, trainer: Trainer) -> Result<()> {
-        let factors = Factors::get(self.profile);
-        let mut net = Network::zero(factors.rows);
-        trainer.finish(&mut net)?;
-        factors.fold(&mut net);
-        match &mut self.target {
-            Target::Wide(model) => model.update(&net),
-            Target::Narrow(model) => model.update(&net),
-        }
-    }
+    shape: Shape,
+    target: &'a mut Instance,
 }
 
 fn batch_len(routes: &[Route], mut available: usize) -> Result<usize> {
     for (i, g) in routes.iter().enumerate() {
-        let bytes = Trainer::bytes(g.profile);
+        let bytes = Trainer::bytes(g.profile, g.shape);
         if bytes > available {
             anyhow::ensure!(
                 i > 0,
@@ -209,21 +208,19 @@ impl EvalState {
     pub fn for_training() -> Self {
         let mut state = Self::empty();
         for model in state.general.iter_mut().chain(&mut state.queenless) {
-            model.profile = full(model.profile);
+            with_model!(model,m => m.profile = full(m.profile));
         }
         state
     }
 }
 
 impl<'a> TrainingBatch<'a> {
-    pub(in crate::activity) fn add(&mut self, id: EvaluatorId, target: Target<'a>) {
-        let profile = match &target {
-            Target::Wide(model) => model.profile,
-            Target::Narrow(model) => model.profile,
-        };
+    pub(in crate::activity) fn add(&mut self, id: EvaluatorId, target: &'a mut Instance) {
+        let (profile, shape) = with_model!(&*target,m => (m.profile,m.shape()));
         self.routes.push(Route {
             id,
             profile,
+            shape,
             target,
         });
     }
@@ -248,11 +245,20 @@ impl<'a> TrainingBatch<'a> {
         }
         let mut results = Vec::with_capacity(total);
         let mut counts = vec![0; EvaluatorId::all().count()];
-        let schedule = if cold { config.cold } else { config.warm };
-        let mut gpu = Gpu::new(schedule, limit)?;
+        // Compile once per shape. Optimizers with different settings can
+        // reuse the same kernels and scratch buffers on the default stream.
+        let mut sizes = HashMap::<Shape, usize>::new();
+        for route in routes.iter() {
+            let size = sizes.entry(route.shape).or_default();
+            *size = (*size).max(config.schedule(route.id, cold).1.batch_size);
+        }
+        let mut backends = sizes
+            .into_iter()
+            .map(|(shape, batch)| Ok((shape, Gpu::new(shape, batch, limit)?)))
+            .collect::<Result<HashMap<_, _>>>()?;
         let mut remaining = routes.as_mut_slice();
         while !remaining.is_empty() {
-            let n = batch_len(remaining, gpu.trainer_budget()?)?;
+            let n = batch_len(remaining, backends[&remaining[0].shape].trainer_budget()?)?;
             let first = total - remaining.len() + 1;
             let (batch, rest) = remaining.split_at_mut(n);
             eprintln!(
@@ -264,10 +270,11 @@ impl<'a> TrainingBatch<'a> {
             let ids: Vec<_> = batch.iter().map(|r| r.id).collect();
             let hashes = Self::train_routes(
                 batch,
-                &mut gpu,
+                &mut backends,
                 open_stream(&ids)?,
                 limit,
-                config.seed,
+                config,
+                cold,
                 &mut counts,
             )?;
             for (route, hash) in batch.iter().zip(hashes) {
@@ -276,17 +283,15 @@ impl<'a> TrainingBatch<'a> {
                     continue;
                 }
                 let seed = config.seed;
-                let width = match route.target {
-                    Target::Wide(_) => WIDTH,
-                    Target::Narrow(_) => NARROW_WIDTH,
-                };
+                let (recipe, schedule) = config.schedule(route.id, cold);
                 let mut parameters = toml::toml! {
                     format = "ACT6"
                     negative_gradient = (decimal(NEGATIVE_GRADIENT))
                     activation = "clipped_square"
                     profile = (format!("{:?}",route.profile))
-                    width = (width)
-                    hidden = (HIDDEN)
+                    width = (route.shape.width)
+                    hidden = (route.shape.hidden)
+                    recipe = (recipe)
                     method = "cuda"
                     schedule = (if cold { "cold" } else { "warm" })
                     chunk_positions = (CHUNK)
@@ -332,27 +337,24 @@ impl<'a> TrainingBatch<'a> {
 
     fn train_routes(
         routes: &mut [Route],
-        gpu: &mut Gpu,
+        backends: &mut HashMap<Shape, Gpu>,
         stream: impl ExactSizeIterator<Item = Result<Vec<Sample>>> + Send,
         limit: i32,
-        seed: u64,
+        config: &TrainingConfig,
+        cold: bool,
         results: &mut [u64],
     ) -> Result<Vec<blake3::Hasher>> {
         let mut hashes = vec![blake3::Hasher::new(); routes.len()];
         let windows = stream.len();
         anyhow::ensure!(windows > 0, "empty training stream");
-        let cfg = gpu.schedule;
+        let seed = config.seed;
         let mut trainers = routes
             .iter()
-            .map(|g| {
-                let mut network = match &g.target {
-                    Target::Wide(model) => model.network(seed),
-                    Target::Narrow(model) => model.network(seed),
-                };
-                network
-                    .table
-                    .resize(Factors::get(g.profile).rows, [0.; WIDTH]);
-                Trainer::new(gpu, &network)
+            .map(|route| {
+                let gpu = &backends[&route.shape];
+                let trainer = with_model!(&*route.target,m => m.start(gpu,seed))?;
+                let (_, schedule) = config.schedule(route.id, cold);
+                Ok((route.shape, schedule, trainer))
             })
             .collect::<Result<Vec<_>>>()?;
         // Each route's shuffle must be independent of how many routes fit.
@@ -391,11 +393,14 @@ impl<'a> TrainingBatch<'a> {
                 // contribution from the initial model.
                 let average = EMA_DECAY.min(step as f32 / (step + 1) as f32);
                 let progress = (step as f32 + 0.5) / windows as f32;
-                let lr = cfg.rate * (RATE_FLOOR + DECAY * (1. - progress)).min(1.);
-                for (trainer, rows) in trainers.iter_mut().zip(&data) {
-                    gpu.train(trainer, rows, lr, average)?;
+                let rate_scale = (RATE_FLOOR + DECAY * (1. - progress)).min(1.);
+                for ((shape, schedule, trainer), rows) in trainers.iter_mut().zip(&data) {
+                    backends
+                        .get_mut(shape)
+                        .unwrap()
+                        .train(trainer, rows, *schedule, rate_scale, average)?;
                 }
-                gpu.stream.synchronize()?;
+                backends[&trainers[0].0].stream.synchronize()?;
                 eprintln!(
                     "Window {}/{windows}, {} positions, {:.1}s",
                     step + 1,
@@ -405,8 +410,8 @@ impl<'a> TrainingBatch<'a> {
             }
             Ok(())
         })?;
-        for (route, trainer) in routes.iter_mut().zip(trainers) {
-            route.finish(trainer)?;
+        for (route, (_, _, trainer)) in routes.iter_mut().zip(trainers) {
+            with_model!(&mut *route.target,m => m.finish(trainer))?;
         }
         Ok(hashes)
     }
@@ -426,14 +431,14 @@ fn every_trainable_evaluator_registers_one_job() {
 #[test]
 fn batches_use_actual_model_sizes() {
     let mut ids = EvaluatorId::trainable();
-    let mut models = [Profile::Opening, Profile::Attack].map(Activity::new);
-    let routes = models.each_mut().map(|model| Route {
-        profile: model.profile,
-        id: ids.next().unwrap(),
-        target: Target::Wide(model),
-    });
-    let first = Trainer::bytes(Profile::Opening);
-    let both = first + Trainer::bytes(Profile::Attack);
+    let mut first_model = Instance::W64H8(Model::new(Profile::Opening));
+    let mut second_model = Instance::W32H4(Model::new(Profile::Attack));
+    let mut batch = TrainingBatch::default();
+    batch.add(ids.next().unwrap(), &mut first_model);
+    batch.add(ids.next().unwrap(), &mut second_model);
+    let routes = batch.routes;
+    let first = Trainer::bytes(Profile::Opening, Shape::of::<64, 8>());
+    let both = first + Trainer::bytes(Profile::Attack, Shape::of::<32, 4>());
     assert!(batch_len(&routes, first - 1).is_err());
     assert_eq!(batch_len(&routes, first).unwrap(), 1);
     assert_eq!(batch_len(&routes, both - 1).unwrap(), 1);
@@ -441,33 +446,33 @@ fn batches_use_actual_model_sizes() {
 }
 
 #[test]
-fn direct_compact_training_starts_with_four_mirrored_pairs() {
-    let mut state = EvalState::for_training();
-    check(&mut state.general[0]);
-    check(&mut state.queenless[0]);
-    check(&mut state.narrow[0]);
-    fn check<const W: usize>(seed: &mut Model<W>) {
-        let net = seed.network(4);
+fn direct_training_starts_with_mirrored_pairs() {
+    fn check<const W: usize, const H: usize>() {
+        let net = Model::<W, H>::new(Profile::Attack).network(4);
         let h = &net.dense;
-        for j in 0..HIDDEN / 2 {
+        for j in 0..H / 2 {
             assert_ne!(h.output[j], 0.);
-            assert_eq!(h.output[j], -h.output[j + HIDDEN / 2]);
-            for i in 0..WIDTH {
-                assert_eq!(h.hidden[0][i][j], h.hidden[1][i][j + HIDDEN / 2]);
+            assert_eq!(h.output[j], -h.output[j + H / 2]);
+            for i in 0..W {
+                assert_eq!(h.hidden[0][i][j], h.hidden[1][i][j + H / 2]);
             }
         }
-        seed.update(&net).unwrap();
     }
+    check::<32, 4>();
+    check::<32, 8>();
+    check::<64, 8>();
+    check::<64, 16>();
+    check::<128, 16>();
 }
 
 #[test]
 fn cold_training_seeds_only_the_dense_layer() {
-    let mut model = Model::<NARROW_WIDTH>::new(Profile::Pawns);
+    let mut model = Model::<32, 8>::new(Profile::Pawns);
     let mut cold = model.network(4);
     assert!(cold.table.iter().flatten().all(|&v| v == 0.));
     assert!(cold.dense.output.iter().any(|&v| v != 0.));
     cold.table[0][0] = 0.25;
-    model.update(&cold).unwrap();
+    model = cold.quantize(model.profile).unwrap();
     let warm = model.network(17);
     assert_eq!(warm.table[0][0], 0.25);
     assert_eq!(cold.dense.output, warm.dense.output);
@@ -563,26 +568,45 @@ fn cuda_learns_independent_opening_and_endgame_targets() -> Result<()> {
         Sample::test("1n5k/8/8/8/8/8/PP6/1N2K3 w", 150),
     ];
     let ids = examples.map(|s| s.board.evaluator_id());
-    let mut state = EvalState::for_training();
-    let config = TrainingConfig::test();
-    let loss = |state: &EvalState| {
-        examples.map(|s| s.cross_entropy(state.evaluator(s.board.evaluator_id()), 300))
-    };
-    let initial = loss(&state);
-    let fits = state.prepare_training(&ids).train_gpu(
-        |_| Ok(std::iter::once(Ok(examples.repeat(1024)))),
+    let mut opening = Instance::W128H16(Model::new(Profile::Opening));
+    let mut endgame = Instance::W32H4(Model::new(Profile::Minors));
+    let config = TrainingConfig::test_recipes(&format!(
+        r#"
+[recipes.small]
+evaluators = [{:?}]
+cold.batch_size = 24
+cold.rate = 0.0003
+"#,
+        ids[1].name()
+    ))?;
+    let loss = |s: &Sample, model: &Instance| s.cross_entropy(model, 300);
+    let initial = [loss(&examples[0], &opening), loss(&examples[1], &endgame)];
+    let mut batch = TrainingBatch::default();
+    opening.prepare_training(ids[0], &mut batch);
+    endgame.prepare_training(ids[1], &mut batch);
+    let fits = batch.train_gpu(
+        |batch_ids| {
+            assert_eq!(batch_ids, ids);
+            Ok(std::iter::once(Ok(examples.repeat(1024))))
+        },
         300,
         &config,
         true,
         "test",
     )?;
-    for (i, id) in ids.into_iter().enumerate() {
+    for (i, model) in [&opening, &endgame].into_iter().enumerate() {
         let fit = &fits[i];
-        assert_eq!(fit.id, id);
+        assert_eq!(fit.id, ids[i]);
         assert_eq!(fit.positions, 1024);
-        let step = &fit.step;
-        assert_eq!(step.parameters["hidden"].as_integer(), Some(8));
-        assert!(loss(&state)[i] < initial[i]);
+        let params = &fit.step.parameters;
+        assert_eq!(params["width"].as_integer(), Some([128, 32][i]));
+        assert_eq!(params["hidden"].as_integer(), Some([16, 4][i]));
+        assert_eq!(params["recipe"].as_str(), Some(["default", "small"][i]));
+        assert_eq!(
+            params["batch_size"].as_integer(),
+            Some([config.cold.batch_size as i64, 24][i])
+        );
+        assert!(loss(&examples[i], model) < initial[i]);
     }
     Ok(())
 }

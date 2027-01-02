@@ -1,7 +1,6 @@
 //! One rook each and at most one pawn per side. Reflect each pawn onto
 //! files a through d to learn both wings from the same examples.
 use super::*;
-use crate::activity::NARROW_WIDTH;
 
 const KING: Table = Table { start: 0, end: 64 };
 const ROOK: Table = KING.next(64);
@@ -51,7 +50,7 @@ impl Pieces {
 
     #[inline(always)]
     fn fill(&self, them: &Self, white: bool, b: &EvalBoard, rows: &mut Indices) {
-        let mut push = |index| rows.push_row::<NARROW_WIDTH>(index);
+        let mut push = |index| rows.push(index);
         let down = if white { 0 } else { 56 };
         let flip = down ^ if self.king as usize & 4 == 0 { 0 } else { 7 };
         let defended = self.guard | self.moves | self.attacks;

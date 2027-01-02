@@ -1,6 +1,28 @@
 //! A compact nonlinear scorer for handcrafted chess features. Each material
 //! route owns its weights. Both colors use the same tables, viewed from their
 //! own side of the board. No state needs updating as search makes moves.
+#[derive(Clone)]
+#[allow(dead_code)] // Shapes are selected by the registry, including during experiments.
+pub(crate) enum Instance {
+    W32H4(Model<32, 4>),
+    W32H8(Model<32, 8>),
+    W64H8(Model<64, 8>),
+    W64H16(Model<64, 16>),
+    W128H16(Model<128, 16>),
+}
+
+macro_rules! with_model {
+    ($instance:expr, $m:ident => $body:expr) => {
+        match $instance {
+            Instance::W32H4($m) => $body,
+            Instance::W32H8($m) => $body,
+            Instance::W64H8($m) => $body,
+            Instance::W64H16($m) => $body,
+            Instance::W128H16($m) => $body,
+        }
+    };
+}
+
 #[cfg(all(feature = "training", feature = "experiment"))]
 pub(crate) mod ablation;
 mod binary;
@@ -17,15 +39,16 @@ use features::Features;
 pub(super) use features::Profile;
 
 const WIDTH: usize = 64;
-const NARROW_WIDTH: usize = 32;
-pub(super) type Activity = Model<WIDTH>;
-pub(super) type Narrow = Model<NARROW_WIDTH>;
-const HIDDEN: usize = 8;
+
+#[cfg(test)]
+pub(super) type Activity = Model<WIDTH, 8>;
+#[cfg(all(test, feature = "training"))]
+pub(super) type Narrow = Model<32, 8>;
 const INPUT_SCALE: i32 = 128;
 const WEIGHT_SCALE: i32 = 4096;
 const UNITS: f32 = 300.0;
 
-// At most one cache line per feature. Sums, biases and dense weights remain i16.
+// Sums, biases and dense weights remain i16.
 #[derive(Clone, Copy, bytemuck::Zeroable, bytemuck::Pod)]
 #[repr(transparent)]
 struct FeatureRow<const W: usize = WIDTH>([i8; W]);
@@ -85,13 +108,15 @@ impl<const W: usize> Clone for Rows<W> {
 // One contiguous dot product per hidden unit, with the moving side first.
 #[derive(Clone)]
 #[repr(align(64))]
-struct Head<const W: usize> {
-    weights: [[[i16; W]; 2]; HIDDEN],
-    bias: [f32; HIDDEN],
-    output: [f32; HIDDEN],
+struct Head<const W: usize, const H: usize> {
+    input_bias: Row<W>,
+    cross: Row<W>,
+    weights: [[[i16; W]; 2]; H],
+    bias: [f32; H],
+    output: [f32; H],
 }
 
-impl<const W: usize> Head<W> {
+impl<const W: usize, const H: usize> Head<W, H> {
     fn eval(&self, inputs: &[[i16; W]; 2], offset: f32) -> f32 {
         let hidden = layer::apply(inputs, &self.weights);
         layer::readout(&hidden, &self.bias, &self.output, offset)
@@ -99,34 +124,30 @@ impl<const W: usize> Head<W> {
 }
 
 #[derive(Clone)]
-#[repr(align(128))]
-pub(super) struct Model<const W: usize> {
+pub(super) struct Model<const W: usize, const H: usize> {
     profile: Profile,
     table: Rows<W>,
     // Precomputed sums of the fixed material features by pawn count.
     material: Box<[Row<W>]>,
-    bias: Row<W>,
-    cross: Row<W>,
-    head: Box<Head<W>>,
+    head: Box<Head<W, H>>,
     offset: f32,
     // Direct contributions of material balance and the best available capture.
     base: [f32; 2],
 }
 
-impl<const W: usize> Model<W> {
+impl<const W: usize, const H: usize> Model<W, H> {
     pub(crate) fn new(profile: Profile) -> Self {
-        const { assert!(W == WIDTH || W == NARROW_WIDTH) };
         Self {
             profile,
             // An empty table represents all zeros until this route is loaded or trained.
             table: Rows::default(),
             material: Box::default(),
-            bias: Row([0; W]),
-            cross: Row([0; W]),
             head: Box::new(Head {
-                weights: [[[0; W]; 2]; HIDDEN],
-                bias: [0.; HIDDEN],
-                output: [0.; HIDDEN],
+                input_bias: Row([0; W]),
+                cross: Row([0; W]),
+                weights: [[[0; W]; 2]; H],
+                bias: [0.; H],
+                output: [0.; H],
             }),
             offset: 0.0,
             base: [1., 0.75],
@@ -155,7 +176,7 @@ impl<const W: usize> Model<W> {
         };
         let [us, them] = &features.sides;
         let sums = [accumulate(us), accumulate(them)];
-        layer::inputs(&sums, &self.bias, &self.cross)
+        layer::inputs(&sums, &self.head.input_bias, &self.head.cross)
     }
 
     fn residual(&self, features: &Features) -> f32 {
@@ -168,44 +189,56 @@ impl<const W: usize> Model<W> {
             out + features.material as f32 * self.base[0] + features.capture as f32 * self.base[1];
         (pawns * UNITS).round() as i32
     }
+
+    fn eval(&self, board: &EvalBoard, white: bool) -> i32 {
+        let mut features = Features::new(&self.table);
+        features.fill(board, white, self.profile);
+        self.score(&features, self.residual(&features))
+    }
+
+    fn load_payload(&mut self, payload: &[u8]) -> anyhow::Result<()> {
+        *self = Self::decode(self.profile, payload)?;
+        Ok(())
+    }
+
+    #[cfg(feature = "training")]
+    pub(crate) fn prepare_checkpoint(
+        &self,
+        path: &std::path::Path,
+        route: crate::EvaluatorId,
+    ) -> anyhow::Result<crate::Checkpoint> {
+        crate::Checkpoint::prepare(&self.encode_for(Some(route)), path)
+    }
 }
 
-macro_rules! evaluator {
-    ($model:ty, $kind:ident) => {
-        impl Evaluator for $model {
-            #[cfg(feature = "training")]
-            fn prepare_training<'a>(
-                &'a mut self,
-                id: crate::EvaluatorId,
-                batch: &mut crate::TrainingBatch<'a>,
-            ) {
-                batch.add(id, train::gpu::Target::$kind(self));
-            }
-            fn eval(&self, board: &EvalBoard, white: bool) -> i32 {
-                let mut features = Features::new(&self.table);
-                features.fill(board, white, self.profile);
-                self.score(&features, self.residual(&features))
-            }
+impl Evaluator for Instance {
+    #[cfg(feature = "training")]
+    fn prepare_training<'a>(
+        &'a mut self,
+        id: crate::EvaluatorId,
+        batch: &mut crate::TrainingBatch<'a>,
+    ) {
+        batch.add(id, self);
+    }
 
-            fn load_bytes(&mut self, bytes: &[u8]) -> anyhow::Result<()> {
-                let payload = crate::packed::unpack(bytes)?;
-                *self = Self::decode(self.profile, &payload)?;
-                Ok(())
-            }
+    fn eval(&self, board: &EvalBoard, white: bool) -> i32 {
+        with_model!(self, m => m.eval(board, white))
+    }
 
-            #[cfg(feature = "training")]
-            fn prepare_checkpoint(
-                &self,
-                path: &std::path::Path,
-                route: crate::EvaluatorId,
-            ) -> anyhow::Result<crate::Checkpoint> {
-                crate::Checkpoint::prepare(&self.encode_for(Some(route)), path)
-            }
-        }
-    };
+    fn load_bytes(&mut self, bytes: &[u8]) -> anyhow::Result<()> {
+        let payload = crate::packed::unpack(bytes)?;
+        with_model!(self, m => m.load_payload(&payload))
+    }
+
+    #[cfg(feature = "training")]
+    fn prepare_checkpoint(
+        &self,
+        path: &std::path::Path,
+        route: crate::EvaluatorId,
+    ) -> anyhow::Result<crate::Checkpoint> {
+        with_model!(self, m => m.prepare_checkpoint(path, route))
+    }
 }
-evaluator!(Activity, Wide);
-evaluator!(Narrow, Narrow);
 
 #[cfg(test)]
 mod tests {
@@ -237,7 +270,7 @@ mod tests {
         let crate::EvaluatorId::General(id) = late.evaluator_id() else {
             panic!()
         };
-        state.general[id as usize] = bishop_pair();
+        state.general[id as usize] = Instance::W64H8(bishop_pair());
         assert_eq!(state.eval(&early, true), unchanged);
         assert_eq!(state.eval(&late, true), 7 * UNITS as i32);
         assert_eq!(state.eval(&late, false), -7 * UNITS as i32);

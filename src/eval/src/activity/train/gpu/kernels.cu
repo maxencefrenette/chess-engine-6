@@ -1,5 +1,3 @@
-// ACT6 uses a 64-channel feature table and an 8-unit hidden layer.
-constexpr int W = 64, H = 8;
 static constexpr int dense = 2 * W + 2 * W * H + 2 * H + 3;
 // Matches Rust Item. Feature offsets are relative to one model.
 struct Item {
@@ -166,17 +164,18 @@ extern "C" __global__ void bound(float *w, float *out, int table) {
 }
 
 extern "C" __global__ void update(float *w, float *out, float *grad, float *m, float *v, int table,
-                                  float alpha, float eps, float inv_batch) {
+                                  float alpha, float eps, float inv_batch, float beta1, float beta2,
+                                  float dense_multiplier, float table_decay) {
     int i = blockIdx.x * blockDim.x + threadIdx.x;
     if (i >= table + dense)
         return;
     float d = grad[i] * inv_batch;
     grad[i] = 0;
-    float s = m[i] = m[i] * BETA1 + (1.f - BETA1) * d;
-    float q = v[i] = v[i] * BETA2 + (1.f - BETA2) * d * d;
-    float rate = i < table ? alpha : alpha * DENSE_MULTIPLIER;
+    float s = m[i] = m[i] * beta1 + (1.f - beta1) * d;
+    float q = v[i] = v[i] * beta2 + (1.f - beta2) * d * d;
+    float rate = i < table ? alpha : alpha * dense_multiplier;
     if (i < table)
-        w[i] *= 1.f - alpha * TABLE_DECAY;
+        w[i] *= 1.f - alpha * table_decay;
     w[i] -= rate * s / (__fsqrt_rn(q) + (i < table ? eps : 1e-8f));
     quantize(w[i], out[i], i, table);
 }

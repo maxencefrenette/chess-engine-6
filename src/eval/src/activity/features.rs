@@ -112,6 +112,7 @@ pub(in crate::activity) struct Indices<'a> {
     ids: [MaybeUninit<u16>; SLOTS],
     len: u8,
     table: &'a [i8],
+    width: usize,
     pub(super) material: usize,
 }
 
@@ -121,6 +122,7 @@ impl Default for Indices<'_> {
             ids: [MaybeUninit::uninit(); SLOTS],
             len: 0,
             table: &[],
+            width: 0,
             material: 0,
         }
     }
@@ -129,19 +131,14 @@ impl Default for Indices<'_> {
 impl Indices<'_> {
     #[inline(always)]
     fn push(&mut self, index: usize) {
-        self.push_row::<{ super::WIDTH }>(index)
-    }
-
-    #[inline(always)]
-    fn push_row<const W: usize>(&mut self, index: usize) {
         debug_assert!(usize::from(self.len) < MAX_INDICES);
         self.ids[usize::from(self.len)].write(index as u16);
         self.len += 1;
-        debug_assert!(self.table.is_empty() || index < self.table.len() / W);
+        debug_assert!(self.table.is_empty() || index * self.width < self.table.len());
         #[cfg(target_arch = "x86_64")]
         {
             use std::arch::x86_64::{_MM_HINT_T0, _mm_prefetch};
-            let ptr = self.table.as_ptr().wrapping_add(index * W);
+            let ptr = self.table.as_ptr().wrapping_add(index * self.width);
             // SAFETY: SSE is available on x86-64. Prefetch never
             // dereferences the pointer, including on an untrained model.
             unsafe {
@@ -170,6 +167,7 @@ impl<'a> Features<'a> {
         Self {
             sides: std::array::from_fn(|_| Indices {
                 table: bytemuck::cast_slice(table),
+                width: W,
                 ..Indices::default()
             }),
             material: 0,
@@ -438,7 +436,7 @@ impl Squares {
             rows.push(pawn_state(square, flags));
             if !L::ATTACK {
                 let start = L::PROFILE.rows();
-                if rows.table.len() > start * super::WIDTH && (8..56).contains(&square) {
+                if rows.table.len() > start * rows.width && (8..56).contains(&square) {
                     let flip = self.flip & 56;
                     let own = PAWN_DISTANCE[king as usize ^ flip][sq as usize];
                     let other = PAWN_DISTANCE[enemy as usize ^ flip][sq as usize];
