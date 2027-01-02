@@ -43,7 +43,7 @@ pub struct Costs {
 struct Penalties {
     elo_per_weighted_mib: f64,
     elo_per_training_minute: f64,
-    elo_per_million_positions: f64,
+    elo_per_billion_positions: f64,
     elo_per_uncompressed_gib: f64,
 }
 
@@ -157,9 +157,9 @@ impl Penalties {
                 runs.map(|(a, b)| (a.elapsed_ns as f64 - b.elapsed_ns as f64) / 60e9),
             ),
             (
-                "Million fitted positions",
-                self.elo_per_million_positions,
-                runs.map(|(a, b)| (a.tracked_positions as f64 - b.tracked_positions as f64) / 1e6),
+                "Billion fitted positions",
+                self.elo_per_billion_positions,
+                runs.map(|(a, b)| (a.tracked_positions as f64 - b.tracked_positions as f64) / 1e9),
             ),
         ]
     }
@@ -190,7 +190,7 @@ mod tests {
         let rates = Penalties {
             elo_per_weighted_mib: 2.,
             elo_per_training_minute: 3.,
-            elo_per_million_positions: 4.,
+            elo_per_billion_positions: 4.,
             elo_per_uncompressed_gib: 0.5,
         };
         let costs = |n| Costs {
@@ -198,7 +198,7 @@ mod tests {
             uncompressed_bytes: (n as u64) << 29,
             training: Some(Training {
                 elapsed_ns: 30_000_000_000 * n as u64,
-                tracked_positions: 1_000_000 * n as u64,
+                tracked_positions: 1_000_000_000 * n as u64,
                 warm: n,
                 ..Training::default()
             }),
