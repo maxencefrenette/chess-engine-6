@@ -181,10 +181,7 @@ fn export(dir: &Path, source: &Source, label: &str) -> Result<()> {
         "corrupt {}",
         target.display()
     );
-    println!(
-        "{label} pick: mise run benchmark -- --validation {}",
-        target.display()
-    );
+    println!("{label} pick: {}", target.display());
     Ok(())
 }
 

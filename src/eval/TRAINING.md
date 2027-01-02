@@ -5,7 +5,7 @@ directory. Training refuses to overwrite existing files.
 
 ```sh
 mise run train -- --cold --weights results/new
-mise run benchmark -- --trace --weights results/new
+mise run benchmark -- --weights results/new
 ```
 
 The [recipe](../../config/train.toml) sets the sampling stride for each phase.

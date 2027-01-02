@@ -1,6 +1,3 @@
-//! The offline benchmark and estimate-elo use the same calibrated slopes.
-use anyhow::{Result, ensure};
-
 #[derive(serde::Deserialize)]
 pub struct Calibration {
     pub elo_per_wdl_nat: f64,
@@ -8,7 +5,7 @@ pub struct Calibration {
 }
 
 impl Calibration {
-    pub fn load() -> Result<Self> {
+    pub fn load() -> anyhow::Result<Self> {
         #[derive(serde::Deserialize)]
         struct Config {
             calibration: Calibration,
@@ -22,24 +19,6 @@ impl Calibration {
             self.elo_per_wdl_nat * delta_nats,
             self.elo_per_eval_ns * delta_ns,
         )
-    }
-
-    pub fn report(&self, delta_nats: f64, delta_ns: f64) -> Result<f64> {
-        let (accuracy, speed) = self.contributions(delta_nats, delta_ns);
-        let total = accuracy + speed;
-        ensure!(total.is_finite(), "changes must be finite");
-        for (label, value) in [
-            ("Validation WDL cross-entropy", accuracy),
-            ("Evaluation latency", speed),
-            ("Combined estimate", total),
-        ] {
-            if value.abs() < 0.05 {
-                println!("{label}: 0.0 Elo");
-            } else {
-                println!("{label}: {value:+.1} Elo");
-            }
-        }
-        Ok(total)
     }
 }
 
@@ -56,6 +35,5 @@ mod tests {
         let (accuracy, speed) = calibration.contributions(-0.01, 100.);
         assert!((accuracy - 3.58012052).abs() < 1e-9);
         assert!((speed + 5.0).abs() < 1e-9);
-        assert!(calibration.report(f64::NAN, 0.).is_err());
     }
 }

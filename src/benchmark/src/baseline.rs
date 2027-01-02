@@ -155,11 +155,7 @@ pub(super) fn compare(
         p.weights.display(),
         p.weights_blake3
     );
-    let time_share = if trace_count > 0 {
-        timed.len() as f64 / trace_count as f64
-    } else {
-        share
-    };
+    let time_share = timed.len() as f64 / trace_count as f64;
     if !selected.is_empty() {
         println!(
             "Projected overall impact assuming unchanged behavior elsewhere ({:.4}% validation, {:.4}% timing)",
@@ -170,12 +166,7 @@ pub(super) fn compare(
     // The baseline stores model costs and validation loss. Both timing
     // workers receive the same positions from the current run.
     if current.trace_blake3 != old.score.trace_blake3 {
-        let source = if trace_count > 0 {
-            "on the current search trace"
-        } else {
-            "in validation order"
-        };
-        println!("Timing both builds {source}");
+        println!("Timing both builds on the current search trace");
     }
     let delta = timing::paired(weights, timed, p, selected)?;
     current.costs.compare(

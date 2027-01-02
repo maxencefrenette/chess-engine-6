@@ -136,33 +136,6 @@ pub fn evenly_spaced(rows: usize, count: usize) -> impl ExactSizeIterator<Item =
     (0..count).map(move |i| (i * rows + rows / 2) / count)
 }
 
-/// A standalone validation sample from datagen already has centipawn targets.
-pub fn validation_file(path: &Path, targets: &Targets, count: Option<usize>) -> Result<DataFrame> {
-    let mut data = read(path).with_context(|| format!("reading {}", path.display()))?;
-    if let Some(count) = count {
-        ensure!(
-            (1..=data.height()).contains(&count),
-            "expected 1 to {} test positions",
-            data.height()
-        );
-        let indices = IdxCa::from_iter_values(
-            "row".into(),
-            evenly_spaced(data.height(), count).map(|i| i as IdxSize),
-        );
-        data = data.take(&indices)?;
-    }
-    data.rechunk_mut();
-    let selected: Vec<_> = EvaluatorId::all().map(|id| targets.matches(id)).collect();
-    let ids = chess_eval::samples(&data)?
-        .map(|s| {
-            let i = s.board.evaluator_id().index();
-            selected[i].then_some(i as u32)
-        })
-        .collect();
-    data.with_column(Column::new("validation".into(), vec![true; data.height()]))?;
-    routed(data, ids)
-}
-
 #[test]
 fn short_samples_cover_the_file_without_replacement() {
     assert_eq!(evenly_spaced(10, 3).collect::<Vec<_>>(), [1, 5, 8]);

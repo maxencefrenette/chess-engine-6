@@ -20,11 +20,3 @@ on generated and [external samples](src/validation_dataset/sources.rs). The [rep
 ranks datasets by how well changes in WDL loss predict Elo changes on held-out
 model families. Check the follow-up and fine-tunes separately. Large regressions
 can dominate the error and obscure small gains.
-
-Compare both models on the same file and sample size. Use `--breakdown` to
-check that the sample covers the evaluators you changed.
-
-```sh
-mise run benchmark -- --validation DIR/sets/NAME.parquet
-mise run benchmark -- --validation DIR/sets/NAME.parquet --weights results/trial
-```

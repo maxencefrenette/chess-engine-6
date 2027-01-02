@@ -62,12 +62,8 @@ fn summarize(mut times: Vec<f64>) -> Timing {
     }
 }
 
-pub fn latency(state: &EvalState, positions: &Positions, fast: bool) -> Timing {
-    summarize(
-        (0..if fast { 1 } else { 5 })
-            .map(|_| pass(state, positions))
-            .collect(),
-    )
+pub fn latency(state: &EvalState, positions: &Positions) -> Timing {
+    summarize((0..5).map(|_| pass(state, positions)).collect())
 }
 
 pub fn worker() -> Result<()> {
