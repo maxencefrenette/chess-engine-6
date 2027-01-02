@@ -178,9 +178,9 @@ pub(super) fn render(experiment: &ValidationMetricExperiment, clock: &str) -> St
     </style>
     <rect width='1120' height='1780' fill='#f2f5f8'/>
     <text x='30' y='45' class='title' style='font-size:30px'>How well do validation metrics predict Elo?</text>
-    <text x='30' y='78' style='font-size:17px'>{} test positions   ·   {games} games   ·   {} opening pairs per condition   ·   {}</text>
-    <text x='30' y='107'>Vertical axis: Elo relative to Stockfish 19 (unrestricted). Horizontal axis: error on the same test sample, clipped at ±{} cp.</text>",
-    experiment.setup.sample.test_positions,experiment.setup.pairs,clock,experiment.setup.sample.limit_cp);
+    <text x='30' y='78' style='font-size:17px'>{} validation positions   ·   {games} games   ·   {} opening pairs per condition   ·   {}</text>
+    <text x='30' y='107'>Vertical axis: Elo relative to Stockfish 19 (unrestricted). Horizontal axis: error on the same validation sample, clipped at ±{} cp.</text>",
+    experiment.setup.sample.validation_positions,experiment.setup.pairs,clock,experiment.setup.sample.limit_cp);
     let mut y = Axis::range(experiment.trials.iter().map(|t| t.rating()));
     y.low = (y.low / 100.).floor() * 100.;
     y.high = (y.high / 100.).ceil() * 100.;

@@ -50,20 +50,19 @@ fn sequence(score: i16) -> Result<Vec<u8>> {
     Ok(bytes)
 }
 
-fn config(root: &Path, train_positions: usize, test_positions: usize) -> Scan {
+fn config(root: &Path, validation_positions: usize) -> Scan {
     Scan {
         dataset: Dataset {
             parquet: root.into(),
-            train_positions,
-            test_positions,
+            validation_positions,
         },
         wdl: WdlConfig { limit_cp: 300 },
     }
 }
 
-fn counts(config: &Scan) -> Result<[usize; 2]> {
+fn counts(config: &Scan, train_positions: usize) -> Result<[usize; 2]> {
     let mut rows = [0; 2];
-    config.for_each_batch(&Targets::default(), |data| {
+    config.for_each_batch(&Targets::default(), train_positions, |data| {
         for test in data.column("validation")?.bool()?.no_null_iter() {
             rows[test as usize] += 1;
         }
@@ -81,9 +80,9 @@ fn capture_crosses_partitions_without_changing_split() -> Result<()> {
     fs::write(&input, &bytes)?;
     convert(&input, &output)?;
     assert_eq!(fs::read(&input)?, bytes);
-    let config = config(&output, 26, 2);
+    let config = config(&output, 2);
     let mut rows = [[0; 2]; 2];
-    config.for_each_batch(&Targets::default(), |data| {
+    config.for_each_batch(&Targets::default(), 26, |data| {
         let split = data.column("validation")?.bool()?.no_null_iter();
         for (test, sample) in split.zip(chess_eval::samples(&data)?) {
             let b = sample.board;
@@ -117,7 +116,7 @@ fn targeted_scan_skips_unrelated_piece_counts() -> Result<()> {
     let id = Targets::source("endgame/bvn/1-4p")?;
     let targets = Targets::exact(vec![id]);
     let mut rows = [0; 2];
-    config(&output, 26, 2).for_each_batch(&targets, |data| {
+    config(&output, 2).for_each_batch(&targets, 26, |data| {
         for test in data.column("validation")?.bool()?.no_null_iter() {
             rows[test as usize] += 1;
         }
@@ -126,7 +125,7 @@ fn targeted_scan_skips_unrelated_piece_counts() -> Result<()> {
     assert_eq!(rows, [13, 1]);
 
     fs::remove_file(output.join("piece_count=5/test.parquet"))?;
-    let frames = config(&output, 26, 2).training_frames(&targets, 26)?;
+    let frames = config(&output, 2).training_frames(&targets, 26)?;
     let frame = &frames[id.index()];
     assert_eq!(frame.height(), 13);
     assert!(frame.column("validation").is_err());
@@ -140,10 +139,10 @@ fn sampling_keeps_the_requested_splits() -> Result<()> {
     let output = tmp.path().join("out");
     fs::write(&input, fixture()?)?;
     convert(&input, &output)?;
-    assert_eq!(counts(&config(&output, 26, 2))?, [26, 2]);
-    assert!(counts(&config(&output, 27, 2)).is_err());
-    assert!(counts(&config(&output, 26, 3)).is_err());
-    assert_eq!(counts(&config(&output, 7, 1))?, [7, 1]);
+    assert_eq!(counts(&config(&output, 2), 26)?, [26, 2]);
+    assert!(counts(&config(&output, 2), 27).is_err());
+    assert!(counts(&config(&output, 3), 26).is_err());
+    assert_eq!(counts(&config(&output, 1), 7)?, [7, 1]);
     assert!(convert(&input, &output).is_err());
     Ok(())
 }
@@ -156,11 +155,11 @@ fn conversion_publishes_complete_files_and_protects_existing_data() -> Result<()
     let mut bytes = fixture()?.repeat(3);
     fs::write(&input, &bytes)?;
     convert(&input, &output)?;
-    let config = config(&output, 76, 8);
-    assert_eq!(counts(&config)?, [76, 8]);
+    let config = config(&output, 8);
+    assert_eq!(counts(&config, 76)?, [76, 8]);
     assert!(convert(&input, &output).is_err());
     fs::remove_file(output.join("piece_count=5/train.parquet"))?;
-    assert!(counts(&config).is_err());
+    assert!(counts(&config, 76).is_err());
     let mut seen = 0;
     config.for_each_validation_batch(&Targets::default(), |data| {
         assert!(data.column("validation")?.bool()?.all());
@@ -202,7 +201,7 @@ fn full_board_round_trips_through_six_planes() -> Result<()> {
     fs::write(&input, bytes.repeat(10))?;
     convert(&input, &output)?;
     let mut seen = 0;
-    let config = config(&output, 1, 1);
+    let config = config(&output, 1);
     config.for_each_validation_batch(&Targets::default(), |data| {
         let (b, _) = chess_eval::boards(&data)?.next().unwrap();
         assert_eq!((b.white, b.black), (0xffff, 0xffff << 48));
@@ -238,7 +237,7 @@ fn gpu_windows_resume_without_reading_other_partitions_or_test_rows() -> Result<
     for n in [4, 5] {
         fs::remove_file(output.join(format!("piece_count={n}/test.parquet")))?;
     }
-    let dataset = config(&output, 1, 1).dataset;
+    let dataset = config(&output, 1).dataset;
     let read = |start, count, ids: &[chess_eval::EvaluatorId], stride| -> Result<Vec<_>> {
         let stream = dataset.training_stream(start, count)?;
         let mut rows = Vec::new();

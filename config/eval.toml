@@ -34,8 +34,7 @@ limit_cp = 300
 [dataset]
 parquet = "data/positions"
 binpack = "data/nodes5000pv2_UHO.binpack"
-train_positions = 9_000_000
-test_positions = 1_000_000
+validation_positions = 10_000_000
 
 # New minus baseline. Positive predicted Elo favors the change.
 # ΔElo ≈ elo_per_wdl_nat * Δtest_cross_entropy + elo_per_eval_ns * Δns_per_eval

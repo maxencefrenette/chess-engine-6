@@ -17,7 +17,6 @@ use timing::latency;
 #[derive(Serialize, Deserialize)]
 struct Score {
     parquet: PathBuf,
-    test_positions: usize,
     trace_blake3: String,
     limit_cp: i32,
     validation_positions: usize,
@@ -30,7 +29,6 @@ impl Score {
     fn change(&self, old: &Self) -> Result<f64> {
         ensure!(
             self.parquet == old.parquet
-                && self.test_positions == old.test_positions
                 && self.limit_cp == old.limit_cp
                 && self.validation_positions == old.validation_positions
                 && self.validation_blake3 == old.validation_blake3,
@@ -177,9 +175,9 @@ fn report_breakdown(state: &EvalState, rows: &[Summary], fast: bool, n: usize) {
 #[derive(Parser)]
 #[command(about = "Measure WDL cross-entropy and evaluation latency")]
 struct Args {
-    /// Test positions to sample before evaluator selection.
+    /// Validation positions to sample before evaluator selection.
     #[arg(long)]
-    test_positions: Option<usize>,
+    validation_positions: Option<usize>,
     /// Score validation WDL only.
     #[arg(long, conflicts_with = "save_baseline")]
     fast: bool,
@@ -278,7 +276,11 @@ fn main() -> Result<()> {
         std::mem::take(&mut args.evaluators),
         args.list,
     )? {
-        run(args, targets)?;
+        let mut config = Config::load()?;
+        if let Some(count) = args.validation_positions {
+            config.dataset.validation_positions = count;
+        }
+        run(args, targets, config)?;
     }
     Ok(())
 }
@@ -376,8 +378,7 @@ fn plan(args: &Args, targets: Targets, config: &Config) -> Result<Option<Plan>> 
             || saved.score.validation_positions != n
             || saved.score.trace_blake3 != traces.as_ref().unwrap().hash
             || saved.score.limit_cp != config.wdl.limit_cp
-            || saved.score.parquet != config.dataset.parquet
-            || saved.score.test_positions != config.dataset.test_positions)
+            || saved.score.parquet != config.dataset.parquet)
     {
         ensure!(
             !args.changed,
@@ -434,8 +435,7 @@ fn plan(args: &Args, targets: Targets, config: &Config) -> Result<Option<Plan>> 
     }))
 }
 
-fn run(args: Args, targets: Targets) -> Result<()> {
-    let config = Config::sample(None, args.test_positions)?;
+fn run(args: Args, targets: Targets, config: Config) -> Result<()> {
     let limit = config.wdl.limit_cp;
     let Some(Plan {
         old,
@@ -499,7 +499,6 @@ fn run(args: Args, targets: Targets) -> Result<()> {
         costs,
         parquet: config.dataset.parquet,
         limit_cp: limit,
-        test_positions: config.dataset.test_positions,
         trace_blake3: traces.hash,
         validation_blake3: hash,
         validation_positions,
@@ -622,7 +621,6 @@ mod tests {
     fn compare_matching_samples_new_minus_old() {
         let old = Score {
             parquet: "data/positions".into(),
-            test_positions: 0,
             trace_blake3: "original".into(),
             limit_cp: 300,
             validation_positions: 42,
@@ -643,9 +641,9 @@ mod tests {
         assert!(new.change(&old).is_err());
 
         new.validation_blake3.clone_from(&old.validation_blake3);
-        new.test_positions = 1;
+        new.validation_positions = 1;
         assert!(new.change(&old).is_err());
-        new.test_positions = 0;
+        new.validation_positions = old.validation_positions;
         new.trace_blake3 = "trace".into();
         assert_eq!(new.change(&old).unwrap(), -0.125);
         new.limit_cp -= 1;

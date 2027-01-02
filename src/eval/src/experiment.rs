@@ -35,7 +35,7 @@ fn position_hash(b: &EvalBoard, white: bool) -> u64 {
     x
 }
 
-/// The same deterministic perturbation runs in search and on the test sample.
+/// The same deterministic perturbation runs in search and on the validation sample.
 /// Thresholds and additive levels are in Stockfish internal units.
 pub fn noisy_score(b: &EvalBoard, white: bool, score: i32, kind: &str, level: i32) -> i32 {
     let x = std::hint::black_box(position_hash(b, white));

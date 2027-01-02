@@ -88,10 +88,10 @@ impl Candidate {
     }
 
     pub fn current(count: usize) -> Result<Self> {
-        let cfg = Config::sample(Some(count), None)?;
+        let cfg = Config::load()?;
         let mut test = Vec::new();
         let mut train = Vec::new();
-        cfg.for_each_batch(&Targets::default(), |batch| {
+        cfg.for_each_batch(&Targets::default(), count, |batch| {
             let valid = batch.column("validation")?.bool()?.no_null_iter();
             for (s, val) in chess_eval::samples(&batch)?.zip(valid) {
                 if val {
@@ -103,7 +103,7 @@ impl Candidate {
             Ok(())
         })?;
         ensure!(
-            test.len() == cfg.dataset.test_positions && train.len() == count,
+            test.len() == cfg.dataset.validation_positions && train.len() == count,
             "incomplete binpack sample"
         );
         Ok(Self {

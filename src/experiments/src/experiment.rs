@@ -14,12 +14,12 @@ pub struct Measurement {
     pub extra_ns: Option<f64>,
     pub metrics: Option<[f64; 7]>,
     #[serde(flatten)]
-    pub sample: Option<TestSample>,
+    pub sample: Option<ValidationSample>,
 }
 
 #[derive(Clone, PartialEq, serde::Deserialize, serde::Serialize)]
-pub struct TestSample {
-    pub test_positions: usize,
+pub struct ValidationSample {
+    pub validation_positions: usize,
     pub test_blake3: String,
     pub limit_cp: i32,
     pub ranking_pairs: usize,
@@ -123,8 +123,8 @@ mod tests {
             delay_ns: 0,
             measurement: Default::default(),
         };
-        run.measurement.sample = Some(super::TestSample {
-            test_positions: 100,
+        run.measurement.sample = Some(super::ValidationSample {
+            validation_positions: 100,
             test_blake3: "digest".into(),
             limit_cp: 300,
             ranking_pairs: 40,

@@ -1,6 +1,6 @@
 use crate::{
     Experiment,
-    experiment::{Measurement, TestSample},
+    experiment::{Measurement, ValidationSample},
     validation_metric::{self, WDL},
 };
 use anyhow::{Result, ensure};
@@ -155,22 +155,25 @@ fn evaluate(
         }
         Ok(())
     })?;
-    ensure!(n == config.dataset.test_positions, "incomplete test sample");
+    ensure!(
+        n == config.dataset.validation_positions,
+        "incomplete validation sample"
+    );
     let digest = hash.finalize();
     for (trial, acc) in metrics {
         let pairs = acc.pairs;
         ensure!(pairs > 0, "no comparable test pairs");
         let values = acc.finish(n);
         println!(
-            "{trial:?} on {n} test positions: WDL cross-entropy {:.7} nats",
+            "{trial:?} on {n} validation positions: WDL cross-entropy {:.7} nats",
             values[WDL]
         );
         inputs.insert(
             trial,
             Measurement {
                 metrics: Some(values),
-                sample: Some(TestSample {
-                    test_positions: n,
+                sample: Some(ValidationSample {
+                    validation_positions: n,
                     test_blake3: digest.to_string(),
                     limit_cp: limit,
                     ranking_pairs: pairs,

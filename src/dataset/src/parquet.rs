@@ -29,24 +29,17 @@ pub struct WdlConfig {
 #[derive(Deserialize)]
 pub struct Dataset {
     pub parquet: PathBuf,
-    pub train_positions: usize,
-    pub test_positions: usize,
+    pub validation_positions: usize,
 }
 
 impl Config {
     pub fn load() -> Result<Self> {
-        Self::sample(None, None)
-    }
-
-    pub fn sample(train: Option<usize>, test: Option<usize>) -> Result<Self> {
         let text = fs::read_to_string("config/eval.toml").context("reading config/eval.toml")?;
-        let mut config: Self = toml::from_str(&text).context("invalid config/eval.toml")?;
-        config.dataset.train_positions = train.unwrap_or(config.dataset.train_positions);
-        config.dataset.test_positions = test.unwrap_or(config.dataset.test_positions);
+        let config: Self = toml::from_str(&text).context("invalid config/eval.toml")?;
         ensure!(config.wdl.limit_cp > 0, "wdl.limit_cp must be positive");
         ensure!(
-            config.dataset.train_positions > 0 && config.dataset.test_positions > 0,
-            "position counts must be positive"
+            config.dataset.validation_positions > 0,
+            "dataset.validation_positions must be positive"
         );
         Ok(config)
     }
@@ -55,11 +48,12 @@ impl Config {
     pub fn for_each_batch(
         &self,
         targets: &Targets,
+        train_positions: usize,
         visit: impl FnMut(DataFrame) -> Result<()>,
     ) -> Result<()> {
         let splits = [
-            ("train", self.dataset.train_positions),
-            ("test", self.dataset.test_positions),
+            ("train", train_positions),
+            ("test", self.dataset.validation_positions),
         ];
         self.visit(targets, &splits, visit)
     }
@@ -69,7 +63,11 @@ impl Config {
         targets: &Targets,
         visit: impl FnMut(DataFrame) -> Result<()>,
     ) -> Result<()> {
-        self.visit(targets, &[("test", self.dataset.test_positions)], visit)
+        self.visit(
+            targets,
+            &[("test", self.dataset.validation_positions)],
+            visit,
+        )
     }
 
     fn visit(

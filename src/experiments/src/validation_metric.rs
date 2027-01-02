@@ -2,7 +2,7 @@
 use crate::robust::{Line, rating};
 use crate::{
     Experiment,
-    experiment::{SWEEP, TestSample},
+    experiment::{SWEEP, ValidationSample},
     latency,
 };
 use anyhow::{Context, Result, ensure};
@@ -53,7 +53,7 @@ pub(super) fn scale(i: usize) -> f64 {
 struct Setup {
     pairs: usize,
     #[serde(flatten)]
-    sample: TestSample,
+    sample: ValidationSample,
 }
 
 #[derive(Serialize, Deserialize)]
@@ -117,11 +117,14 @@ impl ValidationMetricExperiment {
             let run = group.run;
             let current = Setup {
                 pairs,
-                sample: run.measurement.sample.context("missing test sample")?,
+                sample: run
+                    .measurement
+                    .sample
+                    .context("missing validation sample")?,
             };
             ensure!(
                 setup.as_ref().is_none_or(|s| *s == current),
-                "different test sample or settings for {id:?}"
+                "different validation sample or settings for {id:?}"
             );
             let count = group.scores.len();
             let mut games = group.fens.into_iter().zip(group.scores);
@@ -163,7 +166,7 @@ impl ValidationMetricExperiment {
             "expected the full validation metric experiment"
         );
         ensure!(
-            self.setup.sample.test_positions > 0
+            self.setup.sample.validation_positions > 0
                 && self.setup.sample.ranking_pairs > 0
                 && self.setup.pairs >= 2,
             "empty validation metric experiment"
@@ -237,7 +240,7 @@ fn held_out_error(trials: &[Trial], ratings: &[f64], metric: Option<usize>) -> f
     (error / (trials.len() - 1) as f64).sqrt()
 }
 
-pub fn report_estimate(sample: &TestSample, wdl_nats: f64) -> Result<()> {
+pub fn report_estimate(sample: &ValidationSample, wdl_nats: f64) -> Result<()> {
     if !std::path::Path::new(DATA).is_file() {
         return Ok(());
     }
@@ -245,7 +248,7 @@ pub fn report_estimate(sample: &TestSample, wdl_nats: f64) -> Result<()> {
     experiment.validate()?;
     if experiment.setup.sample != *sample {
         println!(
-            "Skipping the Elo estimate because the test sample differs from the validation metric experiment."
+            "Skipping the Elo estimate because the validation sample differs from the validation metric experiment."
         );
         return Ok(());
     }
