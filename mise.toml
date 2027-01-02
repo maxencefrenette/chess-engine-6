@@ -91,7 +91,7 @@ RUSTFLAGS="-C target-cpu=native" exec cargo run --quiet --release --locked -p ch
 '''
 
 [tasks.capture-trace]
-description = "Record evaluation calls in data/search.trace [--games <Fastchess PGN>]"
+description = "Record stratified timing and match frequency traces [--games <Fastchess PGN>]"
 run = [
   "CHESS_EVAL_BUILD=capture mise run build-stockfish",
   'RUSTFLAGS="-C target-cpu=native" cargo run --quiet --release --locked -p chess-benchmark --bin capture --',

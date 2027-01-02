@@ -24,7 +24,9 @@ capture_ms = 80
 label_ms = 12
 
 [capture]
-movetime_ms = 220
+movetime_ms = 20
+roots_per_evaluator = 20
+match_roots = 1024
 
 [wdl]
 limit_cp = 300

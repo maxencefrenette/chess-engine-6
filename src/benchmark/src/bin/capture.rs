@@ -1,27 +1,23 @@
 use anyhow::{Context, Result, ensure};
-use chess_benchmark::{HEADER, TRACE, records, search};
+use chess_benchmark::{FREQUENCY, HEADER, RECORD, TRACE, records, search};
+use chess_dataset::{Config, Targets};
+use chess_eval::{EvaluatorId, Sample, samples};
 use clap::Parser;
-use shakmaty::{EnPassantMode, fen::Fen};
-use std::{fs, path::Path};
-
-const ROOTS: &[&str] = &[
-    "startpos",
-    "fen r1bq1rk1/pppp1ppp/2n2n2/2b1p3/2B1P3/2N2N2/PPPP1PPP/R1BQ1RK1 w - - 0 1",
-    "fen 3r2k1/pp3ppp/2b1p3/8/2P5/2B1P3/PP3PPP/3R2K1 w - - 0 1",
-    "fen 6k1/pp3pp1/4p2p/2r5/8/2P1P2P/PP3PP1/4R1K1 w - - 0 1",
-    "fen 3r2k1/1p2qppp/2p5/p3n3/4P3/1P4P1/P1Q2PBP/3R2K1 w - - 0 1",
-    "fen 1r3rk1/2p1qpbp/p1np2p1/1p2p3/4P3/1PNP1NP1/P1P1QPBP/R4RK1 w - - 0 1",
-    "fen 6k1/pp3ppp/2n1p3/8/8/2B1P3/PP3PPP/6K1 w - - 0 1",
-    "fen 4k3/6p1/3q4/4P3/8/4K3/1Q3P2/8 w - - 0 1",
-    "fen 3r2k1/5pp1/2n4p/8/8/2B1P2P/5PP1/3R2K1 w - - 0 1",
-    "fen 6k1/4r3/5p2/4P3/3K3P/8/4R3/8 w - - 0 1",
-];
+use rayon::prelude::*;
+use shakmaty::{
+    Bitboard, CastlingMode, Chess, Color, EnPassantMode, Piece, Position, Role, Setup, fen::Fen,
+};
+use std::{
+    fs,
+    io::{BufWriter, Read, Write},
+    path::{Path, PathBuf},
+};
 
 #[derive(Parser)]
 struct Args {
     /// Sample roots from a Fastchess games.pgn file from a previous match.
     #[arg(long)]
-    games: Option<std::path::PathBuf>,
+    games: Option<PathBuf>,
 }
 
 // Replay Fastchess's annotated SAN lines, then sample roots at even intervals
@@ -65,27 +61,195 @@ fn match_roots(text: &str, count: usize) -> Result<Vec<String>> {
         .collect())
 }
 
+#[derive(serde::Deserialize)]
+struct Settings {
+    capture: Capture,
+}
+
+#[derive(serde::Deserialize)]
+struct Capture {
+    movetime_ms: u32,
+    roots_per_evaluator: usize,
+    match_roots: usize,
+}
+
+// Parquet carries no castling, en-passant or move history. Only use legal,
+// nonterminal roots that can immediately call the static evaluator.
+fn root(sample: &Sample) -> Option<String> {
+    let mut setup = Setup::empty();
+    setup.turn = Color::from_white(sample.white_to_move);
+    let b = sample.board;
+    for (role, bits) in [
+        (Role::Pawn, b.pawns),
+        (Role::Knight, b.knights),
+        (Role::Bishop, b.bishops),
+        (Role::Rook, b.rooks),
+        (Role::Queen, b.queens),
+        (Role::King, b.kings),
+    ] {
+        for sq in Bitboard(bits) {
+            let color = Color::from_white(Bitboard(b.white).contains(sq));
+            setup.board.set_piece_at(sq, Piece { color, role });
+        }
+    }
+    let position = setup.position::<Chess>(CastlingMode::Standard).ok()?;
+    if position.is_check() || position.is_game_over() {
+        return None;
+    }
+    Some(format!(
+        "fen {}",
+        Fen::from_position(&position, EnPassantMode::Legal)
+    ))
+}
+
+fn stratified(count: usize) -> Result<Vec<String>> {
+    let mut groups = vec![Vec::new(); EvaluatorId::all().count()];
+    Config::load()?.for_each_validation_batch(&Targets::default(), |batch| {
+        for (id, s) in batch
+            .column("evaluator")?
+            .u32()?
+            .no_null_iter()
+            .zip(samples(&batch)?)
+        {
+            groups[id as usize].push(s);
+        }
+        Ok(())
+    })?;
+    let mut roots = Vec::new();
+    let mut rng = fastrand::Rng::with_seed(624);
+    let mut covered = 0;
+    for id in EvaluatorId::trainable() {
+        let group = &mut groups[id.index()];
+        rng.shuffle(group);
+        let mut seen = std::collections::HashSet::new();
+        roots.extend(
+            group
+                .iter()
+                .filter_map(root)
+                .filter(|fen| seen.insert(fen.clone()))
+                .take(count),
+        );
+        covered += usize::from(!seen.is_empty());
+    }
+    rng.shuffle(&mut roots);
+    println!(
+        "{} distinct validation roots covering {covered}/{} trainable evaluators",
+        roots.len(),
+        EvaluatorId::trainable().count()
+    );
+    Ok(roots)
+}
+
+fn latest_match() -> Result<PathBuf> {
+    fs::read_dir("results/match")
+        .context("run mise run match first or supply --games")?
+        .map(|e| Ok(e?.path().join("games.pgn")))
+        .collect::<Result<Vec<_>>>()?
+        .into_iter()
+        .filter(|p| {
+            p.is_file()
+                && p.parent().unwrap().file_name().unwrap().as_encoded_bytes()[0].is_ascii_digit()
+        })
+        .max()
+        .context("run mise run match first or supply --games")
+}
+
+// Retain contiguous runs for timing and evenly spaced individual calls
+// for estimating frequencies. Bound the resident trace size independently
+// of the number of calls Stockfish makes in each search.
+fn capture(
+    dir: &Path,
+    roots: &[String],
+    ms: u32,
+    block: usize,
+    stride: usize,
+    name: &str,
+) -> Result<PathBuf> {
+    ensure!(!roots.is_empty(), "no search roots");
+    let files = roots
+        .par_chunks(roots.len().div_ceil(4))
+        .map(|chunk| {
+            let tmp = tempfile::tempdir_in(dir)?;
+            let path = tmp.path().join("search.trace");
+            fs::File::create(&path)?;
+            search::replay_timed(
+                Path::new("build/stockfish-capture"),
+                tmp.path(),
+                chunk.iter().map(String::as_str),
+                ms,
+            )?;
+            Ok(tmp)
+        })
+        .collect::<Result<Vec<_>>>()?;
+    let output = dir.join(name);
+    let mut out = BufWriter::new(fs::File::create(&output)?);
+    out.write_all(HEADER)?;
+    let mut buf = vec![0; RECORD * stride * 64];
+    let mut count = 0;
+    for tmp in files {
+        let mut file = fs::File::open(tmp.path().join("search.trace"))?;
+        let mut left = file.metadata()?.len() as usize;
+        ensure!(left.is_multiple_of(RECORD), "partial search record");
+        while left > 0 {
+            let n = left.min(buf.len());
+            file.read_exact(&mut buf[..n])?;
+            for part in buf[..n].chunks(RECORD * stride) {
+                let keep = part.len().min(RECORD * block);
+                out.write_all(&part[..keep])?;
+                count += keep / RECORD;
+            }
+            left -= n;
+        }
+    }
+    out.flush()?;
+    let data = fs::read(&output)?;
+    let mut calls = vec![0; EvaluatorId::all().count()];
+    for (b, _) in records(&data)? {
+        calls[b.evaluator_id().index()] += 1;
+    }
+    println!(
+        "{name}: {count} calls from {} searches, covering {} trainable evaluators",
+        roots.len(),
+        EvaluatorId::trainable()
+            .filter(|id| calls[id.index()] > 0)
+            .count()
+    );
+    Ok(output)
+}
+
 fn main() -> Result<()> {
     let args = Args::parse();
-    let roots = match args.games {
-        None => ROOTS.iter().map(|s| s.to_string()).collect(),
-        Some(pgn) => match_roots(&fs::read_to_string(pgn)?, 128)?,
-    };
-    fs::create_dir_all("data")?;
-    let dir = tempfile::tempdir_in("data")?;
-    let path = dir.path().join("search.trace");
-    fs::write(&path, HEADER)?;
-    search::replay(
-        Path::new("build/stockfish-capture"),
-        dir.path(),
-        roots.iter().map(String::as_str),
-    )?;
-    let count = records(&fs::read(&path)?)?.len();
-    fs::rename(path, TRACE)?;
-    println!(
-        "Saved {count} evaluations from {} searches to {TRACE}",
-        roots.len()
+    let cfg = toml::from_str::<Settings>(&fs::read_to_string("config/eval.toml")?)?.capture;
+    ensure!(
+        cfg.movetime_ms > 0 && cfg.roots_per_evaluator > 0 && cfg.match_roots > 0,
+        "capture settings must be positive"
     );
+    let games = match args.games {
+        Some(path) => path,
+        None => latest_match()?,
+    };
+    println!("Sampling search work from {}", games.display());
+    let positions = match_roots(&fs::read_to_string(games)?, cfg.match_roots)?;
+    let roots = stratified(cfg.roots_per_evaluator)?;
+    let dir = tempfile::tempdir_in("data")?;
+    let timing = capture(
+        dir.path(),
+        &roots,
+        cfg.movetime_ms,
+        64,
+        4096,
+        "search.trace",
+    )?;
+    let frequency = capture(
+        dir.path(),
+        &positions,
+        cfg.movetime_ms,
+        1,
+        8,
+        "frequency.trace",
+    )?;
+    fs::rename(timing, TRACE)?;
+    fs::rename(frequency, FREQUENCY)?;
     Ok(())
 }
 

@@ -416,6 +416,8 @@ dependencies = [
  "chess-eval",
  "chrono",
  "clap",
+ "fastrand",
+ "rayon",
  "rustix",
  "serde",
  "shakmaty",

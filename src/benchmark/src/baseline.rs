@@ -1,6 +1,6 @@
 use super::{Score, selection, timing};
 use anyhow::{Context, Result};
-use chess_eval::{Artifact, EvalBoard, EvaluatorId};
+use chess_eval::{Artifact, EvaluatorId};
 use serde::{Deserialize, Serialize};
 use std::{
     collections::BTreeMap,
@@ -16,7 +16,8 @@ pub(super) struct Baseline {
     #[serde(flatten)]
     pub(super) score: Score,
     pub(super) provenance: Provenance,
-    pub(super) models: selection::Models,
+    pub(super) models: Vec<selection::Model>,
+    pub(super) positions_blake3: String,
 }
 
 #[derive(Serialize, Deserialize)]
@@ -90,21 +91,22 @@ impl Snapshot {
         self,
         weights: &Path,
         score: Score,
-        mut models: selection::Models,
+        positions: &selection::Positions,
     ) -> Result<()> {
         let exe = self.dir.path().join("benchmark");
         fs::copy(std::env::current_exe()?, &exe)?;
         let digest = blake3::hash(&fs::read(exe)?).to_hex().to_string();
-        for (name, hash) in &self.files {
-            models
-                .get_mut(*name)
-                .context("missing model summary")?
-                .weights = Some(hash.to_string());
-        }
+        let models = EvaluatorId::all()
+            .map(|id| selection::Model {
+                name: id.name().into(),
+                weights: self.files.get(id.name()).map(ToString::to_string),
+            })
+            .collect();
         let baseline = Baseline {
             score,
             provenance: Provenance::capture(weights.to_owned(), self.files, digest),
             models,
+            positions_blake3: positions.save(self.dir.path())?,
         };
         fs::write(
             self.dir.path().join("baseline.toml"),
@@ -120,33 +122,21 @@ impl Snapshot {
     }
 }
 
+pub(super) fn load() -> Result<Baseline> {
+    toml::from_str(&fs::read_to_string(FILE).context("run benchmark --save-baseline first")?)
+        .context("refresh with --save-baseline first")
+}
+
 pub(super) fn compare(
+    old: &Baseline,
     current: &Score,
     weights: &Path,
-    timed: &[(EvalBoard, bool)],
-    selected: &selection::Models,
-    trace_count: usize,
-) -> Result<bool> {
-    let Ok(mut old) = toml::from_str::<Baseline>(&fs::read_to_string(FILE)?) else {
-        println!("Skipping Elo estimate: incompatible baseline, use --save-baseline to refresh");
-        return Ok(false);
-    };
-    let mut share = 1.;
-    if !selected.is_empty() {
-        share = current.validation_positions as f64 / old.score.validation_positions as f64;
-        if let Err(reason) = old.restrict(selected) {
-            println!("Skipping Elo estimate: {reason}");
-            return Ok(false);
-        }
-    }
-    // Subsets already checked each selected model in restrict().
-    let nats = match current.change(&old.score, selected.is_empty()) {
-        Ok(value) => value,
-        Err(reason) => {
-            println!("Skipping Elo estimate: {reason}");
-            return Ok(false);
-        }
-    };
+    groups: &[timing::Group],
+    selected: &selection::Names,
+    share: f64,
+    time_share: f64,
+) -> Result<()> {
+    let nats = current.change(&old.score)?;
     let p = &old.provenance;
     println!(
         "Baseline: {} at {}, {} ({})",
@@ -155,27 +145,20 @@ pub(super) fn compare(
         p.weights.display(),
         p.weights_blake3
     );
-    let time_share = timed.len() as f64 / trace_count as f64;
-    if !selected.is_empty() {
-        println!(
-            "Projected overall impact assuming unchanged behavior elsewhere ({:.4}% validation, {:.4}% timing)",
-            share * 100.,
-            time_share * 100.
-        );
-    }
-    // The baseline stores model costs and validation loss. Both timing
-    // workers receive the same positions from the current run.
-    if current.trace_blake3 != old.score.trace_blake3 {
-        println!("Timing both builds on the current search trace");
-    }
-    let delta = timing::paired(weights, timed, p, selected)?;
-    current.costs.compare(
-        &old.score.costs,
-        nats * share,
-        delta.scaled(time_share),
-        share,
-    )?;
-    Ok(true)
+    println!(
+        "Projected overall impact ({:.4}% validation, {:.4}% match calls)",
+        share * 100.,
+        time_share * 100.
+    );
+    let delta = if groups.iter().any(|g| g.calls > 0) {
+        timing::paired(weights, groups, old, selected)?.scaled(time_share)
+    } else {
+        println!("No matching calls in either trace.");
+        timing::Timing::default()
+    };
+    current
+        .costs
+        .compare(&old.score.costs, nats * share, delta, share)
 }
 
 #[test]

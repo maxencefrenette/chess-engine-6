@@ -1,6 +1,7 @@
 # Estimating Elo
 
-Capture a trace once, save a baseline, then rerun the benchmark after each change.
+Capture traces from validation roots and the latest completed match. Run
+`mise run match` first if needed, or pass `--games path/to/games.pgn` to capture.
 
 ```sh
 mise run capture-trace
@@ -12,9 +13,15 @@ Saving replaces the local snapshot in `results/benchmark/`. Only use trusted
 snapshots because the benchmark runs the saved executable. Keep the trace,
 validation sample size and clipping limit fixed.
 
-Use `--changed` for weight or history changes. Name evaluators explicitly for
-local code changes. Run the full comparison for shared code, routing changes
-or close calls. `--fast` scores validation WDL only.
+Use `--changed` for checkpoints and routing changes observed in validation or
+either trace. Selections expand across splits and merges so both builds score
+the same positions. Name evaluators for local code edits and run the full
+comparison for shared code. `--fast` scores validation WDL only.
+
+Timing uses search calls from stratified validation roots without castling
+or en passant rights. Calls from replayed match roots determine the frequency
+weights. A route absent from that match sample contributes zero to the latency
+estimate. Use `--breakdown` to check coverage.
 
 Predicted Elo combines changes in validation WDL cross-entropy and
 [paired latency](src/timing.rs). Adjusted Elo also subtracts

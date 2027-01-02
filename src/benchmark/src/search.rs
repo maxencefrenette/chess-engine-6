@@ -2,7 +2,6 @@
 use anyhow::{Context, Result, ensure};
 use shakmaty::{CastlingMode, Chess, Color, Position, fen::Fen, san::San};
 use std::{
-    fs,
     io::{BufRead, BufReader, Write},
     path::Path,
     process::{Command, Stdio},
@@ -59,23 +58,6 @@ pub fn visit(pgn: &str, player: &str, mut visit: impl FnMut(Root<'_>) -> Result<
 }
 
 // Return the last scored info line for every root in order.
-pub fn replay<'a>(
-    engine: &Path,
-    dir: &Path,
-    roots: impl IntoIterator<Item = &'a str>,
-) -> Result<Vec<String>> {
-    #[derive(serde::Deserialize)]
-    struct Config {
-        capture: Capture,
-    }
-    #[derive(serde::Deserialize)]
-    struct Capture {
-        movetime_ms: std::num::NonZeroU32,
-    }
-    let config: Config = toml::from_str(&fs::read_to_string("config/eval.toml")?)?;
-    replay_timed(engine, dir, roots, config.capture.movetime_ms.get())
-}
-
 pub fn replay_timed<'a>(
     engine: &Path,
     dir: &Path,

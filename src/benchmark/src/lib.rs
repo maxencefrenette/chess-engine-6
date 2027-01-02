@@ -7,13 +7,14 @@ mod calibration;
 pub use calibration::Calibration;
 pub mod search;
 
+pub const FREQUENCY: &str = "data/frequency.trace";
 pub const TRACE: &str = "data/search.trace";
 pub const HEADER: &[u8] = if cfg!(target_endian = "little") {
     b"EVL1"
 } else {
     b"EVB1"
 };
-const RECORD: usize = size_of::<EvalBoard>() + 1;
+pub const RECORD: usize = size_of::<EvalBoard>() + 1;
 
 pub fn records(data: &[u8]) -> Result<impl ExactSizeIterator<Item = (EvalBoard, bool)> + '_> {
     let data = data

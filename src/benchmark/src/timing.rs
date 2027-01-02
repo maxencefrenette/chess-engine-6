@@ -13,8 +13,24 @@ use std::{
 type Positions = [(EvalBoard, bool)];
 const PAIRS: usize = 6;
 
+#[derive(Default)]
+pub struct Group {
+    pub positions: Vec<(EvalBoard, bool)>,
+    pub calls: usize,
+}
+
+pub fn weighted(state: &EvalState, groups: &[Group]) -> f64 {
+    let mut sum = 0.;
+    let mut total = 0;
+    for g in groups.iter().filter(|g| g.calls > 0) {
+        sum += pass(state, &g.positions) * g.calls as f64;
+        total += g.calls;
+    }
+    sum / total.max(1) as f64
+}
+
 fn pass(state: &EvalState, positions: &Positions) -> f64 {
-    let repeats = 10_000usize.div_ceil(positions.len());
+    let repeats = 1_024usize.div_ceil(positions.len());
     let start = Instant::now();
     for _ in 0..repeats {
         for (board, white) in positions {
@@ -24,7 +40,7 @@ fn pass(state: &EvalState, positions: &Positions) -> f64 {
     start.elapsed().as_nanos() as f64 / (repeats * positions.len()) as f64
 }
 
-#[derive(Debug, Clone, Copy)]
+#[derive(Debug, Clone, Copy, Default)]
 pub struct Timing {
     pub median: f64,
     pub mad: f64,
@@ -89,22 +105,31 @@ pub fn worker() -> Result<()> {
         );
     }
     let mut input = std::io::stdin().lock();
-    let mut length = [0; 8];
-    input.read_exact(&mut length)?;
-    let mut data = vec![0; u64::from_le_bytes(length) as usize];
-    input.read_exact(&mut data)?;
-    let positions: Vec<_> = chess_benchmark::records(&data)?.collect();
-    drop(data);
-    ensure!(
-        selected.is_empty()
-            || positions
+    let mut read_size = || -> Result<usize> {
+        let mut bytes = [0; 8];
+        input.read_exact(&mut bytes)?;
+        Ok(u64::from_le_bytes(bytes) as usize)
+    };
+    let count = read_size()?;
+    let sizes = (0..count)
+        .map(|_| Ok((read_size()?, read_size()?)))
+        .collect::<Result<Vec<_>>>()?;
+    let mut groups = Vec::new();
+    for (calls, len) in sizes {
+        let mut data = vec![0; len];
+        input.read_exact(&mut data)?;
+        let positions: Vec<_> = chess_benchmark::records(&data)?.collect();
+        ensure!(
+            positions
                 .iter()
                 .all(|(board, _)| selected.contains(board.evaluator_id().name())),
-        "routing changed, run a full comparison"
-    );
+            "missing replay model"
+        );
+        groups.push(Group { calls, positions });
+    }
     let mut out = std::io::stdout().lock();
     while input.read(&mut [0])? != 0 {
-        out.write_all(&pass(&state, &positions).to_le_bytes())?;
+        out.write_all(&weighted(&state, &groups).to_le_bytes())?;
         out.flush()?;
     }
     Ok(())
@@ -113,7 +138,7 @@ pub fn worker() -> Result<()> {
 struct Worker(std::process::Child);
 
 impl Worker {
-    fn start(command: &mut Command, positions: &Positions) -> Result<Self> {
+    fn start(command: &mut Command, groups: &[Group]) -> Result<Self> {
         let mut worker = Self(
             command
                 .stdin(Stdio::piped())
@@ -122,13 +147,20 @@ impl Worker {
         );
         {
             let mut input = BufWriter::new(worker.0.stdin.as_mut().unwrap());
-            let len =
-                chess_benchmark::HEADER.len() + positions.len() * (size_of::<EvalBoard>() + 1);
-            input.write_all(&(len as u64).to_le_bytes())?;
-            input.write_all(chess_benchmark::HEADER)?;
-            for (board, white) in positions {
-                input.write_all(bytemuck::bytes_of(board))?;
-                input.write_all(&[*white as u8])?;
+            let active: Vec<_> = groups.iter().filter(|g| g.calls > 0).collect();
+            input.write_all(&(active.len() as u64).to_le_bytes())?;
+            for group in &active {
+                let len =
+                    chess_benchmark::HEADER.len() + group.positions.len() * chess_benchmark::RECORD;
+                input.write_all(&(group.calls as u64).to_le_bytes())?;
+                input.write_all(&(len as u64).to_le_bytes())?;
+            }
+            for group in active {
+                input.write_all(chess_benchmark::HEADER)?;
+                for (board, white) in &group.positions {
+                    input.write_all(bytemuck::bytes_of(board))?;
+                    input.write_all(&[*white as u8])?;
+                }
             }
             input.flush()?;
         }
@@ -152,10 +184,11 @@ impl Drop for Worker {
 
 pub fn paired(
     weights: &std::path::Path,
-    positions: &Positions,
-    baseline: &baseline::Provenance,
-    selected: &super::selection::Models,
+    groups: &[Group],
+    old: &baseline::Baseline,
+    selected: &super::selection::Names,
 ) -> Result<Timing> {
+    let baseline = &old.provenance;
     let exe = std::path::Path::new(baseline::REPLAY).join("benchmark");
     ensure!(
         blake3::hash(&std::fs::read(&exe)?) == blake3::Hash::from_hex(&baseline.executable_blake3)?,
@@ -164,17 +197,17 @@ pub fn paired(
     let mut reference = Worker::start(
         Command::new(exe.canonicalize()?)
             .current_dir(baseline::REPLAY)
-            .args(["--timing-worker-v1", "weights", &baseline.weights_blake3])
-            .args(selected.keys()),
-        positions,
+            .args(["--timing-worker-v2", "weights", &baseline.weights_blake3])
+            .args(old.models.iter().map(|m| &m.name)),
+        groups,
     )?;
     let mut candidate = Worker::start(
         Command::new(std::env::current_exe()?)
-            .arg("--timing-worker-v1")
+            .arg("--timing-worker-v2")
             .arg(weights)
             .arg("")
-            .args(selected.keys()),
-        positions,
+            .args(selected),
+        groups,
     )?;
     #[cfg(target_os = "linux")]
     {
@@ -189,7 +222,11 @@ pub fn paired(
         .context("replay failed, refresh with --save-baseline")?;
     println!(
         "Latency ({PAIRS} alternating pairs, {} positions, median ± MAD in ns/eval)",
-        positions.len()
+        groups
+            .iter()
+            .filter(|g| g.calls > 0)
+            .map(|g| g.positions.len())
+            .sum::<usize>()
     );
     for (label, t) in [
         ("Candidate", new),
